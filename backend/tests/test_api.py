@@ -770,3 +770,15 @@ def test_ai_planning_obeys_project_policy(monkeypatch):
     assert client.get(
         f"/v1/projects/{project_id}/jobs/{job['job_id']}", headers=HEADERS
     ).json()["status"] == "awaiting_provider"
+
+
+def test_capabilities_distinguish_planning_from_general_model_execution(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "never-return-this-secret")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    response = client.get("/v1/system/capabilities", headers=HEADERS)
+    assert response.status_code == 200
+    capabilities = {item["id"]: item for item in response.json()["capabilities"]}
+    assert capabilities["ai_task_planning"]["status"] == "available"
+    assert capabilities["ai_task_planning"]["executes_code"] is False
+    assert capabilities["ai_model_execution"]["status"] == "not_configured"
+    assert "never-return-this-secret" not in response.text

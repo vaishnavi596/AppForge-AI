@@ -171,7 +171,7 @@ def system_capabilities(_: str = Depends(require_owner)):
             {"id": "task_intake_and_cancellation", "status": "available", "executes_tasks": False},
             {"id": "github_webhook_metadata", "status": "available", "reads_repository_contents": False},
             {"id": "source_attributed_knowledge", "status": "available", "automatic_verification": False},
-            {"id": "ai_model_execution", "status": "available" if os.environ.get("OPENAI_API_KEY") and os.environ.get("OPENAI_MODEL") else "not_configured"},
+            {"id": "ai_model_execution", "status": "not_configured"},
             {"id": "ai_task_planning", "status": "available" if os.environ.get("OPENAI_API_KEY") and os.environ.get("OPENAI_MODEL") else "not_configured", "executes_code": False},
             {"id": "isolated_code_workers", "status": "not_implemented"},
             {"id": "android_backend_sync", "status": "not_implemented"},
