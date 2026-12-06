@@ -5,7 +5,7 @@ Owner-controlled, multi-project AI software development and operations platform.
 ## Current status
 
 **Android app version:** 1.1.1 foundation (last APK; no new APK is being built in the current platform branch).  
-**Current work:** platform foundation branch adds an initial FastAPI backend for owner-authenticated project registry, per-project policy, approval records and audit history. Backend tests are authored but not yet run. This is not a production-ready AI agent platform.
+**Current work:** platform foundation branch adds an initial FastAPI backend for owner-authenticated project registry, per-project policy, approval records and audit history. Backend API tests pass in GitHub Actions run #7 (backend-only; no Android APK build). This is not a production-ready AI agent platform.
 
 ## Product direction
 
