@@ -33,6 +33,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppDoctor.install(this)
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "Voting King V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Global TV Hub").apply()
         renderHome()
@@ -70,14 +71,14 @@ class MainActivity : Activity() {
     }
 
     private fun renderHome() {
-        base("AppForge AI", "आपका AI Software Studio • Version 1.1.1")
+        base("AppForge AI", "आपका AI Software Studio • Version 1.2.0")
         content.addView(label("चुना हुआ प्रोजेक्ट: ${selectedProject()}", 18f))
         content.addView(label("यह बिल्ड स्थानीय Project Manager, Owner Policy और शुरुआती Task Coordinator देता है।"))
         content.addView(action("Project Manager खोलें") { renderProjects() })
         content.addView(action("Owner Policy Settings") { renderPolicies() })
         content.addView(action("AI Coordinator / Task Planner") { renderCoordinator() })
-        content.addView(action("Diagnostic Report देखें / Select-Copy") { showReport() })
-        content.addView(action("Diagnostic Report एक क्लिक में कॉपी करें") { copyReport() })
+        content.addView(action("App Doctor – Error Scan / रिपोर्ट देखें") { showReport() })
+        content.addView(action("Doctor Report एक क्लिक में कॉपी करें") { copyReport() })
         content.addView(label("सुरक्षा: कोड लिखना, सर्वर कमांड, डेटा हटाना और production deploy अभी approval के बिना निष्पादित नहीं होते।", 13f))
     }
 
@@ -181,22 +182,11 @@ class MainActivity : Activity() {
             "\n\nस्थिति: Plan तैयार। कोई code या server बदलाव execute नहीं हुआ।"
     }
 
-    private fun diagnosticReport(): String = """
-            AppForge AI - Diagnostic Report
-            App version: 1.1.1 (selectable text update)
-            Package: ai.appforge.mobile
-            Android version: ${Build.VERSION.RELEASE}
-            Android SDK: ${Build.VERSION.SDK_INT}
-            Project Manager: local project create/select available
-            Owner Policy Settings: local research/build/test/repository-read controls available
-            AI Coordinator: local task planner available; no cloud AI execution
-            Voice, visual studio, remote GitHub editing and server tools: not implemented yet
-            Selected project: ${selectedProject()}
-            Do not include passwords, API keys, private tokens or other secrets.
-        """.trimIndent()
+    private fun diagnosticReport(): String =
+        AppDoctor.buildReport(this, selectedProject(), projects().size)
 
     private fun showReport() {
-        base("Diagnostic Report", "नीचे के टेक्स्ट को दबाकर Select/Copy करें।")
+        base("App Doctor", "ऐप की स्थानीय जाँच और पिछली crash report यहाँ देखें और कॉपी करें।")
         content.addView(label(diagnosticReport(), 14f))
         content.addView(action("पूरी रिपोर्ट कॉपी करें") { copyReport() })
         content.addView(action("मुख्य स्क्रीन") { renderHome() })

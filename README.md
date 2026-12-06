@@ -4,8 +4,8 @@ Owner-controlled, multi-project AI software development and operations platform.
 
 ## Current status
 
-**Android app version:** 1.1.1 foundation (last APK; no new APK is being built in the current platform branch).  
-**Current work:** platform foundation branch adds an initial FastAPI backend for owner-authenticated project registry, per-project policy, approval records and audit history. Backend API tests pass in GitHub Actions run #7 (backend-only; no Android APK build). This is not a production-ready AI agent platform.
+**Android app version:** 1.2.0 Doctor diagnostics test build (pending CI/device verification).  
+**Current work:** platform foundation branch adds an initial FastAPI backend for owner-authenticated project registry, per-project policy, approval records and audit history. Backend API foundation is included from `platform/complete-system-foundation`; latest backend test run #49 succeeded. The Android 1.2.0 branch adds on-device crash capture and a copyable Doctor report; the new APK is built separately by the Android workflow. This is not a production-ready AI agent platform.
 
 ## Product direction
 
@@ -22,7 +22,7 @@ The owner configures project-level policies and feature permissions. The app mus
 
 ## Build
 
-The GitHub Actions workflow builds a debug APK on pushes to main/feature branches, pull requests, and manual dispatch. The current platform branch is intentionally named outside those push filters, and no APK build is requested at this stage. The workflow installs Gradle and uses the Android Gradle Plugin.
+The GitHub Actions workflow builds a debug APK on pushes to main/feature branches, pull requests, and manual dispatch. The `feature/**` branch push triggers the Android build and uploads a debug APK artifact. The workflow installs Gradle and uses the Android Gradle Plugin.
 
 For a local build with JDK 17, Android SDK, and Gradle 8.9:
 

@@ -44,6 +44,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [ ] Documentation and code review
 
 ## F. Testing and verification
+- [~] On-device App Doctor: local app/storage/preferences/project checks, uncaught crash capture, sanitized copyable report; does not yet inspect backend/server logs or remote integrations
 - [ ] Unit, integration, and end-to-end tests
 - [ ] UI and visual regression tests
 - [ ] API and database tests

@@ -4,8 +4,8 @@ This file distinguishes code present from functionality actually integrated and 
 
 | Area | Status | Evidence / gap |
 |---|---|---|
-| Android shell | Implemented previously | Foundation APK was built and manually opened on Android 16. |
-| Selectable/copyable report | Implemented previously | Text selection and explicit report-copy action are in Android source. |
+| Android shell | Implemented previously | Foundation APK was built and manually opened on Android 16. Version 1.2.0 adds an on-device App Doctor: startup crash capture, local storage/preferences/project checks, and a sanitized copyable report; awaiting Android CI and phone verification. |
+| Selectable/copyable report | Implemented previously; expanded in 1.2.0 | Doctor report includes device/app metadata, local checks, and the most recent captured uncaught app crash; sensitive-looking values are redacted. It does not inspect server logs or remote backend health. |
 | Local project list | Prototype | Device-local create/select only; not server-synced or repository-aware. |
 | Local owner switches | Prototype | Four local switches; not authoritative security policy. |
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
@@ -26,7 +26,7 @@ This file distinguishes code present from functionality actually integrated and 
 
 - GitHub Actions: [Backend Tests run #47](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47652625739) — success, 40 passed, 0 failed; 1 upstream dependency deprecation warning. Runs #44–#46 exposed and helped fix the missing provider-readiness helper and policy-check ordering before this successful run. Workflow has per-branch concurrency cancellation and a 10-minute job timeout.
 - Webhook intake verifies signatures, deduplicates delivery IDs, syncs only installation/repository metadata, and does not retain payload bodies, mint tokens, execute workflows, or read/write repository contents.
-- Android APK build was not triggered.
+- Android 1.2.0 Doctor diagnostics build is triggered from `feature/doctor-diagnostics-v1.2.0`; verify the run and artifact before phone testing.
 
 ## Important
 AI task planning is optional and backend-only. No provider credentials are configured by this code change; live model availability depends on deployment secret configuration.\n\nNo item should be marked complete merely because it is described in documentation or has a screen. Mark it complete only after implementation, relevant tests, and evidence. The platform branch intentionally does not trigger the Android build workflow.
