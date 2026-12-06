@@ -1,13 +1,13 @@
 # Requirements Checklist
 
-Status key: [ ] not implemented, [x] implemented and verified. Documentation of a requirement does not mean the feature is implemented.
+Status key: [ ] not implemented, [~] initial code/prototype exists but is not fully integrated or verified, [x] implemented and verified. Documentation alone never counts as implementation.
 
 ## A. Project management
 - [ ] Android control app and web dashboard
-- [ ] Multiple separate projects with isolated data and permissions
+- [~] Multiple separate projects (local Android prototype; backend registry code added, not yet tested; full tenant isolation not complete)
 - [ ] Manage Global TV Hub and Portfolio V3/CR after their repositories are connected
 - [ ] Create new apps from scratch
-- [ ] Per-project settings, access, environment, and history
+- [~] Per-project settings and policy/audit API foundation added; environment management and verified authorization remain
 
 ## B. AI and language
 - [ ] Hindi voice commands
@@ -15,7 +15,7 @@ Status key: [ ] not implemented, [x] implemented and verified. Documentation of 
 - [ ] Hinglish and mixed technical language
 - [ ] Hindi/English spoken responses
 - [ ] Text, voice, and visual interaction modes
-- [ ] Main AI Coordinator with specialist agents
+- [ ] Main AI Coordinator with specialist agents (only a local rule-based task outline exists; no AI agents)
 
 ## C. Research and knowledge
 - [ ] Configurable background research when service, compute, and budget are available
@@ -77,6 +77,14 @@ Status key: [ ] not implemented, [x] implemented and verified. Documentation of 
 - [ ] Audit logs and backups
 - [ ] Defenses for prompt injection and untrusted code/data
 - [ ] Human approval for production release
+
+## K. Backend platform foundation
+- [~] Owner-authenticated API scaffold
+- [~] Project registry and per-project policy persistence
+- [~] Approval request records and audit history
+- [ ] Production identity (OIDC/PKCE/MFA), tenant isolation and managed database
+- [ ] Approval UI, policy history/version rollback and actual approval workflow
+- [ ] Background job queue, isolated workers and execution evidence
 
 ## J. Extensibility
 - [ ] Plugin and tool system
