@@ -89,9 +89,9 @@ object AppDoctor {
             appendLine("Selected project: ${sanitize(selectedProject)}")
             appendLine("Saved project count: $projectCount")
             appendLine()
-            appendLine("LOCAL HEALTH: ${if (allOk) "PASS" else "NEEDS ATTENTION"}")
+            appendLine("LOCAL HEALTH: " + if (allOk) "PASS" else "NEEDS ATTENTION")
             checks.forEach { (name, ok) ->
-                appendLine("${if (ok) "PASS" else "FAIL"} — $name")
+                appendLine((if (ok) "PASS" else "FAIL") + " — $name")
             }
             appendLine()
             appendLine("LATEST CAPTURED APP CRASH:")
