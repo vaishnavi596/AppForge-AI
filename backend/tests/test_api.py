@@ -1,7 +1,10 @@
+import hashlib
+import hmac
 import os
 import tempfile
 
 os.environ["APPFORGE_API_TOKEN"] = "test-owner-token"
+os.environ["GITHUB_WEBHOOK_SECRET"] = "test-webhook-secret"
 _db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 os.environ["APPFORGE_DB_PATH"] = _db.name
 
@@ -215,3 +218,48 @@ def test_project_update_rejects_empty_payload_and_archive_conflicts():
     assert client.post(f"/v1/projects/{project_id}/restore", headers=HEADERS).status_code == 409
     assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 200
     assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 409
+
+
+def test_github_webhook_requires_valid_signature_and_is_idempotent():
+    body = b'{"action":"opened","repository":{"full_name":"owner/repo"}}'
+    signature = "sha256=" + hmac.new(
+        b"test-webhook-secret", body, hashlib.sha256
+    ).hexdigest()
+    headers = {
+        "X-Hub-Signature-256": signature,
+        "X-GitHub-Delivery": "delivery-test-001",
+        "X-GitHub-Event": "pull_request",
+        "Content-Type": "application/json",
+    }
+
+    rejected = client.post(
+        "/v1/integrations/github/webhook",
+        content=body,
+        headers={**headers, "X-Hub-Signature-256": "sha256=bad"},
+    )
+    assert rejected.status_code == 401
+
+    accepted = client.post(
+        "/v1/integrations/github/webhook", content=body, headers=headers
+    )
+    assert accepted.status_code == 202
+    assert accepted.json()["accepted"] is True
+    assert accepted.json()["processed"] is False
+
+    duplicate = client.post(
+        "/v1/integrations/github/webhook", content=body, headers=headers
+    )
+    assert duplicate.status_code == 202
+    assert duplicate.json()["duplicate"] is True
+
+    records = client.get(
+        "/v1/integrations/github/webhook-deliveries", headers=HEADERS
+    )
+    assert records.status_code == 200
+    item = next(
+        row for row in records.json()["items"]
+        if row["delivery_id"] == "delivery-test-001"
+    )
+    assert item["event_name"] == "pull_request"
+    assert item["action_name"] == "opened"
+    assert "repository" not in item
