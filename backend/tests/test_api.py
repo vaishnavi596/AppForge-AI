@@ -602,3 +602,47 @@ def test_knowledge_list_is_paginated_and_validates_bounds():
     assert len(page.json()["items"]) == 2
     assert page.json()["limit"] == 2
     assert client.get("/v1/knowledge?limit=0", headers=HEADERS).status_code == 422
+
+
+
+def test_text_fields_reject_whitespace_and_normalize_valid_input():
+    assert client.post("/v1/projects", headers=HEADERS, json={"name": "   "}).status_code == 422
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "  Clean Name  "})
+    assert created.status_code == 201
+    assert created.json()["name"] == "Clean Name"
+    project_id = created.json()["id"]
+    assert client.patch(f"/v1/projects/{project_id}", headers=HEADERS,
+                        json={"name": "   "}).status_code == 422
+    assert client.post(f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+                       json={"request_text": "     "}).status_code == 422
+    assert client.post(f"/v1/projects/{project_id}/actions", headers=HEADERS,
+                       json={"action": "   ", "summary": "valid summary"}).status_code == 422
+    assert client.post("/v1/knowledge", headers=HEADERS, json={
+        "title": "   ", "source_url": "https://example.com",
+        "publisher": "Publisher", "retrieved_at": "2026-12-06T00:00:00Z",
+        "confidence": 0.5, "content": "Content",
+    }).status_code == 422
+
+
+def test_action_details_size_is_bounded():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Bounded Details"})
+    project_id = created.json()["id"]
+    response = client.post(f"/v1/projects/{project_id}/actions", headers=HEADERS, json={
+        "action": "repository.read", "summary": "Oversized details",
+        "details": {"payload": "x" * 11000},
+    })
+    assert response.status_code == 422
+
+
+def test_github_webhook_rejects_malformed_nested_objects():
+    body = b'{"action":"created","installation":[]}'
+    signature = "sha256=" + hmac.new(
+        b"test-webhook-secret", body, hashlib.sha256
+    ).hexdigest()
+    response = client.post("/v1/integrations/github/webhook", content=body, headers={
+        "X-Hub-Signature-256": signature,
+        "X-GitHub-Delivery": "malformed-install-01",
+        "X-GitHub-Event": "installation",
+        "Content-Type": "application/json",
+    })
+    assert response.status_code == 400
