@@ -640,11 +640,12 @@ async def github_webhook(request: Request):
 
     processed = False
     with connection() as conn:
-        existing = conn.execute(
-            "SELECT delivery_id FROM github_webhook_deliveries WHERE delivery_id=?",
-            (delivery_id,),
-        ).fetchone()
-        if existing:
+        inserted = conn.execute(
+            "INSERT INTO github_webhook_deliveries(delivery_id,event_name,action_name) VALUES(?,?,?) "
+            "ON CONFLICT(delivery_id) DO NOTHING",
+            (delivery_id, event_name, action_name),
+        ).rowcount
+        if inserted == 0:
             return {"accepted": True, "duplicate": True, "processed": False}
 
         if event_name == "installation":
@@ -720,10 +721,6 @@ async def github_webhook(request: Request):
                     )
                     processed = True
 
-        conn.execute(
-            "INSERT INTO github_webhook_deliveries(delivery_id,event_name,action_name) VALUES(?,?,?)",
-            (delivery_id, event_name, action_name),
-        )
     return {
         "accepted": True,
         "duplicate": False,
