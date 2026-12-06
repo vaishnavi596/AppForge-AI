@@ -4,8 +4,8 @@ Owner-controlled, multi-project AI software development and operations platform.
 
 ## Current status
 
-**Version:** 1.0 foundation (scaffold in progress)  
-**Status:** Initial Android app scaffold and CI build pipeline. Product features are being implemented incrementally; this repository does not yet contain a production-ready AI agent platform.
+**Android app version:** 1.1.1 foundation (last APK; no new APK is being built in the current platform branch).  
+**Current work:** platform foundation branch adds an initial FastAPI backend for owner-authenticated project registry, per-project policy, approval records and audit history. Backend tests are authored but not yet run. This is not a production-ready AI agent platform.
 
 ## Product direction
 
@@ -16,12 +16,13 @@ The owner configures project-level policies and feature permissions. The app mus
 ## Repository layout
 
 - `app/` — Android application
-- `docs/` — product blueprint, requirements, architecture, security and roadmap
-- `.github/workflows/` — automated Android build
+- `backend/` — initial FastAPI API and SQLite project/policy/audit foundation
+- `docs/` — product blueprint, research notes, requirements, architecture, status and security
+- `.github/workflows/` — Android build workflow (not triggered by the current platform branch)
 
 ## Build
 
-The GitHub Actions workflow builds a debug APK on pushes, pull requests, and manual dispatch. The workflow installs Gradle and uses the Android Gradle Plugin.
+The GitHub Actions workflow builds a debug APK on pushes to main/feature branches, pull requests, and manual dispatch. The current platform branch is intentionally named outside those push filters, and no APK build is requested at this stage. The workflow installs Gradle and uses the Android Gradle Plugin.
 
 For a local build with JDK 17, Android SDK, and Gradle 8.9:
 
