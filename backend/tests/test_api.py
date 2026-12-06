@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+import sqlite3
 import tempfile
 
 os.environ["APPFORGE_API_TOKEN"] = "test-owner-token"
@@ -263,3 +264,39 @@ def test_github_webhook_requires_valid_signature_and_is_idempotent():
     assert item["event_name"] == "pull_request"
     assert item["action_name"] == "opened"
     assert "repository" not in item
+
+
+def test_database_migration_adds_project_lifecycle_columns(tmp_path, monkeypatch):
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(legacy_db)
+    conn.execute("""
+        CREATE TABLE projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            repository_url TEXT,
+            created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z'
+        )
+    """)
+    conn.execute(
+        "INSERT INTO projects(id,name) VALUES(?,?)",
+        ("legacy-project", "Legacy"),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("APPFORGE_DB_PATH", str(legacy_db))
+    initialize()
+
+    migrated = sqlite3.connect(legacy_db)
+    columns = {row[1] for row in migrated.execute("PRAGMA table_info(projects)")}
+    row = migrated.execute(
+        "SELECT archived_at,updated_at,created_at FROM projects WHERE id=?",
+        ("legacy-project",),
+    ).fetchone()
+    migrated.close()
+
+    assert "archived_at" in columns
+    assert "updated_at" in columns
+    assert row[0] is None
+    assert row[1] == row[2]
