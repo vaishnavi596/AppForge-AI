@@ -62,7 +62,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [ ] Server health and cost monitoring
 
 ## H. GitHub and release
-- [ ] GitHub App/integration
+- [~] GitHub integration (signed webhook intake and delivery deduplication only; GitHub App installation and repository APIs remain)
 - [ ] Branch, commit, and pull request workflows
 - [ ] Code review and merge approval
 - [ ] Automated build and test
