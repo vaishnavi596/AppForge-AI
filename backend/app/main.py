@@ -6,7 +6,6 @@ is exposed in this milestone. Those tools must be added behind isolated workers.
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
