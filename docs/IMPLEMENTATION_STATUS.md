@@ -9,7 +9,7 @@ This file distinguishes code present from functionality actually integrated and 
 | Local project list | Prototype | Device-local create/select only; not server-synced or repository-aware. |
 | Local owner switches | Prototype | Four local switches; not authoritative security policy. |
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
-| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints, project rename/pagination/archive/restore, paginated/filterable job/audit/approval queues, paginated knowledge and policy-version lists, and a truthful authenticated capability manifest; archived-project mutation guards, paginated/status-filtered task queue and conditional cancellation; 27 tests pass in GitHub Actions run #36. |
+| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints, project rename/pagination/archive/restore, paginated/filterable job/audit/approval queues, paginated knowledge and policy-version lists, and a truthful authenticated capability manifest; archived-project mutation guards, paginated/status-filtered task queue and conditional cancellation; strict request schemas reject unknown fields; recursive audit redaction covers nested camelCase secret keys; migration-safe indexes support common project, audit, approval, job, knowledge and policy-version queries. 30 tests pass in GitHub Actions run #40. |
 | Owner authentication | Development foundation only | Single environment bearer token; replace with OIDC/MFA before production. |
 | Policy engine | Initial backend code; backend tests pass | Deny-by-default unknown actions; critical actions require approval; immutable policy history and restore-as-new-version API. No external action executor. |
 | Approval queue | API record/decision endpoints added; backend tests pass | Owner decision can be recorded; it never executes the underlying operation. No mobile approval UI or worker execution yet. |
@@ -24,7 +24,7 @@ This file distinguishes code present from functionality actually integrated and 
 
 ## Latest verification
 
-- GitHub Actions: [Backend Tests run #36](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47640353642) — success, 27 passed, 1 dependency deprecation warning. Workflow now has per-branch concurrency cancellation and a 10-minute job timeout. Workflow now has per-branch concurrency cancellation and a 10-minute job timeout.
+- GitHub Actions: [Backend Tests run #40](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47644785653) — success, 30 passed, 1 dependency deprecation warning. Workflow has per-branch concurrency cancellation and a 10-minute job timeout.
 - Webhook intake verifies signatures, deduplicates delivery IDs, syncs only installation/repository metadata, and does not retain payload bodies, mint tokens, execute workflows, or read/write repository contents.
 - Android APK build was not triggered.
 
