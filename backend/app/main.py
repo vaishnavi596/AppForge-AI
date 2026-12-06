@@ -139,6 +139,13 @@ def _project_or_404(conn, project_id: str):
     return row
 
 
+def _active_project_or_409(conn, project_id: str):
+    row = _project_or_404(conn, project_id)
+    if row["archived_at"] is not None:
+        raise HTTPException(status_code=409, detail="Project is archived; restore it before making changes.")
+    return row
+
+
 @app.get("/v1/projects/{project_id}")
 def get_project(project_id: str, _: str = Depends(require_owner)):
     with connection() as conn:
@@ -157,7 +164,7 @@ def update_project(project_id: str, payload: ProjectUpdate, _: str = Depends(req
     if "repository_url" in changes and changes["repository_url"] is not None:
         changes["repository_url"] = str(changes["repository_url"])
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         assignments = ", ".join(f"{key}=?" for key in changes)
         conn.execute(
             f"UPDATE projects SET {assignments}, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
@@ -213,7 +220,7 @@ def update_policy(project_id: str, payload: PolicyUpdate, _: str = Depends(requi
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         current = conn.execute("SELECT version FROM policies WHERE project_id=?", (project_id,)).fetchone()
         version = int(current["version"]) + 1
         rules_json = json.dumps(rules, sort_keys=True)
@@ -232,7 +239,7 @@ def update_policy(project_id: str, payload: PolicyUpdate, _: str = Depends(requi
 @app.post("/v1/projects/{project_id}/actions")
 def request_action(project_id: str, payload: ActionRequest, _: str = Depends(require_owner)):
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         row = conn.execute("SELECT rules_json FROM policies WHERE project_id=?", (project_id,)).fetchone()
         rules = json.loads(row["rules_json"])
         decision, reason = evaluate(rules, payload.action)
@@ -284,7 +291,7 @@ def list_approvals(project_id: str, _: str = Depends(require_owner)):
 def decide_approval(project_id: str, approval_id: str, payload: ApprovalDecision,
                     _: str = Depends(require_owner)):
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         row = conn.execute(
             "SELECT * FROM approvals WHERE id=? AND project_id=?",
             (approval_id, project_id),
@@ -321,7 +328,7 @@ def list_agent_roles(_: str = Depends(require_owner)):
 def create_job(project_id: str, payload: JobCreate, _: str = Depends(require_owner)):
     job_id = str(uuid.uuid4())
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         conn.execute(
             "INSERT INTO jobs(id,project_id,request_text,status) VALUES(?,?,?,'awaiting_provider')",
             (job_id, project_id, payload.request_text.strip()),
@@ -338,14 +345,26 @@ def create_job(project_id: str, payload: JobCreate, _: str = Depends(require_own
 
 
 @app.get("/v1/projects/{project_id}/jobs")
-def list_jobs(project_id: str, _: str = Depends(require_owner)):
+def list_jobs(project_id: str, limit: int = 50, offset: int = 0,
+              job_status: str | None = None, _: str = Depends(require_owner)):
+    if limit < 1 or limit > 200 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..200 and offset must be non-negative.")
+    if job_status is not None and job_status not in {"awaiting_provider", "cancelled"}:
+        raise HTTPException(status_code=422, detail="Unsupported job status filter.")
     with connection() as conn:
         _project_or_404(conn, project_id)
+        where = "WHERE project_id=?"
+        params: list[Any] = [project_id]
+        if job_status:
+            where += " AND status=?"
+            params.append(job_status)
         rows = conn.execute(
-            "SELECT id,project_id,request_text,status,created_at FROM jobs WHERE project_id=? ORDER BY created_at DESC",
-            (project_id,),
+            f"SELECT id,project_id,request_text,status,created_at FROM jobs {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
         ).fetchall()
-        return {"items": [row_dict(row) for row in rows]}
+        total = conn.execute(f"SELECT COUNT(*) FROM jobs {where}", params).fetchone()[0]
+        return {"items": [row_dict(row) for row in rows], "total": total,
+                "limit": limit, "offset": offset}
 
 
 @app.get("/v1/projects/{project_id}/jobs/{job_id}")
@@ -364,7 +383,7 @@ def get_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
 @app.post("/v1/projects/{project_id}/jobs/{job_id}/cancel")
 def cancel_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         row = conn.execute(
             "SELECT status FROM jobs WHERE id=? AND project_id=?",
             (job_id, project_id),
@@ -373,8 +392,12 @@ def cancel_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
             raise HTTPException(status_code=404, detail="Job not found.")
         if row["status"] != "awaiting_provider":
             raise HTTPException(status_code=409, detail="Only jobs awaiting a provider can be cancelled.")
-        conn.execute("UPDATE jobs SET status='cancelled' WHERE id=? AND project_id=?",
-                     (job_id, project_id))
+        changed = conn.execute(
+            "UPDATE jobs SET status='cancelled' WHERE id=? AND project_id=? AND status='awaiting_provider'",
+            (job_id, project_id),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(status_code=409, detail="Job state changed; refresh and retry.")
         write_audit(conn, project_id, "job.cancel", "allow",
                     "Owner cancelled a queued task before execution.", {"job_id": job_id})
         return {"job_id": job_id, "status": "cancelled", "executed": False}
@@ -385,7 +408,7 @@ def create_knowledge(payload: KnowledgeCreate, _: str = Depends(require_owner)):
     item_id = str(uuid.uuid4())
     with connection() as conn:
         if payload.project_id:
-            _project_or_404(conn, payload.project_id)
+            _active_project_or_409(conn, payload.project_id)
         conn.execute(
             """INSERT INTO knowledge_items
             (id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,content)
