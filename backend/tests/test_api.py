@@ -533,3 +533,23 @@ def test_audit_and_approval_queues_support_pagination_and_filters():
     assert client.get(
         f"/v1/projects/{project_id}/approvals?approval_status=unknown", headers=HEADERS
     ).status_code == 422
+
+
+
+def test_knowledge_cannot_be_attached_to_archived_project():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Knowledge Archive"})
+    project_id = created.json()["id"]
+    assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 200
+    response = client.post(
+        "/v1/knowledge", headers=HEADERS,
+        json={
+            "project_id": project_id,
+            "title": "Archived project note",
+            "source_url": "https://example.com/reference",
+            "publisher": "Example Publisher",
+            "retrieved_at": "2026-12-06T00:00:00Z",
+            "confidence": 0.5,
+            "content": "This must not be attached to an archived project.",
+        },
+    )
+    assert response.status_code == 409
