@@ -31,6 +31,11 @@ class TaskPlan(BaseModel):
     steps: list[PlanStep] = Field(min_length=1, max_length=8)
 
 
+def provider_configured() -> bool:
+    return bool(os.environ.get("OPENAI_API_KEY", "").strip()
+                and os.environ.get("OPENAI_MODEL", "").strip())
+
+
 MAX_RESPONSE_BYTES = 1_000_000
 TIMEOUT_SECONDS = 30
 ENDPOINT = "https://api.openai.com/v1/chat/completions"
