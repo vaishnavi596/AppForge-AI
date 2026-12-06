@@ -567,3 +567,38 @@ def test_capability_manifest_is_owner_only_and_marks_unbuilt_features():
     assert capabilities["ai_model_execution"]["status"] == "not_configured"
     assert capabilities["isolated_code_workers"]["status"] == "not_implemented"
     assert capabilities["android_backend_sync"]["status"] == "not_implemented"
+
+
+
+def test_policy_restore_rejects_archived_project_and_versions_are_paginated():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Policy Archive"})
+    project_id = created.json()["id"]
+    client.put(f"/v1/projects/{project_id}/policy", headers=HEADERS,
+               json={"rules": {"repository.read": "deny"}})
+    versions = client.get(f"/v1/projects/{project_id}/policy/versions?limit=1", headers=HEADERS)
+    assert versions.status_code == 200
+    assert versions.json()["total"] == 2
+    assert len(versions.json()["items"]) == 1
+    assert versions.json()["limit"] == 1
+    assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 200
+    assert client.post(f"/v1/projects/{project_id}/policy/versions/1/restore",
+                       headers=HEADERS).status_code == 409
+
+
+def test_knowledge_list_is_paginated_and_validates_bounds():
+    for n in range(3):
+        response = client.post("/v1/knowledge", headers=HEADERS, json={
+            "title": f"Knowledge page {n}",
+            "source_url": "https://example.com/source",
+            "publisher": "Example",
+            "retrieved_at": "2026-12-06T00:00:00Z",
+            "confidence": 0.7,
+            "content": "A source-attributed note for pagination testing.",
+        })
+        assert response.status_code == 201
+    page = client.get("/v1/knowledge?limit=2&offset=1", headers=HEADERS)
+    assert page.status_code == 200
+    assert page.json()["total"] >= 3
+    assert len(page.json()["items"]) == 2
+    assert page.json()["limit"] == 2
+    assert client.get("/v1/knowledge?limit=0", headers=HEADERS).status_code == 422
