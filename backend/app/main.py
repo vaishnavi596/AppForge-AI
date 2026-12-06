@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from .policy import evaluate, validate_rules
 from .security import require_owner, verify_github_webhook
@@ -32,7 +32,11 @@ app = FastAPI(
 )
 
 
-class ProjectCreate(BaseModel):
+class StrictRequestModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProjectCreate(StrictRequestModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
     repository_url: HttpUrl | None = None
@@ -51,7 +55,7 @@ class ProjectCreate(BaseModel):
         return value.strip()
 
 
-class ProjectUpdate(BaseModel):
+class ProjectUpdate(StrictRequestModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     repository_url: HttpUrl | None = None
@@ -72,11 +76,11 @@ class ProjectUpdate(BaseModel):
         return value.strip() if value is not None else None
 
 
-class PolicyUpdate(BaseModel):
+class PolicyUpdate(StrictRequestModel):
     rules: dict[str, str]
 
 
-class ActionRequest(BaseModel):
+class ActionRequest(StrictRequestModel):
     action: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=1000)
     details: dict[str, Any] = Field(default_factory=dict)
@@ -97,11 +101,11 @@ class ActionRequest(BaseModel):
         return value
 
 
-class ApprovalDecision(BaseModel):
+class ApprovalDecision(StrictRequestModel):
     decision: str = Field(pattern="^(approve|deny)$")
 
 
-class JobCreate(BaseModel):
+class JobCreate(StrictRequestModel):
     request_text: str = Field(min_length=5, max_length=12000)
 
     @field_validator("request_text")
@@ -113,7 +117,7 @@ class JobCreate(BaseModel):
         return value
 
 
-class KnowledgeCreate(BaseModel):
+class KnowledgeCreate(StrictRequestModel):
     project_id: str | None = None
     title: str = Field(min_length=1, max_length=240)
     source_url: HttpUrl
