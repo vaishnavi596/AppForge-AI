@@ -9,14 +9,14 @@ This file distinguishes code present from functionality actually integrated and 
 | Local project list | Prototype | Device-local create/select only; not server-synced or repository-aware. |
 | Local owner switches | Prototype | Four local switches; not authoritative security policy. |
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
-| Backend API | Code added on platform branch; unverified | FastAPI project/policy/audit endpoints; tests authored but not run. |
+| Backend API | Code added on platform branch; unverified | FastAPI project/policy/audit/task-intake/knowledge endpoints; tests authored but not run. |
 | Owner authentication | Development foundation only | Single environment bearer token; replace with OIDC/MFA before production. |
 | Policy engine | Initial backend code; unverified | Deny-by-default unknown actions; critical actions require approval. No external action executor. |
-| Approval queue | Initial record creation only | No approve/reject UI or worker execution yet. |
+| Approval queue | API record/decision endpoints added; unverified | Owner decision can be recorded; it never executes the underlying operation. No mobile approval UI or worker execution yet. |
 | GitHub integration | Not implemented | GitHub App registration, OAuth, webhooks, repository read/write and PR flow remain. |
-| AI coordinator/model providers | Not implemented | No model is connected; no agent execution. |
+| AI coordinator/model providers | Role catalogue and task intake API added; unverified | Requests are stored as awaiting_provider; no model is connected and no agent executes. |
 | Code editing/build workers | Not implemented | No isolated worker or repository mutation executor. |
-| Research/knowledge | Design researched | No scheduler or knowledge database. |
+| Research/knowledge | Source-provenance record API added; unverified | Manual source-attributed entries only; no automatic crawler, verification, deduplication or scheduler. |
 | Voice/visual studio | Not implemented | No speech or visual preview integration. |
 | Server operations | Not implemented | No SSH, terminal or deployment integration. |
 | Web dashboard | Not implemented | No web client. |
