@@ -131,3 +131,43 @@ def test_audit_redacts_secret_like_fields():
     event = next(item for item in audit["items"] if item["action"] == "repository.read")
     assert event["details"]["api_key"] == "[REDACTED]"
     assert event["details"]["note"] == "safe metadata"
+
+
+
+def test_policy_versions_are_immutable_and_restore_creates_new_version():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Policy History"})
+    project_id = created.json()["id"]
+
+    updated = client.put(
+        f"/v1/projects/{project_id}/policy", headers=HEADERS,
+        json={"rules": {"repository.read": "deny", "research.run": "allow"}},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["version"] == 2
+
+    versions = client.get(
+        f"/v1/projects/{project_id}/policy/versions", headers=HEADERS
+    ).json()["items"]
+    assert [item["version"] for item in versions] == [2, 1]
+
+    restored = client.post(
+        f"/v1/projects/{project_id}/policy/versions/1/restore", headers=HEADERS
+    )
+    assert restored.status_code == 200
+    assert restored.json()["version"] == 3
+    assert restored.json()["restored_from"] == 1
+    assert restored.json()["rules"]["repository.read"] == "allow"
+
+    history = client.get(
+        f"/v1/projects/{project_id}/policy/versions", headers=HEADERS
+    ).json()["items"]
+    assert [item["version"] for item in history] == [3, 2, 1]
+
+
+def test_policy_restore_rejects_unknown_version():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Missing Version"})
+    project_id = created.json()["id"]
+    response = client.post(
+        f"/v1/projects/{project_id}/policy/versions/999/restore", headers=HEADERS
+    )
+    assert response.status_code == 404
