@@ -79,6 +79,19 @@ def initialize() -> None:
             status TEXT NOT NULL DEFAULT 'awaiting_provider',
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
+        CREATE TABLE IF NOT EXISTS github_installations (
+            installation_id TEXT PRIMARY KEY,
+            account_login TEXT NOT NULL,
+            account_type TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        CREATE TABLE IF NOT EXISTS github_repositories (
+            installation_id TEXT NOT NULL REFERENCES github_installations(installation_id) ON DELETE CASCADE,
+            full_name TEXT NOT NULL,
+            private INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(installation_id, full_name)
+        );
         CREATE TABLE IF NOT EXISTS github_webhook_deliveries (
             delivery_id TEXT PRIMARY KEY,
             event_name TEXT NOT NULL,
