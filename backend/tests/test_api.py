@@ -685,3 +685,88 @@ def test_query_indexes_are_created_idempotently():
     assert "idx_jobs_project_status_created" in indexes
     assert "idx_audit_project_action_decision_id" in indexes
     assert "idx_knowledge_project_created" in indexes
+
+
+
+def test_ai_plan_endpoint_reports_missing_provider_without_changing_job(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "No Provider"})
+    project_id = created.json()["id"]
+    job = client.post(
+        f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+        json={"request_text": "Review the app architecture and propose improvements."},
+    ).json()
+    response = client.post(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}/plan", headers=HEADERS
+    )
+    assert response.status_code == 503
+    detail = client.get(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}", headers=HEADERS
+    ).json()
+    assert detail["status"] == "awaiting_provider"
+    assert "plan" not in detail
+
+
+def test_ai_plan_endpoint_persists_validated_plan_without_execution(monkeypatch):
+    from app import main as main_module
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    monkeypatch.setattr(main_module, "generate_task_plan", lambda *args: {
+        "provider": "openai", "model": "test-model",
+        "plan": {"summary": "Review the project safely.", "steps": [{
+            "title": "Inspect architecture",
+            "description": "Review source structure and API boundaries.",
+            "verification": "Record findings with file references.",
+        }]},
+    })
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Plan Project"})
+    project_id = created.json()["id"]
+    job = client.post(
+        f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+        json={"request_text": "Review the app architecture and propose improvements."},
+    ).json()
+    planned = client.post(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}/plan", headers=HEADERS
+    )
+    assert planned.status_code == 200
+    assert planned.json()["status"] == "planned"
+    assert planned.json()["executed"] is False
+    assert planned.json()["untrusted_output"] is True
+    assert planned.json()["plan"]["steps"][0]["title"] == "Inspect architecture"
+    detail = client.get(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}", headers=HEADERS
+    ).json()
+    assert detail["status"] == "planned"
+    assert detail["plan_model"] == "test-model"
+    assert detail["plan_untrusted"] is True
+    repeated = client.post(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}/plan", headers=HEADERS
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["plan"] == planned.json()["plan"]
+
+
+def test_ai_planning_obeys_project_policy(monkeypatch):
+    from app import main as main_module
+    monkeypatch.setattr(
+        main_module, "generate_task_plan",
+        lambda *args: (_ for _ in ()).throw(AssertionError("provider must not be called")),
+    )
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Plan Policy"})
+    project_id = created.json()["id"]
+    client.put(
+        f"/v1/projects/{project_id}/policy", headers=HEADERS,
+        json={"rules": {"ai.plan": "deny"}},
+    )
+    job = client.post(
+        f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+        json={"request_text": "Review the app architecture and propose improvements."},
+    ).json()
+    response = client.post(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}/plan", headers=HEADERS
+    )
+    assert response.status_code == 403
+    assert client.get(
+        f"/v1/projects/{project_id}/jobs/{job['job_id']}", headers=HEADERS
+    ).json()["status"] == "awaiting_provider"

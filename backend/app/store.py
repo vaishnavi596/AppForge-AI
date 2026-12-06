@@ -79,6 +79,13 @@ def initialize() -> None:
             status TEXT NOT NULL DEFAULT 'awaiting_provider',
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
+        CREATE TABLE IF NOT EXISTS task_plans (
+            job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            plan_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
         CREATE TABLE IF NOT EXISTS github_installations (
             installation_id TEXT PRIMARY KEY,
             account_login TEXT NOT NULL,
@@ -144,6 +151,7 @@ def row_dict(row: sqlite3.Row) -> dict:
 def default_policy() -> dict:
     return {
         "repository.read": "allow",
+        "ai.plan": "allow",
         "research.run": "allow",
         "build.run": "allow",
         "test.run": "allow",
