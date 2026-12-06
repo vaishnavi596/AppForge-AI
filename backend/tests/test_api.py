@@ -833,3 +833,30 @@ def test_ai_provider_failure_releases_job_state_but_consumes_budget(monkeypatch)
     assert detail["status"] == "awaiting_provider"
     usage = client.get(f"/v1/projects/{project_id}/ai-usage", headers=HEADERS).json()
     assert usage["used"] == 1 and usage["remaining"] == 2
+
+
+
+def test_github_file_api_requires_active_allowlisted_repository(monkeypatch):
+    from app.store import connection
+    installation_id = "999001"
+    with connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO github_installations(installation_id,account_login,account_type,status) VALUES(?,?,?,?)",
+            (installation_id, "appforge-test", "User", "active"),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO github_repositories(installation_id,full_name,private) VALUES(?,?,?)",
+            (installation_id, "appforge-test/read-only-demo", 1),
+        )
+    monkeypatch.delenv("GITHUB_APP_ID", raising=False)
+    monkeypatch.delenv("GITHUB_APP_PRIVATE_KEY", raising=False)
+    linked = client.get(
+        f"/v1/integrations/github/installations/{installation_id}/repositories/appforge-test/read-only-demo/contents/README.md",
+        headers=HEADERS,
+    )
+    assert linked.status_code == 503
+    unlinked = client.get(
+        f"/v1/integrations/github/installations/{installation_id}/repositories/appforge-test/other/contents/README.md",
+        headers=HEADERS,
+    )
+    assert unlinked.status_code == 404
