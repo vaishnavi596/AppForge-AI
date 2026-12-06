@@ -92,6 +92,28 @@ def health():
     return {"status": "ok", "service": "appforge-api", "version": app.version}
 
 
+@app.get("/v1/system/capabilities")
+def system_capabilities(_: str = Depends(require_owner)):
+    """Machine-readable feature contract for clients; never imply unavailable work is live."""
+    return {
+        "service": "appforge-api",
+        "api_version": app.version,
+        "capabilities": [
+            {"id": "project_registry", "status": "available"},
+            {"id": "policy_and_version_history", "status": "available"},
+            {"id": "approval_recording", "status": "available", "executes_actions": False},
+            {"id": "audit_history", "status": "available"},
+            {"id": "task_intake_and_cancellation", "status": "available", "executes_tasks": False},
+            {"id": "github_webhook_metadata", "status": "available", "reads_repository_contents": False},
+            {"id": "source_attributed_knowledge", "status": "available", "automatic_verification": False},
+            {"id": "ai_model_execution", "status": "not_configured"},
+            {"id": "isolated_code_workers", "status": "not_implemented"},
+            {"id": "android_backend_sync", "status": "not_implemented"},
+            {"id": "production_identity_and_mfa", "status": "not_implemented"},
+        ],
+    }
+
+
 @app.get("/v1/projects")
 def list_projects(include_archived: bool = False, limit: int = 100, offset: int = 0,
                   _: str = Depends(require_owner)):
