@@ -102,9 +102,15 @@ def create_project(payload: ProjectCreate, _: str = Depends(require_owner)):
             (project_id, payload.name.strip(), payload.description,
              str(payload.repository_url) if payload.repository_url else None),
         )
+        initial_rules = default_policy()
+        initial_json = json.dumps(initial_rules, sort_keys=True)
         conn.execute(
             "INSERT INTO policies(project_id,version,rules_json) VALUES(?,?,?)",
-            (project_id, 1, json.dumps(default_policy())),
+            (project_id, 1, initial_json),
+        )
+        conn.execute(
+            "INSERT INTO policy_versions(project_id,version,rules_json) VALUES(?,?,?)",
+            (project_id, 1, initial_json),
         )
         write_audit(conn, project_id, "project.create", "allow", "Owner created project.")
         row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
@@ -136,9 +142,14 @@ def update_policy(project_id: str, payload: PolicyUpdate, _: str = Depends(requi
         _project_or_404(conn, project_id)
         current = conn.execute("SELECT version FROM policies WHERE project_id=?", (project_id,)).fetchone()
         version = int(current["version"]) + 1
+        rules_json = json.dumps(rules, sort_keys=True)
         conn.execute(
             "UPDATE policies SET version=?,rules_json=? WHERE project_id=?",
-            (version, json.dumps(rules), project_id),
+            (version, rules_json, project_id),
+        )
+        conn.execute(
+            "INSERT INTO policy_versions(project_id,version,rules_json) VALUES(?,?,?)",
+            (project_id, version, rules_json),
         )
         write_audit(conn, project_id, "policy.update", "allow", "Owner updated project policy.", {"version": version})
         return {"project_id": project_id, "version": version, "rules": rules}
@@ -297,3 +308,50 @@ def list_knowledge(project_id: str | None = None, _: str = Depends(require_owner
                 "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items ORDER BY created_at DESC"
             ).fetchall()
         return {"items": [row_dict(row) for row in rows]}
+
+
+@app.get("/v1/projects/{project_id}/policy/versions")
+def list_policy_versions(project_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        rows = conn.execute(
+            "SELECT version,changed_at FROM policy_versions WHERE project_id=? ORDER BY version DESC",
+            (project_id,),
+        ).fetchall()
+        return {"items": [row_dict(row) for row in rows]}
+
+
+@app.post("/v1/projects/{project_id}/policy/versions/{version}/restore")
+def restore_policy_version(project_id: str, version: int, _: str = Depends(require_owner)):
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        snapshot = conn.execute(
+            "SELECT rules_json FROM policy_versions WHERE project_id=? AND version=?",
+            (project_id, version),
+        ).fetchone()
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="Policy version not found.")
+        current = conn.execute(
+            "SELECT version FROM policies WHERE project_id=?", (project_id,)
+        ).fetchone()
+        new_version = int(current["version"]) + 1
+        rules_json = snapshot["rules_json"]
+        conn.execute(
+            "UPDATE policies SET version=?,rules_json=? WHERE project_id=?",
+            (new_version, rules_json, project_id),
+        )
+        conn.execute(
+            "INSERT INTO policy_versions(project_id,version,rules_json) VALUES(?,?,?)",
+            (project_id, new_version, rules_json),
+        )
+        write_audit(
+            conn, project_id, "policy.restore", "allow",
+            "Owner restored a previous policy snapshot as a new version.",
+            {"restored_from": version, "new_version": new_version},
+        )
+        return {
+            "project_id": project_id,
+            "version": new_version,
+            "restored_from": version,
+            "rules": json.loads(rules_json),
+        }
