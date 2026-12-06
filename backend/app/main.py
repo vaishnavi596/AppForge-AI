@@ -38,6 +38,12 @@ class ProjectCreate(BaseModel):
     repository_url: HttpUrl | None = None
 
 
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    repository_url: HttpUrl | None = None
+
+
 class PolicyUpdate(BaseModel):
     rules: dict[str, str]
 
@@ -87,10 +93,19 @@ def health():
 
 
 @app.get("/v1/projects")
-def list_projects(_: str = Depends(require_owner)):
+def list_projects(include_archived: bool = False, limit: int = 100, offset: int = 0,
+                  _: str = Depends(require_owner)):
+    if limit < 1 or limit > 200 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..200 and offset must be non-negative.")
     with connection() as conn:
-        rows = conn.execute("SELECT * FROM projects ORDER BY created_at DESC").fetchall()
-        return {"items": [row_dict(row) for row in rows]}
+        where = "" if include_archived else "WHERE archived_at IS NULL"
+        rows = conn.execute(
+            f"SELECT * FROM projects {where} ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        total = conn.execute(f"SELECT COUNT(*) FROM projects {where}").fetchone()[0]
+        return {"items": [row_dict(row) for row in rows], "total": total,
+                "limit": limit, "offset": offset}
 
 
 @app.post("/v1/projects", status_code=status.HTTP_201_CREATED)
@@ -122,6 +137,65 @@ def _project_or_404(conn, project_id: str):
     if row is None:
         raise HTTPException(status_code=404, detail="Project not found.")
     return row
+
+
+@app.get("/v1/projects/{project_id}")
+def get_project(project_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        return row_dict(_project_or_404(conn, project_id))
+
+
+@app.patch("/v1/projects/{project_id}")
+def update_project(project_id: str, payload: ProjectUpdate, _: str = Depends(require_owner)):
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one project field to update.")
+    if "name" in changes and changes["name"] is not None:
+        changes["name"] = changes["name"].strip()
+        if not changes["name"]:
+            raise HTTPException(status_code=422, detail="Project name cannot be blank.")
+    if "repository_url" in changes and changes["repository_url"] is not None:
+        changes["repository_url"] = str(changes["repository_url"])
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        assignments = ", ".join(f"{key}=?" for key in changes)
+        conn.execute(
+            f"UPDATE projects SET {assignments}, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (*changes.values(), project_id),
+        )
+        write_audit(conn, project_id, "project.update", "allow",
+                    "Owner updated project metadata.", {"fields": sorted(changes)})
+        return row_dict(_project_or_404(conn, project_id))
+
+
+@app.post("/v1/projects/{project_id}/archive")
+def archive_project(project_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        row = _project_or_404(conn, project_id)
+        if row["archived_at"] is not None:
+            raise HTTPException(status_code=409, detail="Project is already archived.")
+        conn.execute(
+            "UPDATE projects SET archived_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (project_id,),
+        )
+        write_audit(conn, project_id, "project.archive", "allow",
+                    "Owner archived project; data was retained.")
+        return {"project_id": project_id, "archived": True, "data_deleted": False}
+
+
+@app.post("/v1/projects/{project_id}/restore")
+def restore_project(project_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        row = _project_or_404(conn, project_id)
+        if row["archived_at"] is None:
+            raise HTTPException(status_code=409, detail="Project is not archived.")
+        conn.execute(
+            "UPDATE projects SET archived_at=NULL, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (project_id,),
+        )
+        write_audit(conn, project_id, "project.restore", "allow",
+                    "Owner restored archived project.")
+        return {"project_id": project_id, "archived": False, "data_deleted": False}
 
 
 @app.get("/v1/projects/{project_id}/policy")
