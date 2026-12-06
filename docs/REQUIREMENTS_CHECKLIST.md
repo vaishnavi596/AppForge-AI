@@ -4,7 +4,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 
 ## A. Project management
 - [ ] Android control app and web dashboard
-- [~] Multiple separate projects (Android local prototype and backend registry; backend project rename, pagination, archive/restore APIs added in latest batch; tests pending; full tenant isolation not complete)
+- [~] Multiple separate projects (Android local prototype and backend registry; backend project rename, pagination, archive/restore APIs added and covered by passing backend API tests; full tenant isolation not complete)
 - [ ] Manage Global TV Hub and Portfolio V3/CR after their repositories are connected
 - [ ] Create new apps from scratch
 - [~] Per-project settings and policy/audit API foundation added; project metadata lifecycle endpoints added; environment management and verified authorization remain
@@ -95,6 +95,11 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [ ] Scheduled maintenance
 - [ ] Validated cross-project knowledge sharing
 - [ ] Extensible modular architecture
+
+## Current verified baseline (2026-12-06)
+- Backend GitHub Actions run #40: 30 passed, 0 failed; one upstream dependency deprecation warning remains.
+- These tests verify the current backend API foundation only; they do not establish production identity, Android/backend integration, real AI execution, GitHub repository access, or worker isolation.
+- APK build and `main` merge are intentionally outside this milestone.
 
 ## Release acceptance
 

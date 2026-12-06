@@ -33,7 +33,11 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-Tests are authored but have not yet been run in this change batch. No APK build is triggered by this platform branch.
+Latest verified backend test run: GitHub Actions run #40 — 30 passed, 0 failed, with one upstream Starlette/AnyIO deprecation warning. This workflow runs backend tests only; it does not build an Android APK.
+
+## Verification
+
+Run `python -m pytest -q` from this directory. The latest recorded successful CI run is #40 (30 passed). Re-run the workflow after every backend change and inspect both its conclusion and test output.
 
 ## Production requirements
 - Replace the single owner token with reviewed OIDC login/session flow and MFA.
