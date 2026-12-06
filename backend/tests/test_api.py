@@ -483,3 +483,53 @@ def test_job_list_rejects_invalid_pagination():
     assert client.get(
         f"/v1/projects/{project_id}/jobs?offset=-1", headers=HEADERS
     ).status_code == 422
+
+
+
+def test_audit_and_approval_queues_support_pagination_and_filters():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Queue Filters"})
+    project_id = created.json()["id"]
+    for action in ("production.deploy", "data.delete", "repository.read"):
+        response = client.post(
+            f"/v1/projects/{project_id}/actions", headers=HEADERS,
+            json={"action": action, "summary": f"Request {action}"},
+        )
+        assert response.status_code == 200
+
+    audit = client.get(
+        f"/v1/projects/{project_id}/audit?limit=2&offset=0&decision=require_approval",
+        headers=HEADERS,
+    )
+    assert audit.status_code == 200
+    assert audit.json()["total"] == 2
+    assert len(audit.json()["items"]) == 2
+    assert all(item["decision"] == "require_approval" for item in audit.json()["items"])
+
+    pending = client.get(
+        f"/v1/projects/{project_id}/approvals?approval_status=pending&limit=1",
+        headers=HEADERS,
+    )
+    assert pending.status_code == 200
+    assert pending.json()["total"] == 2
+    assert len(pending.json()["items"]) == 1
+    assert pending.json()["items"][0]["status"] == "pending"
+
+    approval_id = pending.json()["items"][0]["id"]
+    decided = client.post(
+        f"/v1/projects/{project_id}/approvals/{approval_id}/decision",
+        headers=HEADERS, json={"decision": "deny"},
+    )
+    assert decided.status_code == 200
+    rejected = client.get(
+        f"/v1/projects/{project_id}/approvals?approval_status=rejected",
+        headers=HEADERS,
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["total"] == 1
+
+    assert client.get(
+        f"/v1/projects/{project_id}/audit?decision=maybe", headers=HEADERS
+    ).status_code == 422
+    assert client.get(
+        f"/v1/projects/{project_id}/approvals?approval_status=unknown", headers=HEADERS
+    ).status_code == 422
