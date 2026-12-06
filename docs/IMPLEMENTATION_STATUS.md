@@ -9,7 +9,7 @@ This file distinguishes code present from functionality actually integrated and 
 | Local project list | Prototype | Device-local create/select only; not server-synced or repository-aware. |
 | Local owner switches | Prototype | Four local switches; not authoritative security policy. |
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
-| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints, project rename/pagination/archive/restore, paginated/filterable job/audit/approval queues, and a truthful authenticated capability manifest; archived-project mutation guards, paginated/status-filtered task queue and conditional cancellation; 21 tests pass in GitHub Actions run #29. |
+| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints, project rename/pagination/archive/restore, paginated/filterable job/audit/approval queues, paginated knowledge and policy-version lists, and a truthful authenticated capability manifest; archived-project mutation guards, paginated/status-filtered task queue and conditional cancellation; 21 tests pass in GitHub Actions run #29. |
 | Owner authentication | Development foundation only | Single environment bearer token; replace with OIDC/MFA before production. |
 | Policy engine | Initial backend code; backend tests pass | Deny-by-default unknown actions; critical actions require approval; immutable policy history and restore-as-new-version API. No external action executor. |
 | Approval queue | API record/decision endpoints added; backend tests pass | Owner decision can be recorded; it never executes the underlying operation. No mobile approval UI or worker execution yet. |
