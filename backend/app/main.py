@@ -49,6 +49,10 @@ class ActionRequest(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class ApprovalDecision(BaseModel):
+    decision: str = Field(pattern="^(approve|deny)$")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "appforge-api", "version": app.version}
@@ -161,3 +165,31 @@ def list_approvals(project_id: str, _: str = Depends(require_owner)):
             (project_id,),
         ).fetchall()
         return {"items": [row_dict(row) for row in rows]}
+
+
+@app.post("/v1/projects/{project_id}/approvals/{approval_id}/decision")
+def decide_approval(project_id: str, approval_id: str, payload: ApprovalDecision,
+                    _: str = Depends(require_owner)):
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        row = conn.execute(
+            "SELECT * FROM approvals WHERE id=? AND project_id=?",
+            (approval_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Approval request not found.")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=409, detail="Approval request is no longer pending.")
+        new_status = "approved" if payload.decision == "approve" else "rejected"
+        conn.execute("UPDATE approvals SET status=? WHERE id=?", (new_status, approval_id))
+        write_audit(
+            conn, project_id, "approval." + payload.decision, "allow",
+            "Owner recorded an approval decision. This does not execute the requested action.",
+            {"approval_id": approval_id, "requested_action": row["action"]},
+        )
+        return {
+            "approval_id": approval_id,
+            "status": new_status,
+            "executed": False,
+            "message": "Decision recorded only; no command, code change or deployment was executed.",
+        }
