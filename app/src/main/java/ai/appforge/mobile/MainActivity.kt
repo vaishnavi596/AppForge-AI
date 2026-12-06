@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderHome() {
-        base("AppForge AI", "आपका AI Software Studio • Version 1.1.0")
+        base("AppForge AI", "आपका AI Software Studio • Version 1.1.1")
         content.addView(label("चुना हुआ प्रोजेक्ट: ${selectedProject()}", 18f))
         content.addView(label("यह बिल्ड स्थानीय Project Manager, Owner Policy और शुरुआती Task Coordinator देता है।"))
         content.addView(action("Project Manager खोलें") { renderProjects() })
