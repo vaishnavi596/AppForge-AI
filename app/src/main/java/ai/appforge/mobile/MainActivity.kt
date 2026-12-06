@@ -8,7 +8,6 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -46,6 +45,7 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setPadding(0, dp(7), 0, dp(7))
+            setTextIsSelectable(true)
         }
 
     private fun action(text: String, onClick: () -> Unit): Button =
@@ -76,7 +76,8 @@ class MainActivity : Activity() {
         content.addView(action("Project Manager खोलें") { renderProjects() })
         content.addView(action("Owner Policy Settings") { renderPolicies() })
         content.addView(action("AI Coordinator / Task Planner") { renderCoordinator() })
-        content.addView(action("Diagnostic Report कॉपी करें") { copyReport() })
+        content.addView(action("Diagnostic Report देखें / Select-Copy") { showReport() })
+        content.addView(action("Diagnostic Report एक क्लिक में कॉपी करें") { copyReport() })
         content.addView(label("सुरक्षा: कोड लिखना, सर्वर कमांड, डेटा हटाना और production deploy अभी approval के बिना निष्पादित नहीं होते।", 13f))
     }
 
@@ -180,8 +181,7 @@ class MainActivity : Activity() {
             "\n\nस्थिति: Plan तैयार। कोई code या server बदलाव execute नहीं हुआ।"
     }
 
-    private fun copyReport() {
-        val report = """
+    private fun diagnosticReport(): String = """
             AppForge AI - Diagnostic Report
             App version: 1.1.0 (Project Manager foundation)
             Package: ai.appforge.mobile
@@ -194,8 +194,17 @@ class MainActivity : Activity() {
             Selected project: ${selectedProject()}
             Do not include passwords, API keys, private tokens or other secrets.
         """.trimIndent()
+
+    private fun showReport() {
+        base("Diagnostic Report", "नीचे के टेक्स्ट को दबाकर Select/Copy करें।")
+        content.addView(label(diagnosticReport(), 14f))
+        content.addView(action("पूरी रिपोर्ट कॉपी करें") { copyReport() })
+        content.addView(action("मुख्य स्क्रीन") { renderHome() })
+    }
+
+    private fun copyReport() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("AppForge AI diagnostic report", report))
+        clipboard.setPrimaryClip(ClipData.newPlainText("AppForge AI diagnostic report", diagnosticReport()))
         toast("Diagnostic report कॉपी हो गई")
     }
 
