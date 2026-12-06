@@ -183,7 +183,7 @@ class MainActivity : Activity() {
 
     private fun diagnosticReport(): String = """
             AppForge AI - Diagnostic Report
-            App version: 1.1.0 (Project Manager foundation)
+            App version: 1.1.1 (selectable text update)
             Package: ai.appforge.mobile
             Android version: ${Build.VERSION.RELEASE}
             Android SDK: ${Build.VERSION.SDK_INT}
