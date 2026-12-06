@@ -38,7 +38,9 @@ def initialize() -> None:
             name TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
             repository_url TEXT,
-            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            archived_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
         CREATE TABLE IF NOT EXISTS policies (
             project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -91,6 +93,13 @@ def initialize() -> None:
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
         """)
+        # Idempotent forward migration for databases created by older app versions.
+        project_columns = {row["name"] for row in conn.execute("PRAGMA table_info(projects)")}
+        if "archived_at" not in project_columns:
+            conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT")
+        if "updated_at" not in project_columns:
+            conn.execute("ALTER TABLE projects ADD COLUMN updated_at TEXT")
+            conn.execute("UPDATE projects SET updated_at=created_at WHERE updated_at IS NULL")
 
 
 def row_dict(row: sqlite3.Row) -> dict:
