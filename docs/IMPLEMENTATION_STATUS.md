@@ -11,7 +11,7 @@ This file distinguishes code present from functionality actually integrated and 
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
 | Backend API | Code added on platform branch; unverified | FastAPI project/policy/audit/task-intake/knowledge endpoints; backend API tests pass in GitHub Actions run #7. |
 | Owner authentication | Development foundation only | Single environment bearer token; replace with OIDC/MFA before production. |
-| Policy engine | Initial backend code; unverified | Deny-by-default unknown actions; critical actions require approval. No external action executor. |
+| Policy engine | Initial backend code; backend tests pass | Deny-by-default unknown actions; critical actions require approval; immutable policy history and restore-as-new-version API. No external action executor. |
 | Approval queue | API record/decision endpoints added; backend tests pass | Owner decision can be recorded; it never executes the underlying operation. No mobile approval UI or worker execution yet. |
 | GitHub integration | Not implemented | GitHub App registration, OAuth, webhooks, repository read/write and PR flow remain. |
 | AI coordinator/model providers | Role catalogue and task intake API added; backend tests pass | Requests are stored as awaiting_provider; no model is connected and no agent executes. |
