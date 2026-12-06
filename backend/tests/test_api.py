@@ -553,3 +553,17 @@ def test_knowledge_cannot_be_attached_to_archived_project():
         },
     )
     assert response.status_code == 409
+
+
+
+def test_capability_manifest_is_owner_only_and_marks_unbuilt_features():
+    denied = client.get("/v1/system/capabilities")
+    assert denied.status_code == 401
+    response = client.get("/v1/system/capabilities", headers=HEADERS)
+    assert response.status_code == 200
+    capabilities = {item["id"]: item for item in response.json()["capabilities"]}
+    assert capabilities["project_registry"]["status"] == "available"
+    assert capabilities["approval_recording"]["executes_actions"] is False
+    assert capabilities["ai_model_execution"]["status"] == "not_configured"
+    assert capabilities["isolated_code_workers"]["status"] == "not_implemented"
+    assert capabilities["android_backend_sync"]["status"] == "not_implemented"
