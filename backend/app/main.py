@@ -19,6 +19,7 @@ from .policy import evaluate, validate_rules
 from .security import require_owner, verify_github_webhook
 from .store import connection, default_policy, initialize, row_dict, write_audit
 from .provider import ProviderFailure, ProviderUnavailable, generate_task_plan, provider_configured
+from .github_app import GitHubAppFailure, GitHubAppNotConfigured, read_repository_file
 
 
 @asynccontextmanager
@@ -871,6 +872,44 @@ async def github_webhook(request: Request):
         "duplicate": False,
         "processed": processed,
         "message": "Verified GitHub installation metadata synced only; no token minted and no repository operation executed.",
+    }
+
+
+@app.get("/v1/integrations/github/installations/{installation_id}/repositories/{owner}/{repo}/contents/{file_path:path}")
+def read_github_repository_file(installation_id: str, owner: str, repo: str,
+                                file_path: str, _: str = Depends(require_owner)):
+    """Read one UTF-8 repository file using a short-lived, read-only GitHub App token."""
+    full_name = f"{owner}/{repo}"
+    with connection() as conn:
+        installation = conn.execute(
+            "SELECT status FROM github_installations WHERE installation_id=?",
+            (installation_id,),
+        ).fetchone()
+        if installation is None or installation["status"] != "active":
+            raise HTTPException(status_code=404, detail="Active GitHub installation not found.")
+        linked = conn.execute(
+            "SELECT 1 FROM github_repositories WHERE installation_id=? AND full_name=?",
+            (installation_id, full_name),
+        ).fetchone()
+        if linked is None:
+            raise HTTPException(status_code=404, detail="Repository is not linked to this GitHub installation.")
+    try:
+        result = read_repository_file(installation_id, owner, repo, file_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except GitHubAppNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GitHubAppFailure as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {
+        "installation_id": installation_id,
+        "repository": full_name,
+        "path": file_path,
+        "sha": result["sha"],
+        "size": result["size"],
+        "text": result["text"],
+        "read_only": True,
+        "executed": False,
     }
 
 

@@ -11,7 +11,7 @@ This is an early backend foundation, not a production deployment.
 - Authorization responses explicitly state that they do not execute external work.
 
 ## Not included
-AI text-only task planning is available through an optional server-side OpenAI configuration. It creates a bounded, validated plan only; it does not read repositories, call tools, edit code, run commands or deploy. GitHub App API access, repository checkout/write, isolated workers, shell/SSH, deployment executor, voice, visual studio and scheduler are not connected.
+AI text-only task planning is available through an optional server-side OpenAI configuration. It creates a bounded, validated plan only; it does not read repositories, call tools, edit code, run commands or deploy. GitHub App installation-token minting and read-only UTF-8 file access are available when server-side GitHub App credentials and verified installation metadata are configured. Repository write, branch/commit/PR creation, isolated workers, shell/SSH, deployment executor, voice, visual studio and scheduler are not connected.
 
 ## Local development
 Use Python 3.11+ in an isolated virtual environment:
@@ -42,6 +42,12 @@ Backend CI runs the backend test suite only; it does not build an Android APK.
 ## Verification
 
 Run `python -m pytest -q` from this directory. The latest recorded successful CI run is #40 (30 passed). Re-run the workflow after every backend change and inspect both its conclusion and test output.
+
+## GitHub App read-only access boundary
+- Set `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` only in backend secret storage. The App must be installed with **Contents: read-only** permission and send signed installation webhooks to populate the installation/repository allow-list.
+- The backend creates short-lived App JWTs and installation tokens on demand; tokens are not persisted or returned to the mobile client.
+- The read endpoint accepts only repositories recorded for an active installation, uses the fixed `api.github.com` host, denies redirects, and limits file responses to 1 MB of UTF-8 text.
+- No repository writes, branches, commits, pull requests, shell execution or builds are enabled by this integration.
 
 ## AI task planning boundary
 - Configure `OPENAI_API_KEY` and `OPENAI_MODEL` only in the backend runtime secret store; never in Android or source control.
