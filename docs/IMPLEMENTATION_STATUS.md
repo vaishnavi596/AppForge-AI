@@ -9,7 +9,7 @@ This file distinguishes code present from functionality actually integrated and 
 | Local project list | Prototype | Device-local create/select only; not server-synced or repository-aware. |
 | Local owner switches | Prototype | Four local switches; not authoritative security policy. |
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
-| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints plus project rename, pagination, archive/restore; archived-project mutation guards, paginated/status-filtered task queue and conditional cancellation; 19 tests pass in GitHub Actions run #25. |
+| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints, project rename/pagination/archive/restore, paginated/filterable job/audit/approval queues, and a truthful authenticated capability manifest; archived-project mutation guards, paginated/status-filtered task queue and conditional cancellation; 21 tests pass in GitHub Actions run #29. |
 | Owner authentication | Development foundation only | Single environment bearer token; replace with OIDC/MFA before production. |
 | Policy engine | Initial backend code; backend tests pass | Deny-by-default unknown actions; critical actions require approval; immutable policy history and restore-as-new-version API. No external action executor. |
 | Approval queue | API record/decision endpoints added; backend tests pass | Owner decision can be recorded; it never executes the underlying operation. No mobile approval UI or worker execution yet. |
@@ -24,7 +24,7 @@ This file distinguishes code present from functionality actually integrated and 
 
 ## Latest verification
 
-- GitHub Actions: [Backend Tests run #25](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47639067662) — success, 19 passed, 1 dependency deprecation warning.
+- GitHub Actions: [Backend Tests run #29](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47639675032) — success, 21 passed, 1 dependency deprecation warning.
 - Webhook intake verifies signatures, deduplicates delivery IDs, syncs only installation/repository metadata, and does not retain payload bodies, mint tokens, execute workflows, or read/write repository contents.
 - Android APK build was not triggered.
 
