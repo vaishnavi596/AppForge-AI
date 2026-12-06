@@ -10,11 +10,11 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from pydantic import BaseModel, Field, HttpUrl
 
 from .policy import evaluate, validate_rules
-from .security import require_owner
+from .security import require_owner, verify_github_webhook
 from .store import connection, default_policy, initialize, row_dict, write_audit
 
 
@@ -428,4 +428,62 @@ def restore_policy_version(project_id: str, version: int, _: str = Depends(requi
             "version": new_version,
             "restored_from": version,
             "rules": json.loads(rules_json),
+        }
+
+
+@app.post("/v1/integrations/github/webhook", status_code=status.HTTP_202_ACCEPTED)
+async def github_webhook(request: Request):
+    """Record verified delivery metadata only; never executes repository actions."""
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > 1_000_000:
+                raise HTTPException(status_code=413, detail="Webhook payload exceeds 1 MB.")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+    body = await request.body()
+    if len(body) > 1_000_000:
+        raise HTTPException(status_code=413, detail="Webhook payload exceeds 1 MB.")
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not verify_github_webhook(body, signature):
+        raise HTTPException(status_code=401, detail="Invalid GitHub webhook signature.")
+    delivery_id = request.headers.get("X-GitHub-Delivery")
+    event_name = request.headers.get("X-GitHub-Event")
+    if not delivery_id or len(delivery_id) > 200 or not event_name or len(event_name) > 100:
+        raise HTTPException(status_code=400, detail="GitHub delivery and event headers are required.")
+    try:
+        payload = json.loads(body or b"{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Webhook body must be valid JSON.")
+    action_name = payload.get("action") if isinstance(payload, dict) else None
+    if action_name is not None and not isinstance(action_name, str):
+        action_name = None
+    with connection() as conn:
+        existing = conn.execute(
+            "SELECT delivery_id FROM github_webhook_deliveries WHERE delivery_id=?",
+            (delivery_id,),
+        ).fetchone()
+        if existing:
+            return {"accepted": True, "duplicate": True, "processed": False}
+        conn.execute(
+            "INSERT INTO github_webhook_deliveries(delivery_id,event_name,action_name) VALUES(?,?,?)",
+            (delivery_id, event_name, action_name),
+        )
+    return {
+        "accepted": True,
+        "duplicate": False,
+        "processed": False,
+        "message": "Signed delivery metadata recorded only; no repository operation or workflow was executed.",
+    }
+
+
+@app.get("/v1/integrations/github/webhook-deliveries")
+def list_github_webhook_deliveries(_: str = Depends(require_owner)):
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT delivery_id,event_name,action_name,received_at FROM github_webhook_deliveries ORDER BY received_at DESC LIMIT 100"
+        ).fetchall()
+        return {
+            "items": [row_dict(row) for row in rows],
+            "message": "Metadata only; webhook payloads are not retained.",
         }
