@@ -53,6 +53,35 @@ class ApprovalDecision(BaseModel):
     decision: str = Field(pattern="^(approve|deny)$")
 
 
+class JobCreate(BaseModel):
+    request_text: str = Field(min_length=5, max_length=12000)
+
+
+class KnowledgeCreate(BaseModel):
+    project_id: str | None = None
+    title: str = Field(min_length=1, max_length=240)
+    source_url: HttpUrl
+    publisher: str = Field(min_length=1, max_length=160)
+    retrieved_at: str = Field(min_length=10, max_length=40)
+    version_label: str = Field(default="", max_length=120)
+    confidence: float = Field(ge=0.0, le=1.0)
+    review_after: str | None = Field(default=None, max_length=40)
+    content: str = Field(min_length=1, max_length=20000)
+
+
+AGENT_ROLES = [
+    {"id": "project_manager", "name": "Project Manager", "scope": "requirements, milestones and task tracking"},
+    {"id": "researcher", "name": "Researcher", "scope": "source-backed technical and market research"},
+    {"id": "architect", "name": "Software Architect", "scope": "system design, APIs and data models"},
+    {"id": "ui_ux", "name": "UI/UX Designer", "scope": "flows, wireframes and visual review"},
+    {"id": "developer", "name": "Developer", "scope": "code analysis and implementation"},
+    {"id": "database_api", "name": "Database/API Engineer", "scope": "schemas, migrations and API contracts"},
+    {"id": "qa", "name": "QA Engineer", "scope": "tests, regressions and evidence"},
+    {"id": "security", "name": "Security Reviewer", "scope": "threat modeling and security review"},
+    {"id": "server_ops", "name": "Server Operations", "scope": "approved infrastructure operations"},
+]
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "appforge-api", "version": app.version}
@@ -193,3 +222,79 @@ def decide_approval(project_id: str, approval_id: str, payload: ApprovalDecision
             "executed": False,
             "message": "Decision recorded only; no command, code change or deployment was executed.",
         }
+
+
+@app.get("/v1/agents")
+def list_agent_roles(_: str = Depends(require_owner)):
+    return {
+        "items": AGENT_ROLES,
+        "execution_enabled": False,
+        "message": "Role catalogue only. No AI models or agents are connected in this milestone.",
+    }
+
+
+@app.post("/v1/projects/{project_id}/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_job(project_id: str, payload: JobCreate, _: str = Depends(require_owner)):
+    job_id = str(uuid.uuid4())
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        conn.execute(
+            "INSERT INTO jobs(id,project_id,request_text,status) VALUES(?,?,?,'awaiting_provider')",
+            (job_id, project_id, payload.request_text.strip()),
+        )
+        write_audit(conn, project_id, "job.submit", "allow",
+                    "Task saved; no AI provider or execution worker is connected.",
+                    {"job_id": job_id})
+        return {
+            "job_id": job_id,
+            "status": "awaiting_provider",
+            "executed": False,
+            "message": "Request saved for future AI orchestration. No model was called and no code was changed.",
+        }
+
+
+@app.get("/v1/projects/{project_id}/jobs")
+def list_jobs(project_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        rows = conn.execute(
+            "SELECT id,project_id,request_text,status,created_at FROM jobs WHERE project_id=? ORDER BY created_at DESC",
+            (project_id,),
+        ).fetchall()
+        return {"items": [row_dict(row) for row in rows]}
+
+
+@app.post("/v1/knowledge", status_code=status.HTTP_201_CREATED)
+def create_knowledge(payload: KnowledgeCreate, _: str = Depends(require_owner)):
+    item_id = str(uuid.uuid4())
+    with connection() as conn:
+        if payload.project_id:
+            _project_or_404(conn, payload.project_id)
+        conn.execute(
+            """INSERT INTO knowledge_items
+            (id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,content)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (item_id, payload.project_id, payload.title, str(payload.source_url),
+             payload.publisher, payload.retrieved_at, payload.version_label,
+             payload.confidence, payload.review_after, payload.content),
+        )
+        write_audit(conn, payload.project_id, "knowledge.create", "allow",
+                    "Source-attributed knowledge item stored.", {"knowledge_id": item_id})
+        return {"id": item_id, "status": "stored", "verified": False,
+                "message": "Source metadata stored; content has not been independently verified."}
+
+
+@app.get("/v1/knowledge")
+def list_knowledge(project_id: str | None = None, _: str = Depends(require_owner)):
+    with connection() as conn:
+        if project_id:
+            _project_or_404(conn, project_id)
+            rows = conn.execute(
+                "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items WHERE project_id=? OR project_id IS NULL ORDER BY created_at DESC",
+                (project_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items ORDER BY created_at DESC"
+            ).fetchall()
+        return {"items": [row_dict(row) for row in rows]}
