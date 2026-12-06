@@ -97,7 +97,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [ ] Extensible modular architecture
 
 ## Current verified baseline (2026-12-06)
-- Backend GitHub Actions run #43: 38 passed, 0 failed; one upstream Starlette/AnyIO deprecation warning remains. Run #44 is validating the added daily usage budget controls.
+- Backend GitHub Actions run #47: 40 passed, 0 failed; one upstream Starlette/AnyIO deprecation warning remains.
 - These tests verify the current backend API and mocked AI-planning boundary only; no live provider credentials are configured. They do not establish production identity, Android/backend integration, autonomous agents, GitHub repository access, or worker isolation.
 - APK build and `main` merge are intentionally outside this milestone.
 
