@@ -3,7 +3,7 @@
 ## Initial topology
 
 - Android client: project list, chat/workspace shell, owner policy settings, build status, approvals, and audit history.
-- Backend API (initial code added on platform branch): temporary environment-token owner gate, SQLite project registry, per-project policy evaluation, approval records and audit events. OIDC, tenant isolation, managed database, job orchestration and provider adapters remain future work.
+- Backend API (initial code added on platform branch): temporary environment-token owner gate, SQLite project registry, per-project policy evaluation, approval records and audit events. OIDC, tenant isolation and managed database remain future work. An optional fixed-endpoint OpenAI text-planning adapter is implemented with project policy, bounded validated output and daily usage budget; autonomous orchestration and workers remain future work.
 - AI orchestration (future phase): Coordinator and specialist agents with bounded tools and project-scoped context.
 - Worker plane (future phase): isolated build, test, research, and code execution jobs.
 - Integrations (future phase): GitHub, model providers, speech services, storage, and deployment targets.

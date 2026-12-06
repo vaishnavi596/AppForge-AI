@@ -25,6 +25,7 @@ export APPFORGE_DB_PATH="./data/appforge.db"
 # Optional text-only AI planning; keep this key server-side.
 export OPENAI_API_KEY=""
 export OPENAI_MODEL="gpt-4o-mini"
+export APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY="20"
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -47,6 +48,7 @@ Run `python -m pytest -q` from this directory. The latest recorded successful CI
 - The adapter uses a fixed HTTPS endpoint, disables redirects, enforces a 30-second timeout and 1 MB response cap, and validates a strict JSON plan schema.
 - Provider output is untrusted display data. It is not executed, passed to tools, or treated as approval to change code.
 - Project policy action `ai.plan` defaults to allow for new projects and can be denied by the owner. Existing projects without this rule default to deny until their policy is updated.
+- A per-project UTC-day plan budget defaults to 20 and is configurable from 1 to 1000 with `APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY`. Attempts reaching the provider consume budget even if the provider fails, preventing retries from bypassing cost controls. The authenticated `/v1/projects/{project_id}/ai-usage` endpoint reports usage.
 
 ## Production requirements
 - Replace the single owner token with reviewed OIDC login/session flow and MFA.

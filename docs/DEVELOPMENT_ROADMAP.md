@@ -22,8 +22,8 @@ All versions below are planned milestones, not claims of completed functionality
 - Project-scoped audit history
 
 ## V1.3 — AI and language
-- Model-provider adapter
-- Coordinator and initial specialist roles
+- Optional server-side OpenAI text-planning adapter with project policy and daily usage budget (initial slice implemented)
+- Provider-neutral multi-model routing, Coordinator and actual specialist workers (planned)
 - Hindi, English, and Hinglish text interaction
 - Voice input/output after provider and privacy decisions
 

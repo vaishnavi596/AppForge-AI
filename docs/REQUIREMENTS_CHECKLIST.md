@@ -15,7 +15,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [ ] Hinglish and mixed technical language
 - [ ] Hindi/English spoken responses
 - [ ] Text, voice, and visual interaction modes
-- [ ] Main AI Coordinator with specialist agents (only a local rule-based task outline exists; no AI agents)
+- [~] Backend AI text-only task planner with optional OpenAI adapter, strict output validation, project policy and per-project daily budget; mobile app still has only a local rule-based outline; no autonomous agents or tool execution
 
 ## C. Research and knowledge
 - [ ] Configurable background research when service, compute, and budget are available
@@ -83,22 +83,22 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [x] Project registry and per-project policy persistence (backend API tests pass)
 - [x] Immutable policy version history and restore-as-new-version API (backend API tests pass)
 - [x] Approval request records, owner decision records and audit history (backend API tests pass)
-- [x] Task intake records, specialist-role catalogue and source-provenance knowledge records (backend API tests pass; no AI execution or automated research yet)
+- [x] Task intake records, specialist-role catalogue and source-provenance knowledge records (backend API tests pass)\n- [~] Optional text-only AI planning API, strict response validation, policy gate, persisted plan records and per-project UTC daily usage budget (backend tests pass; no code execution or autonomous agents)
 - [ ] Production identity (OIDC/PKCE/MFA), tenant isolation and managed database
 - [ ] Approval UI, policy history/version rollback and execution workflow
 - [~] Task intake, status inspection and pre-execution cancellation API; background queue, isolated workers and execution evidence remain
 
 ## J. Extensibility
 - [ ] Plugin and tool system
-- [ ] Multiple AI model providers
+- [~] One optional OpenAI text-planning adapter; provider-neutral multi-model routing is not implemented
 - [ ] Cloud and local build options
 - [ ] Scheduled maintenance
 - [ ] Validated cross-project knowledge sharing
 - [ ] Extensible modular architecture
 
 ## Current verified baseline (2026-12-06)
-- Backend GitHub Actions run #40: 30 passed, 0 failed; one upstream dependency deprecation warning remains.
-- These tests verify the current backend API foundation only; they do not establish production identity, Android/backend integration, real AI execution, GitHub repository access, or worker isolation.
+- Backend GitHub Actions run #43: 38 passed, 0 failed; one upstream Starlette/AnyIO deprecation warning remains. Run #44 is validating the added daily usage budget controls.
+- These tests verify the current backend API and mocked AI-planning boundary only; no live provider credentials are configured. They do not establish production identity, Android/backend integration, autonomous agents, GitHub repository access, or worker isolation.
 - APK build and `main` merge are intentionally outside this milestone.
 
 ## Release acceptance
