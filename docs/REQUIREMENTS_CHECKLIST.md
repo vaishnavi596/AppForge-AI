@@ -86,7 +86,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 - [x] Task intake records, specialist-role catalogue and source-provenance knowledge records (backend API tests pass; no AI execution or automated research yet)
 - [ ] Production identity (OIDC/PKCE/MFA), tenant isolation and managed database
 - [ ] Approval UI, policy history/version rollback and execution workflow
-- [ ] Background job queue, isolated workers and execution evidence
+- [~] Task intake, status inspection and pre-execution cancellation API; background queue, isolated workers and execution evidence remain
 
 ## J. Extensibility
 - [ ] Plugin and tool system
