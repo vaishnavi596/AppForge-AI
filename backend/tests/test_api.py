@@ -74,3 +74,40 @@ def test_approval_decision_records_but_never_executes():
     assert response.status_code == 200
     assert response.json()["status"] == "approved"
     assert response.json()["executed"] is False
+
+
+
+def test_task_intake_is_saved_but_not_executed():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Task Project"})
+    project_id = created.json()["id"]
+    response = client.post(
+        f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+        json={"request_text": "Review the app architecture and propose improvements."},
+    )
+    assert response.status_code == 202
+    assert response.json()["status"] == "awaiting_provider"
+    assert response.json()["executed"] is False
+    roles = client.get("/v1/agents", headers=HEADERS).json()
+    assert roles["execution_enabled"] is False
+    assert len(roles["items"]) >= 5
+
+
+def test_knowledge_requires_source_provenance():
+    response = client.post(
+        "/v1/knowledge", headers=HEADERS,
+        json={
+            "title": "Android architecture guidance",
+            "source_url": "https://developer.android.com/topic/architecture",
+            "publisher": "Android Developers",
+            "retrieved_at": "2026-12-06T00:00:00Z",
+            "version_label": "current docs",
+            "confidence": 0.95,
+            "review_after": "2027-03-06",
+            "content": "Use UI and data layers with repositories as data boundaries.",
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["verified"] is False
+    listed = client.get("/v1/knowledge", headers=HEADERS)
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["publisher"] == "Android Developers"
