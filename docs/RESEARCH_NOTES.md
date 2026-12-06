@@ -27,6 +27,9 @@ Sources:
 - GitHub Docs, Choosing permissions for a GitHub App: https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app
 - GitHub Docs, Installation access tokens: https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app
 
+### Implemented webhook boundary (limited foundation)
+The current backend webhook endpoint verifies GitHub's `X-Hub-Signature-256` using a runtime-only `GITHUB_WEBHOOK_SECRET`, caps request bodies at 1 MB, deduplicates by `X-GitHub-Delivery`, and stores only delivery/event/action metadata. It deliberately does not retain payload bodies or execute repository workflows. This is not a GitHub App installation or repository integration; those require App registration, least-privilege permissions, installation-token minting, and explicit approval-gated write paths.
+
 ## 4. API security
 **Decision:** every route accepting a project identifier must verify identity and project-level authorization. Apply request validation, rate limits, bounded resource use, audit records, and SSRF-safe outbound networking. Repository files, web pages, logs and model output are untrusted data, not system instructions.
 
