@@ -84,9 +84,26 @@ def default_policy() -> dict:
     }
 
 
+def _redact(value):
+    if isinstance(value, dict):
+        safe = {}
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if any(word in lowered for word in ("token", "password", "secret", "private", "authorization", "credential", "api_key")):
+                safe[str(key)] = "[REDACTED]"
+            else:
+                safe[str(key)] = _redact(item)
+        return safe
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    if isinstance(value, str) and len(value) > 2000:
+        return value[:2000] + "…[TRUNCATED]"
+    return value
+
+
 def write_audit(conn: sqlite3.Connection, project_id: str | None, action: str,
                 decision: str, reason: str, details: dict | None = None) -> None:
     conn.execute(
         "INSERT INTO audit_events(project_id,actor,action,decision,reason,details_json) VALUES(?,?,?,?,?,?)",
-        (project_id, "owner", action, decision, reason, json.dumps(details or {}, ensure_ascii=False)),
+        (project_id, "owner", action, decision, reason, json.dumps(_redact(details or {}), ensure_ascii=False)),
     )
