@@ -433,7 +433,7 @@ def restore_policy_version(project_id: str, version: int, _: str = Depends(requi
 
 @app.post("/v1/integrations/github/webhook", status_code=status.HTTP_202_ACCEPTED)
 async def github_webhook(request: Request):
-    """Record verified delivery metadata only; never executes repository actions."""
+    """Verify GitHub delivery and sync installation/repository metadata only."""
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -444,8 +444,7 @@ async def github_webhook(request: Request):
     body = await request.body()
     if len(body) > 1_000_000:
         raise HTTPException(status_code=413, detail="Webhook payload exceeds 1 MB.")
-    signature = request.headers.get("X-Hub-Signature-256")
-    if not verify_github_webhook(body, signature):
+    if not verify_github_webhook(body, request.headers.get("X-Hub-Signature-256")):
         raise HTTPException(status_code=401, detail="Invalid GitHub webhook signature.")
     delivery_id = request.headers.get("X-GitHub-Delivery")
     event_name = request.headers.get("X-GitHub-Event")
@@ -455,9 +454,13 @@ async def github_webhook(request: Request):
         payload = json.loads(body or b"{}")
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Webhook body must be valid JSON.")
-    action_name = payload.get("action") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Webhook JSON must be an object.")
+    action_name = payload.get("action")
     if action_name is not None and not isinstance(action_name, str):
         action_name = None
+
+    processed = False
     with connection() as conn:
         existing = conn.execute(
             "SELECT delivery_id FROM github_webhook_deliveries WHERE delivery_id=?",
@@ -465,6 +468,70 @@ async def github_webhook(request: Request):
         ).fetchone()
         if existing:
             return {"accepted": True, "duplicate": True, "processed": False}
+
+        if event_name == "installation":
+            installation = payload.get("installation") or {}
+            account = installation.get("account") or {}
+            installation_id = installation.get("id")
+            login = account.get("login")
+            if installation_id is not None and isinstance(login, str) and login:
+                iid = str(installation_id)
+                account_type = str(account.get("type") or "")[:80]
+                state = {
+                    "deleted": "deleted",
+                    "suspend": "suspended",
+                    "unsuspend": "active",
+                    "created": "active",
+                    "new_permissions_accepted": "active",
+                }.get(action_name)
+                if state:
+                    conn.execute(
+                        """INSERT INTO github_installations
+                        (installation_id,account_login,account_type,status)
+                        VALUES(?,?,?,?)
+                        ON CONFLICT(installation_id) DO UPDATE SET
+                        account_login=excluded.account_login,
+                        account_type=excluded.account_type,
+                        status=excluded.status,
+                        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')""",
+                        (iid, login[:160], account_type, state),
+                    )
+                    if state == "deleted":
+                        conn.execute("DELETE FROM github_repositories WHERE installation_id=?", (iid,))
+                    processed = True
+
+        elif event_name == "installation_repositories":
+            installation = payload.get("installation") or {}
+            installation_id = installation.get("id")
+            if installation_id is not None:
+                iid = str(installation_id)
+                known = conn.execute(
+                    "SELECT installation_id FROM github_installations WHERE installation_id=? AND status='active'",
+                    (iid,),
+                ).fetchone()
+                if known:
+                    for repo_item in payload.get("repositories_added") or []:
+                        full_name = repo_item.get("full_name") if isinstance(repo_item, dict) else None
+                        if isinstance(full_name, str) and "/" in full_name and len(full_name) <= 255:
+                            conn.execute(
+                                """INSERT INTO github_repositories(installation_id,full_name,private)
+                                VALUES(?,?,?) ON CONFLICT(installation_id,full_name)
+                                DO UPDATE SET private=excluded.private""",
+                                (iid, full_name, 1 if repo_item.get("private") else 0),
+                            )
+                    for repo_item in payload.get("repositories_removed") or []:
+                        full_name = repo_item.get("full_name") if isinstance(repo_item, dict) else None
+                        if isinstance(full_name, str):
+                            conn.execute(
+                                "DELETE FROM github_repositories WHERE installation_id=? AND full_name=?",
+                                (iid, full_name),
+                            )
+                    conn.execute(
+                        "UPDATE github_installations SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE installation_id=?",
+                        (iid,),
+                    )
+                    processed = True
+
         conn.execute(
             "INSERT INTO github_webhook_deliveries(delivery_id,event_name,action_name) VALUES(?,?,?)",
             (delivery_id, event_name, action_name),
@@ -472,8 +539,8 @@ async def github_webhook(request: Request):
     return {
         "accepted": True,
         "duplicate": False,
-        "processed": False,
-        "message": "Signed delivery metadata recorded only; no repository operation or workflow was executed.",
+        "processed": processed,
+        "message": "Verified GitHub installation metadata synced only; no token minted and no repository operation executed.",
     }
 
 
@@ -487,3 +554,38 @@ def list_github_webhook_deliveries(_: str = Depends(require_owner)):
             "items": [row_dict(row) for row in rows],
             "message": "Metadata only; webhook payloads are not retained.",
         }
+
+
+@app.get("/v1/integrations/github/installations")
+def list_github_installations(_: str = Depends(require_owner)):
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT installation_id,account_login,account_type,status,updated_at FROM github_installations ORDER BY updated_at DESC"
+        ).fetchall()
+        return {"items": [row_dict(row) for row in rows]}
+
+
+@app.get("/v1/integrations/github/repositories")
+def list_github_repositories(installation_id: str | None = None,
+                             _: str = Depends(require_owner)):
+    with connection() as conn:
+        if installation_id:
+            rows = conn.execute(
+                """SELECT r.installation_id,r.full_name,r.private
+                FROM github_repositories r JOIN github_installations i
+                ON i.installation_id=r.installation_id
+                WHERE r.installation_id=? AND i.status='active'
+                ORDER BY r.full_name""",
+                (installation_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT r.installation_id,r.full_name,r.private
+                FROM github_repositories r JOIN github_installations i
+                ON i.installation_id=r.installation_id
+                WHERE i.status='active' ORDER BY r.full_name"""
+            ).fetchall()
+        items = [row_dict(row) for row in rows]
+        for item in items:
+            item["private"] = bool(item["private"])
+        return {"items": items}
