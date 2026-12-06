@@ -424,3 +424,62 @@ def test_job_can_be_inspected_and_cancelled_before_execution():
 
     audit = client.get(f"/v1/projects/{project_id}/audit", headers=HEADERS).json()["items"]
     assert any(item["action"] == "job.cancel" for item in audit)
+
+
+
+def test_archived_project_rejects_mutations_and_job_queue_is_paginated():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Archived Guard"})
+    project_id = created.json()["id"]
+    job_ids = []
+    for number in range(3):
+        response = client.post(
+            f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+            json={"request_text": f"Queue review request number {number}."},
+        )
+        assert response.status_code == 202
+        job_ids.append(response.json()["job_id"])
+
+    page = client.get(
+        f"/v1/projects/{project_id}/jobs?limit=2&offset=0", headers=HEADERS
+    )
+    assert page.status_code == 200
+    assert page.json()["total"] == 3
+    assert len(page.json()["items"]) == 2
+    assert page.json()["limit"] == 2
+
+    filtered = client.get(
+        f"/v1/projects/{project_id}/jobs?job_status=awaiting_provider", headers=HEADERS
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 3
+    assert client.get(
+        f"/v1/projects/{project_id}/jobs?job_status=running", headers=HEADERS
+    ).status_code == 422
+
+    assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 200
+    assert client.post(
+        f"/v1/projects/{project_id}/jobs/{job_ids[0]}/cancel", headers=HEADERS
+    ).status_code == 409
+    assert client.patch(
+        f"/v1/projects/{project_id}", headers=HEADERS, json={"name": "Should Not Change"}
+    ).status_code == 409
+    assert client.put(
+        f"/v1/projects/{project_id}/policy", headers=HEADERS,
+        json={"rules": {"repository.read": "deny"}},
+    ).status_code == 409
+    assert client.post(
+        f"/v1/projects/{project_id}/actions", headers=HEADERS,
+        json={"action": "repository.read", "summary": "Read archived project"},
+    ).status_code == 409
+    assert client.post(f"/v1/projects/{project_id}/restore", headers=HEADERS).status_code == 200
+
+
+def test_job_list_rejects_invalid_pagination():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Job Pagination"})
+    project_id = created.json()["id"]
+    assert client.get(
+        f"/v1/projects/{project_id}/jobs?limit=0", headers=HEADERS
+    ).status_code == 422
+    assert client.get(
+        f"/v1/projects/{project_id}/jobs?offset=-1", headers=HEADERS
+    ).status_code == 422
