@@ -52,6 +52,25 @@ def test_unknown_project_is_not_accessible():
 
 
 def test_critical_action_cannot_be_auto_allowed():
-    response = client.put("/v1/projects/nope/policy", headers=HEADERS,
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Policy Test"})
+    project_id = created.json()["id"]
+    response = client.put(f"/v1/projects/{project_id}/policy", headers=HEADERS,
                           json={"rules": {"data.delete": "allow"}})
-    assert response.status_code == 422
+    assert response.status_code == 200
+    assert response.json()["rules"]["data.delete"] == "require_approval"
+
+
+def test_approval_decision_records_but_never_executes():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Approval Test"})
+    project_id = created.json()["id"]
+    pending = client.post(
+        f"/v1/projects/{project_id}/actions", headers=HEADERS,
+        json={"action": "production.deploy", "summary": "Deploy release"},
+    ).json()
+    response = client.post(
+        f"/v1/projects/{project_id}/approvals/{pending['approval_id']}/decision",
+        headers=HEADERS, json={"decision": "approve"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "approved"
+    assert response.json()["executed"] is False
