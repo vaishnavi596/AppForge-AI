@@ -300,3 +300,96 @@ def test_database_migration_adds_project_lifecycle_columns(tmp_path, monkeypatch
     assert "updated_at" in columns
     assert row[0] is None
     assert row[1] == row[2]
+
+
+def test_github_installation_and_repository_metadata_sync():
+    def send(event, delivery, payload):
+        body = __import__("json").dumps(payload, separators=(",", ":")).encode()
+        signature = "sha256=" + hmac.new(
+            b"test-webhook-secret", body, hashlib.sha256
+        ).hexdigest()
+        return client.post(
+            "/v1/integrations/github/webhook",
+            content=body,
+            headers={
+                "X-Hub-Signature-256": signature,
+                "X-GitHub-Delivery": delivery,
+                "X-GitHub-Event": event,
+                "Content-Type": "application/json",
+            },
+        )
+
+    installed = send(
+        "installation", "install-created-01",
+        {
+            "action": "created",
+            "installation": {
+                "id": 98765,
+                "account": {"login": "appforge-owner", "type": "User"},
+            },
+        },
+    )
+    assert installed.status_code == 202
+    assert installed.json()["processed"] is True
+
+    added = send(
+        "installation_repositories", "install-repos-added-01",
+        {
+            "action": "added",
+            "installation": {"id": 98765},
+            "repositories_added": [
+                {"full_name": "appforge-owner/sample-app", "private": True},
+                {"full_name": "appforge-owner/public-demo", "private": False},
+            ],
+            "repositories_removed": [],
+        },
+    )
+    assert added.json()["processed"] is True
+
+    installations = client.get(
+        "/v1/integrations/github/installations", headers=HEADERS
+    ).json()["items"]
+    installation = next(item for item in installations if item["installation_id"] == "98765")
+    assert installation["account_login"] == "appforge-owner"
+    assert installation["status"] == "active"
+
+    repositories = client.get(
+        "/v1/integrations/github/repositories?installation_id=98765",
+        headers=HEADERS,
+    ).json()["items"]
+    assert len(repositories) == 2
+    private_repo = next(item for item in repositories if item["full_name"].endswith("sample-app"))
+    assert private_repo["private"] is True
+
+    removed = send(
+        "installation_repositories", "install-repos-removed-01",
+        {
+            "action": "removed",
+            "installation": {"id": 98765},
+            "repositories_added": [],
+            "repositories_removed": [{"full_name": "appforge-owner/sample-app"}],
+        },
+    )
+    assert removed.json()["processed"] is True
+    remaining = client.get(
+        "/v1/integrations/github/repositories?installation_id=98765",
+        headers=HEADERS,
+    ).json()["items"]
+    assert [item["full_name"] for item in remaining] == ["appforge-owner/public-demo"]
+
+    suspended = send(
+        "installation", "install-suspended-01",
+        {
+            "action": "suspend",
+            "installation": {
+                "id": 98765,
+                "account": {"login": "appforge-owner", "type": "User"},
+            },
+        },
+    )
+    assert suspended.json()["processed"] is True
+    inactive_repos = client.get(
+        "/v1/integrations/github/repositories?installation_id=98765",
+        headers=HEADERS,
+    ).json()["items"]
+    assert inactive_repos == []
