@@ -393,3 +393,34 @@ def test_github_installation_and_repository_metadata_sync():
         headers=HEADERS,
     ).json()["items"]
     assert inactive_repos == []
+
+
+def test_job_can_be_inspected_and_cancelled_before_execution():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Job Control"})
+    project_id = created.json()["id"]
+    submitted = client.post(
+        f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+        json={"request_text": "Prepare a code review plan for this project."},
+    )
+    job_id = submitted.json()["job_id"]
+
+    detail = client.get(
+        f"/v1/projects/{project_id}/jobs/{job_id}", headers=HEADERS
+    )
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "awaiting_provider"
+
+    cancelled = client.post(
+        f"/v1/projects/{project_id}/jobs/{job_id}/cancel", headers=HEADERS
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["executed"] is False
+
+    repeated = client.post(
+        f"/v1/projects/{project_id}/jobs/{job_id}/cancel", headers=HEADERS
+    )
+    assert repeated.status_code == 409
+
+    audit = client.get(f"/v1/projects/{project_id}/audit", headers=HEADERS).json()["items"]
+    assert any(item["action"] == "job.cancel" for item in audit)
