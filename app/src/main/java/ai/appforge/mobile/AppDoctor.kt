@@ -34,9 +34,9 @@ object AppDoctor {
                         throwable.printStackTrace(PrintWriter(writer))
                     }.toString()
                     val crash = buildString {
-                        appendLine("Captured: \${timestamp()}")
-                        appendLine("Thread: \${thread.name}")
-                        appendLine("Exception: \${throwable.javaClass.name}")
+                        appendLine("Captured: ${timestamp()}")
+                        appendLine("Thread: ${thread.name}")
+                        appendLine("Exception: ${throwable.javaClass.name}")
                         appendLine(sanitize(trace))
                     }
                     File(appContext.filesDir, CRASH_FILE).writeText(crash.take(12000))
@@ -82,16 +82,16 @@ object AppDoctor {
 
         return buildString {
             appendLine("APPFORGE AI — APP DOCTOR REPORT")
-            appendLine("Generated: \${timestamp()}")
+            appendLine("Generated: ${timestamp()}")
             appendLine("App version: $versionName")
-            appendLine("Package: \${appContext.packageName}")
-            appendLine("Android: \${Build.VERSION.RELEASE} (SDK \${Build.VERSION.SDK_INT})")
-            appendLine("Selected project: \${sanitize(selectedProject)}")
+            appendLine("Package: ${appContext.packageName}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Selected project: ${sanitize(selectedProject)}")
             appendLine("Saved project count: $projectCount")
             appendLine()
-            appendLine("LOCAL HEALTH: \${if (allOk) "PASS" else "NEEDS ATTENTION"}")
+            appendLine("LOCAL HEALTH: ${if (allOk) "PASS" else "NEEDS ATTENTION"}")
             checks.forEach { (name, ok) ->
-                appendLine("\${if (ok) "PASS" else "FAIL"} — $name")
+                appendLine("${if (ok) "PASS" else "FAIL"} — $name")
             }
             appendLine()
             appendLine("LATEST CAPTURED APP CRASH:")
@@ -114,10 +114,10 @@ object AppDoctor {
 
     private fun sanitize(value: String): String {
         val credentialPattern = Regex(
-            "(?i)(access[-_ ]?token|refresh[-_ ]?token|api[-_ ]?key|client[-_ ]?secret|password|authorization)\\\\s*[:=]\\\\s*[^\\\\s,;]+"
+            "(?i)(access[-_ ]?token|refresh[-_ ]?token|api[-_ ]?key|client[-_ ]?secret|password|authorization)\\s*[:=]\\s*[^\\s,;]+"
         )
         return value
             .replace(credentialPattern, "\$1=[REDACTED]")
-            .replace(Regex("(?i)Bearer\\\\s+[^\\\\s,;]+"), "Bearer [REDACTED]")
+            .replace(Regex("(?i)Bearer\\s+[^\\s,;]+"), "Bearer [REDACTED]")
     }
 }
