@@ -171,3 +171,47 @@ def test_policy_restore_rejects_unknown_version():
         f"/v1/projects/{project_id}/policy/versions/999/restore", headers=HEADERS
     )
     assert response.status_code == 404
+
+
+def test_project_metadata_pagination_archive_and_restore():
+    created = client.post("/v1/projects", headers=HEADERS,
+                          json={"name": "Workspace", "description": "initial"})
+    assert created.status_code == 201
+    project_id = created.json()["id"]
+
+    updated = client.patch(
+        f"/v1/projects/{project_id}", headers=HEADERS,
+        json={"name": "Workspace Renamed", "description": "updated"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "Workspace Renamed"
+    assert updated.json()["description"] == "updated"
+
+    page = client.get("/v1/projects?limit=1&offset=0", headers=HEADERS)
+    assert page.status_code == 200
+    assert page.json()["limit"] == 1
+    assert page.json()["total"] >= 1
+
+    archived = client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS)
+    assert archived.status_code == 200
+    assert archived.json()["data_deleted"] is False
+    assert client.get(f"/v1/projects/{project_id}", headers=HEADERS).json()["archived_at"]
+
+    active = client.get("/v1/projects", headers=HEADERS).json()
+    assert project_id not in [item["id"] for item in active["items"]]
+    all_projects = client.get("/v1/projects?include_archived=true", headers=HEADERS).json()
+    assert project_id in [item["id"] for item in all_projects["items"]]
+
+    restored = client.post(f"/v1/projects/{project_id}/restore", headers=HEADERS)
+    assert restored.status_code == 200
+    assert restored.json()["archived"] is False
+    assert client.get(f"/v1/projects/{project_id}", headers=HEADERS).json()["archived_at"] is None
+
+
+def test_project_update_rejects_empty_payload_and_archive_conflicts():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Guardrails"})
+    project_id = created.json()["id"]
+    assert client.patch(f"/v1/projects/{project_id}", headers=HEADERS, json={}).status_code == 422
+    assert client.post(f"/v1/projects/{project_id}/restore", headers=HEADERS).status_code == 409
+    assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 200
+    assert client.post(f"/v1/projects/{project_id}/archive", headers=HEADERS).status_code == 409
