@@ -26,3 +26,14 @@ def require_owner(authorization: str | None = Header(default=None)) -> str:
             headers={"WWW-Authenticate": "Bearer"},
         )
     return "owner"
+
+
+def verify_github_webhook(body: bytes, signature: str | None) -> bool:
+    """Verify GitHub's X-Hub-Signature-256 with a runtime-only webhook secret."""
+    secret = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
+    if not secret or not signature or not signature.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(
+        secret.encode("utf-8"), body, "sha256"
+    ).hexdigest()
+    return hmac.compare_digest(signature, expected)
