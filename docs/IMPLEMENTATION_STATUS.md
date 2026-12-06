@@ -9,12 +9,12 @@ This file distinguishes code present from functionality actually integrated and 
 | Local project list | Prototype | Device-local create/select only; not server-synced or repository-aware. |
 | Local owner switches | Prototype | Four local switches; not authoritative security policy. |
 | Local task planner | Prototype | Rule-based outline, not an AI agent. |
-| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints plus project rename, pagination, archive/restore; 15 tests pass in GitHub Actions run #20. |
+| Backend API | Initial foundation verified | FastAPI project/policy/audit/task-intake/knowledge endpoints plus project rename, pagination, archive/restore; 16 tests pass in GitHub Actions run #22. |
 | Owner authentication | Development foundation only | Single environment bearer token; replace with OIDC/MFA before production. |
 | Policy engine | Initial backend code; backend tests pass | Deny-by-default unknown actions; critical actions require approval; immutable policy history and restore-as-new-version API. No external action executor. |
 | Approval queue | API record/decision endpoints added; backend tests pass | Owner decision can be recorded; it never executes the underlying operation. No mobile approval UI or worker execution yet. |
 | GitHub integration | Webhook intake foundation only | HMAC-SHA256 signature verification, 1 MB payload cap, delivery-id replay deduplication and metadata-only audit endpoint are implemented; run #16 covers signature/replay tests. Signed installation-created/deleted/suspended/unsuspended and repository-added/removed webhook events now sync installation and repository metadata. GitHub App registration, installation-token minting, live GitHub API calls, repository checkout/read/write and PR flow remain unimplemented. |
-| AI coordinator/model providers | Role catalogue and task intake API added; backend tests pass | Requests are stored as awaiting_provider; no model is connected and no agent executes. |
+| AI coordinator/model providers | Role catalogue and task intake API added; backend tests pass | Requests are stored as awaiting_provider; owners can inspect and cancel before execution; no model is connected and no agent executes. |
 | Code editing/build workers | Not implemented | No isolated worker or repository mutation executor. |
 | Research/knowledge | Source-provenance record API added; backend tests pass | Manual source-attributed entries only; no automatic crawler, verification, deduplication or scheduler. |
 | Voice/visual studio | Not implemented | No speech or visual preview integration. |
@@ -24,7 +24,7 @@ This file distinguishes code present from functionality actually integrated and 
 
 ## Latest verification
 
-- GitHub Actions: [Backend Tests run #20](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47635029444) — success, 15 passed, 1 dependency deprecation warning.
+- GitHub Actions: [Backend Tests run #22](https://github.com/vaishnavi596/AppForge-AI/actions/runs/47635091699) — success, 16 passed, 1 dependency deprecation warning.
 - Webhook intake verifies signatures, deduplicates delivery IDs, syncs only installation/repository metadata, and does not retain payload bodies, mint tokens, execute workflows, or read/write repository contents.
 - Android APK build was not triggered.
 
