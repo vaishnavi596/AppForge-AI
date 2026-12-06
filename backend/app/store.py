@@ -112,6 +112,21 @@ def initialize() -> None:
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
         """)
+        # Indexes for owner-facing list/filter queries; safe for existing databases.
+        conn.executescript("""
+        CREATE INDEX IF NOT EXISTS idx_projects_active_updated
+            ON projects(archived_at, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_project_action_decision_id
+            ON audit_events(project_id, action, decision, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_approvals_project_status_created
+            ON approvals(project_id, status, created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_jobs_project_status_created
+            ON jobs(project_id, status, created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_knowledge_project_created
+            ON knowledge_items(project_id, created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_policy_versions_project_version
+            ON policy_versions(project_id, version DESC);
+        """)
         # Idempotent forward migration for databases created by older app versions.
         project_columns = {row["name"] for row in conn.execute("PRAGMA table_info(projects)")}
         if "archived_at" not in project_columns:
@@ -140,16 +155,23 @@ def default_policy() -> dict:
 
 
 def _redact(value):
+    """Redact sensitive values recursively, including common camelCase variants."""
+    sensitive_fragments = (
+        "token", "password", "passwd", "secret", "private", "authorization",
+        "credential", "apikey", "clientkey", "accesskey", "refreshkey",
+        "cookie", "sessionid",
+    )
     if isinstance(value, dict):
         safe = {}
         for key, item in value.items():
-            lowered = str(key).lower()
-            if any(word in lowered for word in ("token", "password", "secret", "private", "authorization", "credential", "api_key")):
-                safe[str(key)] = "[REDACTED]"
-            else:
-                safe[str(key)] = _redact(item)
+            normalized = "".join(char.lower() for char in str(key) if char.isalnum())
+            safe[str(key)] = (
+                "[REDACTED]"
+                if any(fragment in normalized for fragment in sensitive_fragments)
+                else _redact(item)
+            )
         return safe
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_redact(item) for item in value]
     if isinstance(value, str) and len(value) > 2000:
         return value[:2000] + "…[TRUNCATED]"
