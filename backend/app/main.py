@@ -261,30 +261,55 @@ def request_action(project_id: str, payload: ActionRequest, _: str = Depends(req
 
 
 @app.get("/v1/projects/{project_id}/audit")
-def list_audit(project_id: str, limit: int = 100, _: str = Depends(require_owner)):
-    if limit < 1 or limit > 500:
-        raise HTTPException(status_code=422, detail="limit must be between 1 and 500.")
+def list_audit(project_id: str, limit: int = 100, offset: int = 0,
+               action: str | None = None, decision: str | None = None,
+               _: str = Depends(require_owner)):
+    if limit < 1 or limit > 500 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..500 and offset must be non-negative.")
+    if decision is not None and decision not in {"allow", "deny", "require_approval"}:
+        raise HTTPException(status_code=422, detail="Unsupported audit decision filter.")
     with connection() as conn:
         _project_or_404(conn, project_id)
+        where = "WHERE project_id=?"
+        params: list[Any] = [project_id]
+        if action:
+            where += " AND action=?"
+            params.append(action)
+        if decision:
+            where += " AND decision=?"
+            params.append(decision)
         rows = conn.execute(
-            "SELECT * FROM audit_events WHERE project_id=? ORDER BY id DESC LIMIT ?",
-            (project_id, limit),
+            f"SELECT * FROM audit_events {where} ORDER BY id DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
         ).fetchall()
+        total = conn.execute(f"SELECT COUNT(*) FROM audit_events {where}", params).fetchone()[0]
         result = [row_dict(row) for row in rows]
         for item in result:
             item["details"] = json.loads(item.pop("details_json"))
-        return {"items": result}
+        return {"items": result, "total": total, "limit": limit, "offset": offset}
 
 
 @app.get("/v1/projects/{project_id}/approvals")
-def list_approvals(project_id: str, _: str = Depends(require_owner)):
+def list_approvals(project_id: str, limit: int = 50, offset: int = 0,
+                   approval_status: str | None = None, _: str = Depends(require_owner)):
+    if limit < 1 or limit > 200 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..200 and offset must be non-negative.")
+    if approval_status is not None and approval_status not in {"pending", "approved", "rejected"}:
+        raise HTTPException(status_code=422, detail="Unsupported approval status filter.")
     with connection() as conn:
         _project_or_404(conn, project_id)
+        where = "WHERE project_id=?"
+        params: list[Any] = [project_id]
+        if approval_status:
+            where += " AND status=?"
+            params.append(approval_status)
         rows = conn.execute(
-            "SELECT * FROM approvals WHERE project_id=? ORDER BY created_at DESC",
-            (project_id,),
+            f"SELECT * FROM approvals {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
         ).fetchall()
-        return {"items": [row_dict(row) for row in rows]}
+        total = conn.execute(f"SELECT COUNT(*) FROM approvals {where}", params).fetchone()[0]
+        return {"items": [row_dict(row) for row in rows], "total": total,
+                "limit": limit, "offset": offset}
 
 
 @app.post("/v1/projects/{project_id}/approvals/{approval_id}/decision")
