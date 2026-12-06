@@ -466,15 +466,6 @@ def create_job(project_id: str, payload: JobCreate, _: str = Depends(require_own
 @app.post("/v1/projects/{project_id}/jobs/{job_id}/plan")
 def plan_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
     """Generate a bounded text plan only; provider output is untrusted and never executed."""
-    if not provider_configured():
-        raise HTTPException(status_code=503, detail="AI planning is not configured on the backend.")
-    try:
-        daily_limit = int(os.environ.get("APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY", "20"))
-    except ValueError:
-        raise HTTPException(status_code=503, detail="AI planning budget configuration is invalid.") from None
-    if daily_limit < 1 or daily_limit > 1000:
-        raise HTTPException(status_code=503, detail="AI planning budget must be between 1 and 1000 plans per project per UTC day.")
-    usage_date = datetime.now(timezone.utc).date().isoformat()
     with connection() as conn:
         _active_project_or_409(conn, project_id)
         project = conn.execute("SELECT name,description FROM projects WHERE id=?", (project_id,)).fetchone()
@@ -492,6 +483,15 @@ def plan_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
         if decision != "allow":
             write_audit(conn, project_id, "job.plan", decision, reason, {"job_id": job_id})
             raise HTTPException(status_code=403, detail=f"AI planning blocked by project policy: {reason}")
+        if not provider_configured():
+            raise HTTPException(status_code=503, detail="AI planning is not configured on the backend.")
+        try:
+            daily_limit = int(os.environ.get("APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY", "20"))
+        except ValueError:
+            raise HTTPException(status_code=503, detail="AI planning budget configuration is invalid.") from None
+        if daily_limit < 1 or daily_limit > 1000:
+            raise HTTPException(status_code=503, detail="AI planning budget must be between 1 and 1000 plans per project per UTC day.")
+        usage_date = datetime.now(timezone.utc).date().isoformat()
         claimed = conn.execute(
             "UPDATE jobs SET status='planning' WHERE id=? AND project_id=? AND status='awaiting_provider'",
             (job_id, project_id),
