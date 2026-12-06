@@ -1,0 +1,92 @@
+"""Small SQLite persistence layer for the first backend milestone."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+DEFAULT_DB = "appforge.db"
+
+
+def db_path() -> str:
+    return os.environ.get("APPFORGE_DB_PATH", DEFAULT_DB)
+
+
+@contextmanager
+def connection() -> Iterator[sqlite3.Connection]:
+    path = db_path()
+    if path != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def initialize() -> None:
+    with connection() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            repository_url TEXT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        CREATE TABLE IF NOT EXISTS policies (
+            project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL DEFAULT 1,
+            rules_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            actor TEXT NOT NULL,
+            action TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            details_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        CREATE TABLE IF NOT EXISTS approvals (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            action TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        """)
+
+
+def row_dict(row: sqlite3.Row) -> dict:
+    return dict(row)
+
+
+def default_policy() -> dict:
+    return {
+        "repository.read": "allow",
+        "research.run": "allow",
+        "build.run": "allow",
+        "test.run": "allow",
+        "repository.write": "require_approval",
+        "server.command": "require_approval",
+        "production.deploy": "require_approval",
+        "data.delete": "require_approval",
+        "secrets.rotate": "require_approval",
+    }
+
+
+def write_audit(conn: sqlite3.Connection, project_id: str | None, action: str,
+                decision: str, reason: str, details: dict | None = None) -> None:
+    conn.execute(
+        "INSERT INTO audit_events(project_id,actor,action,decision,reason,details_json) VALUES(?,?,?,?,?,?)",
+        (project_id, "owner", action, decision, reason, json.dumps(details or {}, ensure_ascii=False)),
+    )
