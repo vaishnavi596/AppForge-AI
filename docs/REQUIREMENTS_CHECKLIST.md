@@ -4,10 +4,10 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 
 ## A. Project management
 - [ ] Android control app and web dashboard
-- [~] Multiple separate projects (local Android prototype; backend registry code added, not yet tested; full tenant isolation not complete)
+- [~] Multiple separate projects (Android local prototype and backend registry; backend project rename, pagination, archive/restore APIs added in latest batch; tests pending; full tenant isolation not complete)
 - [ ] Manage Global TV Hub and Portfolio V3/CR after their repositories are connected
 - [ ] Create new apps from scratch
-- [~] Per-project settings and policy/audit API foundation added; environment management and verified authorization remain
+- [~] Per-project settings and policy/audit API foundation added; project metadata lifecycle endpoints added; environment management and verified authorization remain
 
 ## B. AI and language
 - [ ] Hindi voice commands
