@@ -782,3 +782,54 @@ def test_capabilities_distinguish_planning_from_general_model_execution(monkeypa
     assert capabilities["ai_task_planning"]["executes_code"] is False
     assert capabilities["ai_model_execution"]["status"] == "not_configured"
     assert "never-return-this-secret" not in response.text
+
+
+
+def test_ai_planning_daily_budget_is_enforced_per_project(monkeypatch):
+    from app import main as main_module
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    monkeypatch.setenv("APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY", "1")
+    calls = []
+    monkeypatch.setattr(main_module, "generate_task_plan", lambda *args: (
+        calls.append(args) or {
+            "provider": "openai", "model": "test-model",
+            "plan": {"summary": "Plan", "steps": [{
+                "title": "Review", "description": "Inspect code.",
+                "verification": "Tests pass.",
+            }]},
+        }
+    ))
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Budget Project"})
+    project_id = created.json()["id"]
+    jobs = [
+        client.post(f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+                    json={"request_text": request}).json()["job_id"]
+        for request in ("Review the first feature request.", "Review the second feature request.")
+    ]
+    first = client.post(f"/v1/projects/{project_id}/jobs/{jobs[0]}/plan", headers=HEADERS)
+    second = client.post(f"/v1/projects/{project_id}/jobs/{jobs[1]}/plan", headers=HEADERS)
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert len(calls) == 1
+    usage = client.get(f"/v1/projects/{project_id}/ai-usage", headers=HEADERS).json()
+    assert usage["used"] == 1 and usage["daily_limit"] == 1 and usage["remaining"] == 0
+
+
+def test_ai_provider_failure_releases_job_state_but_consumes_budget(monkeypatch):
+    from app import main as main_module
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENAI_MODEL", "test-model")
+    monkeypatch.setenv("APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY", "3")
+    monkeypatch.setattr(main_module, "generate_task_plan",
+                        lambda *args: (_ for _ in ()).throw(main_module.ProviderFailure("provider unavailable")))
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Retry State"})
+    project_id = created.json()["id"]
+    job = client.post(f"/v1/projects/{project_id}/jobs", headers=HEADERS,
+                      json={"request_text": "Review the app and suggest improvements."}).json()
+    failed = client.post(f"/v1/projects/{project_id}/jobs/{job['job_id']}/plan", headers=HEADERS)
+    assert failed.status_code == 502
+    detail = client.get(f"/v1/projects/{project_id}/jobs/{job['job_id']}", headers=HEADERS).json()
+    assert detail["status"] == "awaiting_provider"
+    usage = client.get(f"/v1/projects/{project_id}/ai-usage", headers=HEADERS).json()
+    assert usage["used"] == 1 and usage["remaining"] == 2

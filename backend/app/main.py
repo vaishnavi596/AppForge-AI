@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -17,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 from .policy import evaluate, validate_rules
 from .security import require_owner, verify_github_webhook
 from .store import connection, default_policy, initialize, row_dict, write_audit
-from .provider import ProviderFailure, ProviderUnavailable, generate_task_plan
+from .provider import ProviderFailure, ProviderUnavailable, generate_task_plan, provider_configured
 
 
 @asynccontextmanager
@@ -465,6 +466,97 @@ def create_job(project_id: str, payload: JobCreate, _: str = Depends(require_own
 @app.post("/v1/projects/{project_id}/jobs/{job_id}/plan")
 def plan_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
     """Generate a bounded text plan only; provider output is untrusted and never executed."""
+    if not provider_configured():
+        raise HTTPException(status_code=503, detail="AI planning is not configured on the backend.")
+    try:
+        daily_limit = int(os.environ.get("APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY", "20"))
+    except ValueError:
+        raise HTTPException(status_code=503, detail="AI planning budget configuration is invalid.") from None
+    if daily_limit < 1 or daily_limit > 1000:
+        raise HTTPException(status_code=503, detail="AI planning budget must be between 1 and 1000 plans per project per UTC day.")
+    usage_date = datetime.now(timezone.utc).date().isoformat()
+    with connection() as conn:
+        _active_project_or_409(conn, project_id)
+        project = conn.execute("SELECT name,description FROM projects WHERE id=?", (project_id,)).fetchone()
+        job = conn.execute("SELECT request_text,status FROM jobs WHERE id=? AND project_id=?", (job_id, project_id)).fetchone()
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if job["status"] == "planned":
+            saved = conn.execute("SELECT plan_json,provider,model,created_at FROM task_plans WHERE job_id=?", (job_id,)).fetchone()
+            if saved is not None:
+                return {"job_id": job_id, "status": "planned", "plan": json.loads(saved["plan_json"]), "provider": saved["provider"], "model": saved["model"], "created_at": saved["created_at"], "executed": False, "untrusted_output": True}
+        if job["status"] != "awaiting_provider":
+            raise HTTPException(status_code=409, detail="Job is already being planned or cannot be planned.")
+        rules_row = conn.execute("SELECT rules_json FROM policies WHERE project_id=?", (project_id,)).fetchone()
+        decision, reason = evaluate(json.loads(rules_row["rules_json"]), "ai.plan")
+        if decision != "allow":
+            write_audit(conn, project_id, "job.plan", decision, reason, {"job_id": job_id})
+            raise HTTPException(status_code=403, detail=f"AI planning blocked by project policy: {reason}")
+        claimed = conn.execute(
+            "UPDATE jobs SET status='planning' WHERE id=? AND project_id=? AND status='awaiting_provider'",
+            (job_id, project_id),
+        ).rowcount
+        if claimed != 1:
+            raise HTTPException(status_code=409, detail="Job state changed; refresh before retrying.")
+        reserved = conn.execute(
+            """INSERT INTO ai_plan_usage(project_id,usage_date,plan_count) VALUES(?,?,1)
+            ON CONFLICT(project_id,usage_date) DO UPDATE SET plan_count=plan_count+1
+            WHERE ai_plan_usage.plan_count < ?""",
+            (project_id, usage_date, daily_limit),
+        ).rowcount
+        if reserved != 1:
+            raise HTTPException(status_code=429, detail="Daily AI planning budget reached for this project.")
+        request_text, project_name, project_description = job["request_text"], project["name"], project["description"]
+    try:
+        result = generate_task_plan(request_text, project_name, project_description)
+    except ProviderUnavailable as exc:
+        with connection() as conn:
+            conn.execute("UPDATE jobs SET status='awaiting_provider' WHERE id=? AND project_id=? AND status='planning'", (job_id, project_id))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ProviderFailure as exc:
+        with connection() as conn:
+            conn.execute("UPDATE jobs SET status='awaiting_provider' WHERE id=? AND project_id=? AND status='planning'", (job_id, project_id))
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception:
+        with connection() as conn:
+            conn.execute("UPDATE jobs SET status='awaiting_provider' WHERE id=? AND project_id=? AND status='planning'", (job_id, project_id))
+        raise
+    plan_json = json.dumps(result["plan"], ensure_ascii=False, separators=(",", ":"))
+    try:
+        with connection() as conn:
+            _active_project_or_409(conn, project_id)
+            changed = conn.execute("UPDATE jobs SET status='planned' WHERE id=? AND project_id=? AND status='planning'", (job_id, project_id)).rowcount
+            if changed != 1:
+                raise HTTPException(status_code=409, detail="Job state changed while planning; refresh before retrying.")
+            conn.execute("INSERT INTO task_plans(job_id,provider,model,plan_json) VALUES(?,?,?,?)", (job_id, result["provider"], result["model"], plan_json))
+            write_audit(conn, project_id, "job.plan", "allow", "AI generated a text-only plan; output is untrusted and no tools or code were executed.", {"job_id": job_id, "provider": result["provider"], "model": result["model"]})
+            saved = conn.execute("SELECT created_at FROM task_plans WHERE job_id=?", (job_id,)).fetchone()
+    except Exception:
+        with connection() as conn:
+            conn.execute("UPDATE jobs SET status='awaiting_provider' WHERE id=? AND project_id=? AND status='planning'", (job_id, project_id))
+        raise
+    return {"job_id": job_id, "status": "planned", "plan": result["plan"], "provider": result["provider"], "model": result["model"], "created_at": saved["created_at"], "executed": False, "untrusted_output": True}
+
+
+@app.get("/v1/projects/{project_id}/ai-usage")
+def get_ai_usage(project_id: str, _: str = Depends(require_owner)):
+    try:
+        daily_limit = int(os.environ.get("APPFORGE_AI_MAX_PLANS_PER_PROJECT_PER_DAY", "20"))
+    except ValueError:
+        raise HTTPException(status_code=503, detail="AI planning budget configuration is invalid.") from None
+    if daily_limit < 1 or daily_limit > 1000:
+        raise HTTPException(status_code=503, detail="AI planning budget must be between 1 and 1000 plans per project per UTC day.")
+    usage_date = datetime.now(timezone.utc).date().isoformat()
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        row = conn.execute("SELECT plan_count FROM ai_plan_usage WHERE project_id=? AND usage_date=?", (project_id, usage_date)).fetchone()
+        used = int(row["plan_count"]) if row else 0
+        return {"project_id": project_id, "period": "UTC day", "usage_date": usage_date,
+                "used": used, "daily_limit": daily_limit, "remaining": max(0, daily_limit - used)}
+
+
+def plan_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
+    """Generate a bounded text plan only; provider output is untrusted and never executed."""
     with connection() as conn:
         _active_project_or_409(conn, project_id)
         project = conn.execute("SELECT name,description FROM projects WHERE id=?", (project_id,)).fetchone()
@@ -505,7 +597,7 @@ def list_jobs(project_id: str, limit: int = 50, offset: int = 0,
               job_status: str | None = None, _: str = Depends(require_owner)):
     if limit < 1 or limit > 200 or offset < 0:
         raise HTTPException(status_code=422, detail="limit must be 1..200 and offset must be non-negative.")
-    if job_status is not None and job_status not in {"awaiting_provider", "planned", "cancelled"}:
+    if job_status is not None and job_status not in {"awaiting_provider", "planning", "planned", "cancelled"}:
         raise HTTPException(status_code=422, detail="Unsupported job status filter.")
     with connection() as conn:
         _project_or_404(conn, project_id)

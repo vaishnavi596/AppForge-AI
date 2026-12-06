@@ -86,6 +86,12 @@ def initialize() -> None:
             plan_json TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
+        CREATE TABLE IF NOT EXISTS ai_plan_usage (
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            usage_date TEXT NOT NULL,
+            plan_count INTEGER NOT NULL CHECK(plan_count >= 0),
+            PRIMARY KEY(project_id, usage_date)
+        );
         CREATE TABLE IF NOT EXISTS github_installations (
             installation_id TEXT PRIMARY KEY,
             account_login TEXT NOT NULL,
@@ -141,6 +147,8 @@ def initialize() -> None:
             ON knowledge_items(project_id, created_at DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_policy_versions_project_version
             ON policy_versions(project_id, version DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_plan_usage_date
+            ON ai_plan_usage(usage_date, project_id);
         """)
 
 
