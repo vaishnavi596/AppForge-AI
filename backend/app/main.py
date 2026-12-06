@@ -122,7 +122,7 @@ def list_projects(include_archived: bool = False, limit: int = 100, offset: int 
     with connection() as conn:
         where = "" if include_archived else "WHERE archived_at IS NULL"
         rows = conn.execute(
-            f"SELECT * FROM projects {where} ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM projects {where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
         total = conn.execute(f"SELECT COUNT(*) FROM projects {where}").fetchone()[0]
@@ -326,7 +326,7 @@ def list_approvals(project_id: str, limit: int = 50, offset: int = 0,
             where += " AND status=?"
             params.append(approval_status)
         rows = conn.execute(
-            f"SELECT * FROM approvals {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM approvals {where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
         ).fetchall()
         total = conn.execute(f"SELECT COUNT(*) FROM approvals {where}", params).fetchone()[0]
@@ -406,7 +406,7 @@ def list_jobs(project_id: str, limit: int = 50, offset: int = 0,
             where += " AND status=?"
             params.append(job_status)
         rows = conn.execute(
-            f"SELECT id,project_id,request_text,status,created_at FROM jobs {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            f"SELECT id,project_id,request_text,status,created_at FROM jobs {where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
         ).fetchall()
         total = conn.execute(f"SELECT COUNT(*) FROM jobs {where}", params).fetchone()[0]
@@ -471,36 +471,48 @@ def create_knowledge(payload: KnowledgeCreate, _: str = Depends(require_owner)):
 
 
 @app.get("/v1/knowledge")
-def list_knowledge(project_id: str | None = None, _: str = Depends(require_owner)):
+def list_knowledge(project_id: str | None = None, limit: int = 100, offset: int = 0,
+                   _: str = Depends(require_owner)):
+    if limit < 1 or limit > 200 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..200 and offset must be non-negative.")
     with connection() as conn:
         if project_id:
             _project_or_404(conn, project_id)
             rows = conn.execute(
-                "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items WHERE project_id=? OR project_id IS NULL ORDER BY created_at DESC",
-                (project_id,),
+                "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items WHERE project_id=? OR project_id IS NULL ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                (project_id, limit, offset),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items ORDER BY created_at DESC"
+                "SELECT id,project_id,title,source_url,publisher,retrieved_at,version_label,confidence,review_after,created_at FROM knowledge_items ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
             ).fetchall()
-        return {"items": [row_dict(row) for row in rows]}
+        total = conn.execute(
+            "SELECT COUNT(*) FROM knowledge_items WHERE project_id=? OR project_id IS NULL" if project_id else "SELECT COUNT(*) FROM knowledge_items",
+            (project_id,) if project_id else (),
+        ).fetchone()[0]
+        return {"items": [row_dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
 
 
 @app.get("/v1/projects/{project_id}/policy/versions")
-def list_policy_versions(project_id: str, _: str = Depends(require_owner)):
+def list_policy_versions(project_id: str, limit: int = 100, offset: int = 0,
+                         _: str = Depends(require_owner)):
+    if limit < 1 or limit > 200 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..200 and offset must be non-negative.")
     with connection() as conn:
         _project_or_404(conn, project_id)
         rows = conn.execute(
-            "SELECT version,changed_at FROM policy_versions WHERE project_id=? ORDER BY version DESC",
-            (project_id,),
+            "SELECT version,changed_at FROM policy_versions WHERE project_id=? ORDER BY version DESC LIMIT ? OFFSET ?",
+            (project_id, limit, offset),
         ).fetchall()
-        return {"items": [row_dict(row) for row in rows]}
+        total = conn.execute("SELECT COUNT(*) FROM policy_versions WHERE project_id=?", (project_id,)).fetchone()[0]
+        return {"items": [row_dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
 
 
 @app.post("/v1/projects/{project_id}/policy/versions/{version}/restore")
 def restore_policy_version(project_id: str, version: int, _: str = Depends(require_owner)):
     with connection() as conn:
-        _project_or_404(conn, project_id)
+        _active_project_or_409(conn, project_id)
         snapshot = conn.execute(
             "SELECT rules_json FROM policy_versions WHERE project_id=? AND version=?",
             (project_id, version),
