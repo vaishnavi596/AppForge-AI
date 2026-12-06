@@ -11,7 +11,7 @@ os.environ["APPFORGE_DB_PATH"] = _db.name
 
 from fastapi.testclient import TestClient
 from app.main import app
-from app.store import initialize
+from app.store import initialize, write_audit
 
 initialize()
 client = TestClient(app)
@@ -646,3 +646,42 @@ def test_github_webhook_rejects_malformed_nested_objects():
         "Content-Type": "application/json",
     })
     assert response.status_code == 400
+
+
+def test_request_models_reject_unknown_fields():
+    assert client.post("/v1/projects", headers=HEADERS,
+                       json={"name": "Strict Schema", "unexpected": True}).status_code == 422
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Strict Action"})
+    project_id = created.json()["id"]
+    assert client.post(f"/v1/projects/{project_id}/actions", headers=HEADERS,
+                       json={"action": "repository.read", "summary": "Read", "extra": "no"}).status_code == 422
+
+
+def test_audit_redaction_handles_nested_camel_case_secret_keys():
+    with sqlite3.connect(os.environ["APPFORGE_DB_PATH"]) as conn:
+        project_id = client.post("/v1/projects", headers=HEADERS,
+                                 json={"name": "Audit Redaction"}).json()["id"]
+        write_audit(conn, project_id, "test.redaction", "allow", "test", {
+            "apiKey": "hidden-one",
+            "nested": [{"accessToken": "hidden-two", "clientSecret": "hidden-three"}],
+            "ordinary": "visible",
+        })
+        row = conn.execute(
+            "SELECT details_json FROM audit_events WHERE action='test.redaction' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    details = __import__("json").loads(row[0])
+    assert details["apiKey"] == "[REDACTED]"
+    assert details["nested"][0]["accessToken"] == "[REDACTED]"
+    assert details["nested"][0]["clientSecret"] == "[REDACTED]"
+    assert details["ordinary"] == "visible"
+
+
+def test_query_indexes_are_created_idempotently():
+    initialize()
+    with sqlite3.connect(os.environ["APPFORGE_DB_PATH"]) as conn:
+        indexes = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'"
+        )}
+    assert "idx_jobs_project_status_created" in indexes
+    assert "idx_audit_project_action_decision_id" in indexes
+    assert "idx_knowledge_project_created" in indexes
