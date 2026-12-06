@@ -63,6 +63,26 @@ def initialize() -> None:
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
+        CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            request_text TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'awaiting_provider',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        CREATE TABLE IF NOT EXISTS knowledge_items (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            publisher TEXT NOT NULL,
+            retrieved_at TEXT NOT NULL,
+            version_label TEXT NOT NULL DEFAULT '',
+            confidence REAL NOT NULL,
+            review_after TEXT,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
         """)
 
 
