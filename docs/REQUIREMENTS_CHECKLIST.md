@@ -81,9 +81,10 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 ## K. Backend platform foundation
 - [~] Owner-authenticated API scaffold
 - [~] Project registry and per-project policy persistence
-- [~] Approval request records and audit history
+- [~] Approval request records, owner decision records and audit history
+- [~] Task intake records, specialist-role catalogue and source-provenance knowledge records (no AI execution or automated research yet)
 - [ ] Production identity (OIDC/PKCE/MFA), tenant isolation and managed database
-- [ ] Approval UI, policy history/version rollback and actual approval workflow
+- [ ] Approval UI, policy history/version rollback and execution workflow
 - [ ] Background job queue, isolated workers and execution evidence
 
 ## J. Extensibility
