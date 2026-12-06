@@ -81,6 +81,7 @@ Status key: [ ] not implemented, [~] initial code/prototype exists but is not fu
 ## K. Backend platform foundation
 - [x] Owner-authenticated API scaffold (single-owner development token; not production identity)
 - [x] Project registry and per-project policy persistence (backend API tests pass)
+- [x] Immutable policy version history and restore-as-new-version API (backend API tests pass)
 - [x] Approval request records, owner decision records and audit history (backend API tests pass)
 - [x] Task intake records, specialist-role catalogue and source-provenance knowledge records (backend API tests pass; no AI execution or automated research yet)
 - [ ] Production identity (OIDC/PKCE/MFA), tenant isolation and managed database
