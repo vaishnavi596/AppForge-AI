@@ -86,7 +86,6 @@ class MainActivity : Activity() {
             text = reportText
             textSize = 14f
             setTextIsSelectable(true)
-            setTextIsFocusable(true)
             setPadding(12, 12, 12, 12)
         })
 
