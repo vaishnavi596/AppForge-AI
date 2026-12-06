@@ -3,14 +3,14 @@
 ## Initial topology
 
 - Android client: project list, chat/workspace shell, owner policy settings, build status, approvals, and audit history.
-- Backend API (future phase): authentication, project registry, policy evaluation, job orchestration, event/audit storage, and provider adapters.
+- Backend API (initial code added on platform branch): temporary environment-token owner gate, SQLite project registry, per-project policy evaluation, approval records and audit events. OIDC, tenant isolation, managed database, job orchestration and provider adapters remain future work.
 - AI orchestration (future phase): Coordinator and specialist agents with bounded tools and project-scoped context.
 - Worker plane (future phase): isolated build, test, research, and code execution jobs.
 - Integrations (future phase): GitHub, model providers, speech services, storage, and deployment targets.
 
 ## Android foundation
 
-The initial app is a native Kotlin Android application. UI is intentionally minimal until navigation, authentication, and API contracts are designed and tested.
+The initial app is a native Kotlin Android application. It is still a single-Activity prototype with local SharedPreferences. Refactor toward UI/domain/data layers and repository-backed state before adding more screens. The mobile app must never hold provider or GitHub private credentials.
 
 ## Key boundaries
 
