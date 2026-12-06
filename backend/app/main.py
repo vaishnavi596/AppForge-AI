@@ -348,6 +348,38 @@ def list_jobs(project_id: str, _: str = Depends(require_owner)):
         return {"items": [row_dict(row) for row in rows]}
 
 
+@app.get("/v1/projects/{project_id}/jobs/{job_id}")
+def get_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        row = conn.execute(
+            "SELECT id,project_id,request_text,status,created_at FROM jobs WHERE id=? AND project_id=?",
+            (job_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return row_dict(row)
+
+
+@app.post("/v1/projects/{project_id}/jobs/{job_id}/cancel")
+def cancel_job(project_id: str, job_id: str, _: str = Depends(require_owner)):
+    with connection() as conn:
+        _project_or_404(conn, project_id)
+        row = conn.execute(
+            "SELECT status FROM jobs WHERE id=? AND project_id=?",
+            (job_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if row["status"] != "awaiting_provider":
+            raise HTTPException(status_code=409, detail="Only jobs awaiting a provider can be cancelled.")
+        conn.execute("UPDATE jobs SET status='cancelled' WHERE id=? AND project_id=?",
+                     (job_id, project_id))
+        write_audit(conn, project_id, "job.cancel", "allow",
+                    "Owner cancelled a queued task before execution.", {"job_id": job_id})
+        return {"job_id": job_id, "status": "cancelled", "executed": False}
+
+
 @app.post("/v1/knowledge", status_code=status.HTTP_201_CREATED)
 def create_knowledge(payload: KnowledgeCreate, _: str = Depends(require_owner)):
     item_id = str(uuid.uuid4())
