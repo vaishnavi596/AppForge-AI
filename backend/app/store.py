@@ -112,6 +112,14 @@ def initialize() -> None:
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
         """)
+        # Idempotent forward migration for databases created by older app versions.
+        project_columns = {row["name"] for row in conn.execute("PRAGMA table_info(projects)")}
+        if "archived_at" not in project_columns:
+            conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT")
+        if "updated_at" not in project_columns:
+            conn.execute("ALTER TABLE projects ADD COLUMN updated_at TEXT")
+            conn.execute("UPDATE projects SET updated_at=created_at WHERE updated_at IS NULL")
+
         # Indexes for owner-facing list/filter queries; safe for existing databases.
         conn.executescript("""
         CREATE INDEX IF NOT EXISTS idx_projects_active_updated
@@ -127,13 +135,6 @@ def initialize() -> None:
         CREATE INDEX IF NOT EXISTS idx_policy_versions_project_version
             ON policy_versions(project_id, version DESC);
         """)
-        # Idempotent forward migration for databases created by older app versions.
-        project_columns = {row["name"] for row in conn.execute("PRAGMA table_info(projects)")}
-        if "archived_at" not in project_columns:
-            conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT")
-        if "updated_at" not in project_columns:
-            conn.execute("ALTER TABLE projects ADD COLUMN updated_at TEXT")
-            conn.execute("UPDATE projects SET updated_at=created_at WHERE updated_at IS NULL")
 
 
 def row_dict(row: sqlite3.Row) -> dict:
