@@ -7,7 +7,9 @@ os.environ["APPFORGE_DB_PATH"] = _db.name
 
 from fastapi.testclient import TestClient
 from app.main import app
+from app.store import initialize
 
+initialize()
 client = TestClient(app)
 HEADERS = {"Authorization": "Bearer test-owner-token"}
 
@@ -111,3 +113,21 @@ def test_knowledge_requires_source_provenance():
     listed = client.get("/v1/knowledge", headers=HEADERS)
     assert listed.status_code == 200
     assert listed.json()["items"][0]["publisher"] == "Android Developers"
+
+
+
+def test_audit_redacts_secret_like_fields():
+    created = client.post("/v1/projects", headers=HEADERS, json={"name": "Redaction Test"})
+    project_id = created.json()["id"]
+    client.post(
+        f"/v1/projects/{project_id}/actions", headers=HEADERS,
+        json={
+            "action": "repository.read",
+            "summary": "Inspect metadata",
+            "details": {"api_key": "never-store-this", "note": "safe metadata"},
+        },
+    )
+    audit = client.get(f"/v1/projects/{project_id}/audit", headers=HEADERS).json()
+    event = next(item for item in audit["items"] if item["action"] == "repository.read")
+    assert event["details"]["api_key"] == "[REDACTED]"
+    assert event["details"]["note"] == "safe metadata"
