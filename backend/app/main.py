@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from .policy import evaluate, validate_rules
 from .security import require_owner, verify_github_webhook
@@ -37,11 +37,39 @@ class ProjectCreate(BaseModel):
     description: str = Field(default="", max_length=2000)
     repository_url: HttpUrl | None = None
 
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Project name cannot be blank.")
+        return value
+
+    @field_validator("description")
+    @classmethod
+    def trim_description(cls, value: str) -> str:
+        return value.strip()
+
 
 class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     repository_url: HttpUrl | None = None
+
+    @field_validator("name")
+    @classmethod
+    def optional_name_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if not value:
+            raise ValueError("Project name cannot be blank.")
+        return value
+
+    @field_validator("description")
+    @classmethod
+    def trim_optional_description(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
 
 
 class PolicyUpdate(BaseModel):
@@ -53,6 +81,21 @@ class ActionRequest(BaseModel):
     summary: str = Field(min_length=1, max_length=1000)
     details: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("action", "summary")
+    @classmethod
+    def required_text_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Field cannot be blank.")
+        return value
+
+    @field_validator("details")
+    @classmethod
+    def details_must_be_bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 10000:
+            raise ValueError("Action details must not exceed 10 KB.")
+        return value
+
 
 class ApprovalDecision(BaseModel):
     decision: str = Field(pattern="^(approve|deny)$")
@@ -60,6 +103,14 @@ class ApprovalDecision(BaseModel):
 
 class JobCreate(BaseModel):
     request_text: str = Field(min_length=5, max_length=12000)
+
+    @field_validator("request_text")
+    @classmethod
+    def request_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("Task request must contain at least 5 non-whitespace characters.")
+        return value
 
 
 class KnowledgeCreate(BaseModel):
@@ -72,6 +123,14 @@ class KnowledgeCreate(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     review_after: str | None = Field(default=None, max_length=40)
     content: str = Field(min_length=1, max_length=20000)
+
+    @field_validator("title", "publisher", "content")
+    @classmethod
+    def knowledge_text_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Knowledge text fields cannot be blank.")
+        return value
 
 
 AGENT_ROLES = [
@@ -348,7 +407,12 @@ def decide_approval(project_id: str, approval_id: str, payload: ApprovalDecision
         if row["status"] != "pending":
             raise HTTPException(status_code=409, detail="Approval request is no longer pending.")
         new_status = "approved" if payload.decision == "approve" else "rejected"
-        conn.execute("UPDATE approvals SET status=? WHERE id=?", (new_status, approval_id))
+        changed = conn.execute(
+            "UPDATE approvals SET status=? WHERE id=? AND project_id=? AND status='pending'",
+            (new_status, approval_id, project_id),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(status_code=409, detail="Approval state changed; refresh and retry.")
         write_audit(
             conn, project_id, "approval." + payload.decision, "allow",
             "Owner recorded an approval decision. This does not execute the requested action.",
@@ -584,8 +648,12 @@ async def github_webhook(request: Request):
             return {"accepted": True, "duplicate": True, "processed": False}
 
         if event_name == "installation":
-            installation = payload.get("installation") or {}
-            account = installation.get("account") or {}
+            installation = payload.get("installation")
+            if not isinstance(installation, dict):
+                raise HTTPException(status_code=400, detail="Malformed installation webhook payload.")
+            account = installation.get("account")
+            if not isinstance(account, dict):
+                raise HTTPException(status_code=400, detail="Malformed installation account payload.")
             installation_id = installation.get("id")
             login = account.get("login")
             if installation_id is not None and isinstance(login, str) and login:
@@ -615,7 +683,13 @@ async def github_webhook(request: Request):
                     processed = True
 
         elif event_name == "installation_repositories":
-            installation = payload.get("installation") or {}
+            installation = payload.get("installation")
+            if not isinstance(installation, dict):
+                raise HTTPException(status_code=400, detail="Malformed installation repositories payload.")
+            added_repositories = payload.get("repositories_added") or []
+            removed_repositories = payload.get("repositories_removed") or []
+            if not isinstance(added_repositories, list) or not isinstance(removed_repositories, list):
+                raise HTTPException(status_code=400, detail="Repository change lists must be arrays.")
             installation_id = installation.get("id")
             if installation_id is not None:
                 iid = str(installation_id)
@@ -624,7 +698,7 @@ async def github_webhook(request: Request):
                     (iid,),
                 ).fetchone()
                 if known:
-                    for repo_item in payload.get("repositories_added") or []:
+                    for repo_item in added_repositories:
                         full_name = repo_item.get("full_name") if isinstance(repo_item, dict) else None
                         if isinstance(full_name, str) and "/" in full_name and len(full_name) <= 255:
                             conn.execute(
@@ -633,7 +707,7 @@ async def github_webhook(request: Request):
                                 DO UPDATE SET private=excluded.private""",
                                 (iid, full_name, 1 if repo_item.get("private") else 0),
                             )
-                    for repo_item in payload.get("repositories_removed") or []:
+                    for repo_item in removed_repositories:
                         full_name = repo_item.get("full_name") if isinstance(repo_item, dict) else None
                         if isinstance(full_name, str):
                             conn.execute(
