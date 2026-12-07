@@ -17,6 +17,7 @@ import android.speech.RecognizerIntent
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -170,6 +171,7 @@ class MainActivity : Activity() {
         scroll.addView(content)
         scroll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         root.addView(scroll)
+        fitInsets(root)
         setContentView(root)
     }
 
@@ -201,6 +203,21 @@ class MainActivity : Activity() {
     private fun spacer(): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
 
     // ---------------- home ----------------
+    /** 1.5.1: edge-to-edge (target 35) - keep the title below the status bar and the typing box above the keyboard. */
+    private fun fitInsets(root: View) {
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop, ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+            }
+            ins
+        }
+        root.requestApplyInsets()
+    }
+
     private fun renderHome() {
         base("AppForge AI", "प्रोजेक्ट: ${selectedProject()} • AI: ${if (secrets.has("gemini")) "Gemini ✓" else "चाबी नहीं"}", "home")
         content.addView(row(
@@ -304,6 +321,7 @@ class MainActivity : Activity() {
         chatBox = box
         chatScroll = scroll
         chatInput = input
+        fitInsets(root)
         setContentView(root)
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
