@@ -215,6 +215,8 @@ class MainActivity : Activity() {
         content.addView(row(
             tile("👑", "BOT KING निगरानी", if (secrets.has("botking")) "जुड़ा • सर्वर, CI, सुधार" else "मोबाइल + PIN से जोड़ें") { renderBotKing() },
             tile("🩺", "ऐप रिपोर्ट", "देखें / कॉपी") { showReport() }))
+        content.addView(row(
+            tile("📓", "जर्नल और सारांश", "काम पढ़ें • सारांश • अपना नोट लिखें") { renderJournal() }))
         content.addView(label("सुरक्षा: कोड बदलना, सर्वर कमांड, डेटा हटाना और deploy बिना मालिक की मंज़ूरी के नहीं होते।", 11f, MUTED))
     }
 
@@ -675,7 +677,74 @@ class MainActivity : Activity() {
             (0 until arr.length()).map { val o = arr.getJSONObject(it); BotKing.Fix(o.optString("s"), o.optString("t"), "", o.optString("d")) }
         } catch (e: Exception) { emptyList() }
         if (keys.isEmpty() && fixes.isEmpty()) return ""
-        return BotKing.aiContext(keys, findings, fixes, prefs.getString("bk_log", "") ?: "")
+        val sum = prefs.getString("jr_summary", "") ?: ""
+        return BotKing.aiContext(keys, findings, fixes, (prefs.getString("bk_log", "") ?: "") + (if (sum.isEmpty()) "" else "\nकाम का सारांश:\n" + sum))
+    }
+
+    private fun renderJournal() {
+        base("जर्नल और सारांश", "BOT KING का काम-लॉग (GitHub) पढ़ें • सारांश याद में • अपना नोट जर्नल में लिखें", "journal")
+        val tokenKey = "github"
+        val status = label(prefs.getString("jr_status", "") ?: "", 12f, MUTED)
+        content.addView(row(action("🔄 लॉग पढ़ें + सारांश", true) {
+            status.text = "⏳ GitHub से पढ़ रहा है…"
+            Thread {
+                val log = Journal.recentLog()
+                val items = Journal.summarize(log, 12)
+                runOnUiThread {
+                    if (items.isEmpty()) {
+                        status.text = "⚠ लॉग नहीं मिला (नेट देखें)"
+                    } else {
+                        val txt = Journal.summaryText(items)
+                        prefs.edit().putString("jr_summary", txt).putString("jr_status", "सारांश बना • " + items.size + " ताज़ा काम").apply()
+                        notebook.add("BOT KING के ताज़ा काम का सारांश", txt)   // the saved summary is also the app's memory
+                        renderJournal()
+                    }
+                }
+            }.start()
+        }, action("← होम") { renderHome() }))
+        content.addView(status)
+        val sum = prefs.getString("jr_summary", "") ?: ""
+        if (sum.isNotEmpty()) {
+            val c = card(GOLD)
+            c.addView(label("ताज़ा काम का सारांश (याद में भी सेव)", 14f, GOLD, true))
+            c.addView(label(sum, 12f))
+            content.addView(c)
+        }
+        content.addView(label("✍ अपना नोट (जर्नल में लिखें)", 14f, GOLD, true))
+        val tok = secrets.has(tokenKey)
+        content.addView(label("GitHub चाबी: " + (if (tok) "सेव है ✓" else "नहीं है") + " • सिर्फ़ AppForge-AI रिपॉज़िटरी, Contents: Read and write • जर्नल अलग शाखा 'journal' में जाती है (कोई बिल्ड/सर्वर नहीं)", 12f, if (tok) GREEN else MUTED))
+        val tokField = field(if (tok) "चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "GitHub चाबी (github_pat_...) यहाँ चिपकाएँ")
+        tokField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        content.addView(tokField)
+        val note = field("आज का नोट / फ़ैसला", 4)
+        content.addView(note)
+        val out = label("", 12f, MUTED)
+        content.addView(row(action("📝 जर्नल में लिखें", true) {
+            val t = tokField.text.toString().trim()
+            if (t.isNotEmpty()) secrets.put(tokenKey, t)
+            val key = secrets.get(tokenKey) ?: ""
+            val txt = note.text.toString().trim()
+            if (key.isBlank()) { toast("पहले GitHub चाबी सेव करें"); return@action }
+            if (txt.isEmpty()) { toast("नोट ख़ाली है"); return@action }
+            out.text = "⏳ लिख रहा है…"
+            Thread {
+                val whenText = java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale.US).format(java.util.Date())
+                val err = Journal.append(key, whenText, txt)
+                runOnUiThread {
+                    if (err == null) { toast("जर्नल में लिख दिया"); notebook.add("जर्नल नोट " + whenText, txt); renderJournal() } else out.text = "⚠ " + err
+                }
+            }.start()
+        }, action("📖 मेरी जर्नल पढ़ें") {
+            val key = secrets.get(tokenKey) ?: ""
+            if (key.isBlank()) { toast("पहले GitHub चाबी सेव करें"); return@action }
+            out.text = "⏳ पढ़ रहा है…"
+            Thread {
+                val (txt, why) = Journal.readMine(key)
+                runOnUiThread { out.text = if (txt == null) "⚠ " + why else if (txt.isBlank()) "जर्नल अभी ख़ाली है" else txt.takeLast(2500) }
+            }.start()
+        }))
+        content.addView(out)
+        if (tok) content.addView(action("GitHub चाबी हटाएँ") { secrets.put(tokenKey, ""); toast("चाबी हटा दी"); renderJournal() })
     }
 
     private fun renderBotKing() {
