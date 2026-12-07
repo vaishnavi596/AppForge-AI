@@ -156,8 +156,9 @@ object AiClient {
     /** Route B: Hindi question -> English -> Nemotron -> Hindi answer. */
     fun nvidiaViaEnglish(nvKey: String, geminiKey: String, model: String, history: List<ChatTurn>): AiAnswer {
         val q = history.lastOrNull()?.text ?: return AiAnswer("", emptyList(), "सवाल ख़ाली")
-        val en = translate(geminiKey, model, q, true)
-        if (en.error != null) return en
+        var en = translate(geminiKey, model, q, true)
+        if (en.error != null) { try { Thread.sleep(2500L) } catch (e: Exception) { }; en = translate(geminiKey, model, q, true) }
+        if (en.error != null) return nvidia(nvKey, history, SYSTEM)   // translator busy: ask Nemotron in Hindi directly
         val ans = nvidia(nvKey, history.dropLast(1) + ChatTurn("user", en.text), SYSTEM_EN)
         if (ans.error != null) return ans
         val hi = translate(geminiKey, model, ans.text, false)
