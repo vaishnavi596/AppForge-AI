@@ -21,8 +21,20 @@ object AiClient {
         "जहाँ ताज़ा जानकारी चाहिए वहाँ वेब-सर्च का इस्तेमाल करें और अंदाज़े को तथ्य की तरह न लिखें। " +
         "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।"
 
+    /** Gemini says 503 when it is busy for a moment: wait and try again (twice) before giving up. */
+    private fun geminiRetry(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean): AiAnswer {
+        var a = gemini(apiKey, model, history, webSearch)
+        var n = 0
+        while (a.error != null && a.error!!.contains("503") && n < 2) {
+            try { Thread.sleep(if (n == 0) 2500L else 5000L) } catch (e: Exception) { }
+            a = gemini(apiKey, model, history, webSearch)
+            n++
+        }
+        return a
+    }
+
     fun ask(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean): AiAnswer {
-        val first = gemini(apiKey, model, history, webSearch)
+        val first = geminiRetry(apiKey, model, history, webSearch)
         // Some models/keys refuse the search tool: try once more without it rather than failing.
         if (first.error != null && webSearch && first.error.contains("tool", ignoreCase = true)) {
             return gemini(apiKey, model, history, false)
@@ -49,7 +61,7 @@ object AiClient {
             conn.readTimeout = 90000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("x-goog-api-key", apiKey.trim())
+            conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
@@ -99,6 +111,9 @@ object AiClient {
     private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
         "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
 
+    /** A pasted key may carry spaces, new lines or invisible characters: keep only what a key can contain. */
+    fun cleanKey(k: String): String = k.filter { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' || it == '.' }
+
     /** One OpenAI-style chat call (NVIDIA hosted Nemotron). */
     fun nvidia(apiKey: String, history: List<ChatTurn>, system: String): AiAnswer {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
@@ -113,13 +128,17 @@ object AiClient {
             conn.readTimeout = 120000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
+            val k = cleanKey(apiKey)
+            if (k.length < 20) return AiAnswer("", emptyList(), "NVIDIA चाबी ख़ाली या अधूरी: AI सेटिंग में पूरी चाबी (nvapi-...) दोबारा चिपकाकर सेव करें")
+            conn.setRequestProperty("Authorization", "Bearer " + k)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) return AiAnswer("", emptyList(), explain(code, raw.take(160)))
             val text = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim() ?: ""
             if (text.isEmpty()) AiAnswer("", emptyList(), "Nemotron ने ख़ाली जवाब दिया") else AiAnswer(text, emptyList())
+        } catch (e: IllegalArgumentException) {
+            AiAnswer("", emptyList(), "NVIDIA चाबी में ग़लत अक्षर: AI सेटिंग में चाबी हटाकर दोबारा चिपकाएँ (" + (e.message ?: "").take(60) + ")")
         } catch (e: Exception) {
             AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName} (इंटरनेट देखें)")
         } finally {
