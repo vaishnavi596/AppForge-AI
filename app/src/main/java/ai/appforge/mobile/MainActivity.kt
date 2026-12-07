@@ -5,8 +5,12 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
 import android.widget.CheckBox
@@ -20,6 +24,13 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("appforge_owner", Context.MODE_PRIVATE) }
     private lateinit var content: LinearLayout
     private lateinit var status: TextView
+    private val secrets by lazy { SecretBox(prefs) }
+    private val chat = mutableListOf<ChatTurn>()
+    private var chatBox: LinearLayout? = null
+    private var chatScroll: ScrollView? = null
+    private var chatInput: EditText? = null
+    private var busy = false
+    private val voiceRequest = 41
 
     private fun projects(): MutableSet<String> =
         prefs.getStringSet("projects", setOf("Global TV Hub", "Voting King V3"))!!.toMutableSet()
@@ -35,6 +46,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "Voting King V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Global TV Hub").apply()
+        loadChat()
         renderHome()
     }
 
@@ -70,9 +82,10 @@ class MainActivity : Activity() {
     }
 
     private fun renderHome() {
-        base("AppForge AI", "आपका AI Software Studio • Version 1.1.0")
+        base("AppForge AI", "आपका AI Software Studio • Version 1.2.0")
         content.addView(label("चुना हुआ प्रोजेक्ट: ${selectedProject()}", 18f))
-        content.addView(label("यह बिल्ड स्थानीय Project Manager, Owner Policy और शुरुआती Task Coordinator देता है।"))
+        content.addView(action("🗨 AI चैट (हिंदी • नेट-सर्च • 🎤)") { renderChat() })
+        content.addView(action("⚙ AI सेटिंग (सेवा • चाबी)") { renderAiSettings() })
         content.addView(action("Project Manager खोलें") { renderProjects() })
         content.addView(action("Owner Policy Settings") { renderPolicies() })
         content.addView(action("AI Coordinator / Task Planner") { renderCoordinator() })
@@ -183,14 +196,16 @@ class MainActivity : Activity() {
 
     private fun diagnosticReport(): String = """
             AppForge AI - Diagnostic Report
-            App version: 1.1.1 (selectable text update)
+            App version: 1.2.0 (AI chat)
             Package: ai.appforge.mobile
             Android version: ${Build.VERSION.RELEASE}
             Android SDK: ${Build.VERSION.SDK_INT}
             Project Manager: local project create/select available
             Owner Policy Settings: local research/build/test/repository-read controls available
-            AI Coordinator: local task planner available; no cloud AI execution
-            Voice, visual studio, remote GitHub editing and server tools: not implemented yet
+            AI Coordinator: local task planner available
+            AI chat: ${prefs.getString("ai_provider", "Gemini")} • model ${prefs.getString("ai_model", AiClient.DEFAULT_MODEL)} • key saved: ${if (secrets.has("gemini")) "yes" else "no"} • web search: ${prefs.getBoolean("ai_web", true)}
+            Voice input: Android speech-to-text (hi-IN)
+            Visual studio, remote GitHub editing and server tools: not implemented yet
             Selected project: ${selectedProject()}
             Do not include passwords, API keys, private tokens or other secrets.
         """.trimIndent()
@@ -206,6 +221,172 @@ class MainActivity : Activity() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("AppForge AI diagnostic report", diagnosticReport()))
         toast("Diagnostic report कॉपी हो गई")
+    }
+
+    // ---------------- 1.2.0: AI chat (Gemini free tier now, Claude later) ----------------
+    private fun loadChat() {
+        chat.clear()
+        val raw = prefs.getString("chat_history", null) ?: return
+        try {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                chat.add(ChatTurn(o.getString("r"), o.getString("t")))
+            }
+        } catch (e: Exception) {
+            chat.clear()
+        }
+    }
+
+    private fun saveChat() {
+        val arr = org.json.JSONArray()
+        chat.takeLast(40).forEach { arr.put(org.json.JSONObject().put("r", it.role).put("t", it.text)) }
+        prefs.edit().putString("chat_history", arr.toString()).apply()
+    }
+
+    private fun bubble(turn: ChatTurn): TextView =
+        label((if (turn.role == "user") "आप: " else "AI: ") + turn.text, 15f).apply {
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(if (turn.role == "user") 0xFFE8F0FE.toInt() else 0xFFF1F3F4.toInt())
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(0, dp(4), 0, dp(4))
+            layoutParams = lp
+        }
+
+    private fun renderChat() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(16), dp(12), dp(8))
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        top.addView(label("AI चैट • ${prefs.getString("ai_provider", "Gemini")}", 20f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        top.addView(action("⚙") { renderAiSettings() })
+        top.addView(action("नई बात") {
+            chat.clear(); saveChat(); renderChat()
+        })
+        top.addView(action("←") { renderHome() })
+        root.addView(top)
+        if (!secrets.has("gemini")) root.addView(label("पहले ⚙ सेटिंग में Gemini चाबी एक बार चिपकाकर सेव करें।", 14f))
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        chat.forEach { box.addView(bubble(it)) }
+        val scroll = ScrollView(this).apply {
+            addView(box)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(scroll)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val input = EditText(this).apply {
+            hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
+            minLines = 1
+            maxLines = 5
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(input)
+        row.addView(action("🎤") { startVoice() })
+        row.addView(action("➤") { send() })
+        root.addView(row)
+        chatBox = box; chatScroll = scroll; chatInput = input
+        setContentView(root)
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun send() {
+        val input = chatInput ?: return
+        val text = input.text.toString().trim()
+        if (text.isEmpty() || busy) return
+        val key = secrets.get("gemini")
+        if (key.isNullOrBlank()) {
+            toast("पहले ⚙ सेटिंग में चाबी सेव करें"); return
+        }
+        busy = true
+        input.setText("")
+        val turn = ChatTurn("user", text)
+        chat.add(turn); saveChat()
+        chatBox?.addView(bubble(turn))
+        val waiting = label("AI सोच रहा है…", 14f)
+        chatBox?.addView(waiting)
+        chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
+        val model = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
+        val web = prefs.getBoolean("ai_web", true)
+        val history = chat.toList()
+        Thread {
+            val ans = AiClient.ask(key, model, history, web)
+            runOnUiThread {
+                busy = false
+                chatBox?.removeView(waiting)
+                if (ans.error != null) {
+                    chatBox?.addView(label("⚠ " + ans.error, 14f))
+                } else {
+                    val src = if (ans.sources.isEmpty()) "" else "\n\nस्रोत:\n" + ans.sources.joinToString("\n") { "• ${it.first} — ${it.second}" }
+                    val reply = ChatTurn("model", ans.text + src)
+                    chat.add(reply); saveChat()
+                    chatBox?.addView(bubble(reply))
+                }
+                chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
+            }
+        }.start()
+    }
+
+    private fun startVoice() {
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "बोलिए…")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, voiceRequest)
+        } catch (e: Exception) {
+            toast("इस फ़ोन में बोलकर लिखना उपलब्ध नहीं")
+        }
+    }
+
+    @Deprecated("Activity result API is not used in this plain-View app")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == voiceRequest && resultCode == RESULT_OK) {
+            val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+            chatInput?.let { it.setText((it.text.toString() + " " + said).trim()); it.setSelection(it.text.length) }
+        }
+    }
+
+    private fun renderAiSettings() {
+        base("AI सेटिंग", "चाबी इसी फ़ोन में ताले (Android Keystore) में रहती है • APK या GitHub कोड में नहीं जाती")
+        content.addView(label("AI सेवा: Gemini (मुफ़्त स्तर) • Claude बाद में जुड़ेगा", 16f))
+        val keyField = EditText(this).apply {
+            hint = if (secrets.has("gemini")) "चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "Gemini चाबी (AIza...) यहाँ चिपकाएँ"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        content.addView(keyField)
+        val modelField = EditText(this).apply {
+            hint = "मॉडल"
+            setText(prefs.getString("ai_model", AiClient.DEFAULT_MODEL))
+        }
+        content.addView(label("मॉडल (आम तौर पर बदलें नहीं):", 13f))
+        content.addView(modelField)
+        val web = CheckBox(this).apply {
+            text = "जवाब में नेट-सर्च (Google) इस्तेमाल करें"
+            isChecked = prefs.getBoolean("ai_web", true)
+        }
+        content.addView(web)
+        content.addView(action("सेव करें") {
+            val k = keyField.text.toString().trim()
+            if (k.isNotEmpty()) secrets.put("gemini", k)
+            prefs.edit().putString("ai_model", modelField.text.toString().trim().ifEmpty { AiClient.DEFAULT_MODEL })
+                .putBoolean("ai_web", web.isChecked).putString("ai_provider", "Gemini").apply()
+            toast(if (secrets.has("gemini")) "सेव हुआ • चाबी ताले में" else "सेव हुआ • चाबी अभी नहीं डाली")
+            renderAiSettings()
+        })
+        content.addView(action("चाबी हटाएँ") { secrets.put("gemini", ""); toast("चाबी हटा दी"); renderAiSettings() })
+        content.addView(action("मुफ़्त चाबी कहाँ से? (aistudio.google.com)") {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) } catch (e: Exception) { toast("ब्राउज़र नहीं खुला") }
+        })
+        content.addView(label("स्थिति: चाबी ${if (secrets.has("gemini")) "सेव है ✓" else "नहीं है"}", 14f))
+        content.addView(action("AI चैट खोलें") { renderChat() })
+        content.addView(action("मुख्य स्क्रीन") { renderHome() })
     }
 
     private fun toast(message: String) =
