@@ -4,8 +4,8 @@ Owner-controlled, multi-project AI software development and operations platform.
 
 ## Current status
 
-**Version:** 1.0 foundation (scaffold in progress)  
-**Status:** Initial Android app scaffold and CI build pipeline. Product features are being implemented incrementally; this repository does not yet contain a production-ready AI agent platform.
+**Version:** 1.3.0  
+**Status:** Android app with a dark compact UI and a 4-layer answer chain: (1) own rule book (BOT KING report check, known questions) → (2) own memory of saved answers → (3) free web look-up (DuckDuckGo / Wikipedia) → (4) AI (Gemini free tier; Claude later). The AI key is pasted once in the app and kept in the Android Keystore - never in the APK or the repository. GitHub editing and server commands are not implemented yet.
 
 ## Product direction
 
