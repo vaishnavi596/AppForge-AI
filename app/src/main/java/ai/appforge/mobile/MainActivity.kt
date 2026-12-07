@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.text.InputType
 import android.view.Gravity
@@ -31,7 +33,7 @@ import org.json.JSONObject
  */
 class MainActivity : Activity() {
     companion object {
-        const val VERSION = "1.3.0"
+        const val VERSION = "1.4.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -56,6 +58,9 @@ class MainActivity : Activity() {
     private var chatInput: EditText? = null
     private var busy = false
     private val voiceRequest = 41
+    private val ui = Handler(Looper.getMainLooper())
+    private var bkTimer: Runnable? = null
+    private var bkBusy = false
 
     private fun projects(): MutableSet<String> =
         prefs.getStringSet("projects", setOf("Global TV Hub", "Voting King V3"))!!.toMutableSet()
@@ -149,6 +154,7 @@ class MainActivity : Activity() {
     }
 
     private fun base(title: String, sub: String, screen: String) {
+        if (screen != "botking") stopBkTimer()
         prefs.edit().putString("screen", screen).apply()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -206,7 +212,9 @@ class MainActivity : Activity() {
         content.addView(row(
             tile("⚙", "AI सेटिंग", "चाबी • मॉडल • नेट") { renderAiSettings() },
             tile("🛡", "नीति", "मालिक की अनुमतियाँ") { renderPolicies() }))
-        content.addView(row(tile("🩺", "ऐप रिपोर्ट", "देखें / कॉपी") { showReport() }, spacer()))
+        content.addView(row(
+            tile("👑", "BOT KING निगरानी", if (secrets.has("botking")) "जुड़ा • सर्वर, CI, सुधार" else "मोबाइल + PIN से जोड़ें") { renderBotKing() },
+            tile("🩺", "ऐप रिपोर्ट", "देखें / कॉपी") { showReport() }))
         content.addView(label("सुरक्षा: कोड बदलना, सर्वर कमांड, डेटा हटाना और deploy बिना मालिक की मंज़ूरी के नहीं होते।", 11f, MUTED))
     }
 
@@ -262,6 +270,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderChat() {
+        stopBkTimer()
         prefs.edit().putString("screen", "chat").apply()
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -365,6 +374,10 @@ class MainActivity : Activity() {
         val history = chat.filter { it.role == "user" || it.src == "ai" }
             .map { ChatTurn(if (it.role == "user") "user" else "model", it.text) }.toMutableList()
         if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
+        if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
+            val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
+            if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
+        }
         Thread {
             val ans = AiClient.ask(key, model, history, web)
             runOnUiThread {
@@ -581,6 +594,7 @@ class MainActivity : Activity() {
         "AI: ${prefs.getString("ai_provider", "Gemini")} • model ${prefs.getString("ai_model", AiClient.DEFAULT_MODEL)} • key saved: ${if (secrets.has("gemini")) "yes" else "no"}",
         "Layers: rules on • memory ${notebook.all().size} entries • free web ${prefs.getBoolean("free_web", true)} • auto AI ${prefs.getBoolean("auto_ai", true)} • AI web search ${prefs.getBoolean("ai_web", true)}",
         "Chat lines saved: ${chat.size}",
+        "BOT KING watch: ${if (secrets.has("botking")) "connected" else "not connected"} • last check ${prefs.getString("bk_at", "-")} • fixes remembered ${prefs.getStringSet("bk_seen", emptySet())?.size ?: 0}",
         "Not yet: GitHub editing, server commands, Claude provider",
         "No passwords, API keys or tokens are included in this report."
     ).joinToString("\n")
@@ -594,6 +608,155 @@ class MainActivity : Activity() {
             toast("रिपोर्ट कॉपी हो गई")
         }
         content.addView(row(copy, action("← होम") { renderHome() }))
+    }
+
+    // ---------------- 1.4.0: BOT KING watch (read-only) ----------------
+    private fun stopBkTimer() {
+        bkTimer?.let { ui.removeCallbacks(it) }
+        bkTimer = null
+    }
+
+    private fun bkServer(): String = prefs.getString("bk_server", BotKing.DEFAULT_SERVER) ?: BotKing.DEFAULT_SERVER
+
+    private fun botKingContext(): String {
+        val report = prefs.getString("bk_report", "") ?: ""
+        val keys = if (report.isEmpty()) emptyList() else BotKing.keyLines(report)
+        val findings = if (report.isEmpty()) emptyList() else Playbook.readReport(report)
+        val fixes = try {
+            val arr = JSONArray(prefs.getString("bk_fixes", "[]"))
+            (0 until arr.length()).map { val o = arr.getJSONObject(it); BotKing.Fix(o.optString("s"), o.optString("t"), "", o.optString("d")) }
+        } catch (e: Exception) { emptyList() }
+        if (keys.isEmpty() && fixes.isEmpty()) return ""
+        return BotKing.aiContext(keys, findings, fixes, prefs.getString("bk_log", "") ?: "")
+    }
+
+    private fun renderBotKing() {
+        base("BOT KING निगरानी", "सिर्फ़ देखना: सर्वर रिपोर्ट, CI और सुधार • कोई ऑर्डर या सर्वर-काम नहीं", "botking")
+        if (!secrets.has("botking")) {
+            content.addView(label("BOT KING ऐप वाले मोबाइल नंबर और 6 अंक के PIN से एक बार जोड़ें। ऐप को सिर्फ़ पढ़ने वाली सत्र-चाबी मिलती है, जो इसी फ़ोन के ताले में रहती है।", 13f, MUTED))
+            val server = field("सर्वर").apply { setText(bkServer()) }
+            val mobile = field("मोबाइल नंबर").apply { inputType = InputType.TYPE_CLASS_PHONE }
+            val pin = field("6 अंक का PIN").apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD }
+            content.addView(server); content.addView(mobile); content.addView(pin)
+            val status = label("", 13f, MUTED)
+            content.addView(row(action("जुड़ें", true) {
+                status.text = "जुड़ रहा है…"
+                val srv = server.text.toString().trim().ifEmpty { BotKing.DEFAULT_SERVER }
+                val m = mobile.text.toString(); val p = pin.text.toString()
+                Thread {
+                    val (key, why) = BotKing.login(srv, m, p)
+                    runOnUiThread {
+                        if (key != null) {
+                            secrets.put("botking", key)
+                            prefs.edit().putString("bk_server", srv).apply()
+                            toast("BOT KING से जुड़ गया")
+                            renderBotKing()
+                        } else status.text = "⚠ $why"
+                    }
+                }.start()
+            }, action("← होम") { renderHome() }))
+            content.addView(status)
+            return
+        }
+        content.addView(row(action("🔄 अभी देखें", true) { refreshBotKing(true) },
+            action("🤖 सुधार कैसे?") {
+                renderChat()
+                val q = "BOT KING में अभी सबसे ज़रूरी सुधार क्या हैं और कैसे करें?"
+                add(Msg("user", q))
+                askAi(q)
+            }, action("← होम") { renderHome() }))
+        content.addView(label("आख़िरी जाँच: " + (prefs.getString("bk_at", "अभी नहीं") ?: "") + " • खुला रहने पर हर 5 मिनट अपने-आप", 11f, MUTED))
+        val report = prefs.getString("bk_report", "") ?: ""
+        if (report.isNotEmpty()) {
+            val c = card(GOLD)
+            c.addView(label("सर्वर (रिपोर्ट की ख़ास लाइनें)", 14f, GOLD, true))
+            BotKing.keyLines(report).take(18).forEach { c.addView(label(it, 12f)) }
+            content.addView(c)
+            val f = card()
+            f.addView(label("📘 हल-किताब की जाँच", 14f, GOLD, true))
+            Playbook.readReport(report).forEach {
+                f.addView(label(it.level + " " + it.title, 13f, if (it.level == "❌") RED else if (it.level == "✅") GREEN else TEXT, true))
+                f.addView(label("→ " + it.fix, 12f, MUTED))
+            }
+            content.addView(f)
+        }
+        val runs = prefs.getString("bk_runs", "") ?: ""
+        if (runs.isNotEmpty()) {
+            val c = card()
+            c.addView(label("GitHub CI (वर्कफ़्लो)", 14f, GOLD, true))
+            runs.lines().forEach { c.addView(label(it, 12f, if (it.contains("❌")) RED else TEXT)) }
+            content.addView(c)
+        }
+        try {
+            val arr = JSONArray(prefs.getString("bk_fixes", "[]"))
+            if (arr.length() > 0) {
+                val c = card()
+                c.addView(label("हाल के सुधार (याद में भी सेव)", 14f, GOLD, true))
+                for (i in 0 until minOf(12, arr.length())) {
+                    val o = arr.getJSONObject(i)
+                    c.addView(label("• " + o.optString("t") + "  (" + o.optString("d").take(16).replace("T", " ") + ")", 12f))
+                }
+                content.addView(c)
+            }
+        } catch (e: Exception) {
+        }
+        content.addView(action("डिस्कनेक्ट (सत्र-चाबी हटाएँ)") {
+            secrets.put("botking", "")
+            toast("BOT KING सत्र हटाया")
+            renderBotKing()
+        })
+        if (bkTimer == null) {
+            val r = object : Runnable {
+                override fun run() {
+                    refreshBotKing(false)
+                    ui.postDelayed(this, 5 * 60 * 1000L)
+                }
+            }
+            bkTimer = r
+            val last = prefs.getLong("bk_at_ms", 0L)
+            ui.postDelayed(r, if (System.currentTimeMillis() - last > 5 * 60 * 1000L) 300L else 5 * 60 * 1000L)
+        }
+    }
+
+    private fun refreshBotKing(manual: Boolean) {
+        if (bkBusy) return
+        val key = secrets.get("botking") ?: return
+        bkBusy = true
+        if (manual) toast("BOT KING देख रहा हूँ…")
+        val server = bkServer()
+        Thread {
+            val (report, why) = BotKing.report(server, key, "market")
+            val runs = BotKing.runs()
+            val fixes = BotKing.fixes()
+            val log = BotKing.workLogTail()
+            runOnUiThread {
+                bkBusy = false
+                val now = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date())
+                val e = prefs.edit()
+                if (report != null) e.putString("bk_report", report)
+                if (runs.isNotEmpty()) e.putString("bk_runs", runs.joinToString("
+") {
+                    (if (it.conclusion == "success") "✅" else if (it.conclusion == "failure") "❌" else "⏳") + " " + it.sha + " • " + it.name + " • " + it.at.take(16).replace("T", " ")
+                })
+                if (fixes.isNotEmpty()) {
+                    val arr = JSONArray()
+                    fixes.forEach { arr.put(JSONObject().put("s", it.sha).put("t", it.title).put("d", it.date)) }
+                    e.putString("bk_fixes", arr.toString())
+                    val seen = (prefs.getStringSet("bk_seen", emptySet()) ?: emptySet()).toMutableSet()
+                    fixes.filter { it.sha !in seen }.forEach {
+                        notebook.add("BOT KING सुधार: " + it.title, it.title + (if (it.body.isNotEmpty()) "
+" + it.body else "") + "
+(" + it.date.take(10) + ", " + it.sha + ")")
+                        seen.add(it.sha)
+                    }
+                    e.putStringSet("bk_seen", seen)
+                }
+                if (log.isNotEmpty()) e.putString("bk_log", log)
+                e.putString("bk_at", now + (if (report == null) " • ⚠ $why" else "")).putLong("bk_at_ms", System.currentTimeMillis()).apply()
+                if (report == null && why.startsWith("सत्र")) secrets.put("botking", "")
+                if (prefs.getString("screen", "") == "botking") renderBotKing()
+            }
+        }.start()
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
