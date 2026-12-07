@@ -68,7 +68,7 @@ jobs:
             mkdir ota-repo && cd ota-repo && git init -q -b ota && git remote add origin "$URL" && cd ..
           fi
           cd ota-repo
-          ls core-*.jar 2>/dev/null | sort -V | head -n -2 | xargs -r rm -f
+          (ls core-*.jar 2>/dev/null || true) | sort -V | head -n -2 | xargs -r rm -f || true
           cp ../ota-out/core-$N.jar . && cp ../ota-out/manifest.json .
           git add -A && git commit -qm "ota: core #$N" && git push -q origin ota
 
