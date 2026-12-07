@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.0.3"
+        const val VERSION = "2.1.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -408,9 +408,11 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
         Thread {
             var ans = if (key.isNotBlank()) AiClient.ask(key, model, history, web) else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
+            if (key.isNotBlank()) bump(if (ans.error == null) "gemini_ok" else "gemini_err")
             if (ans.error != null && nvKey.isNotBlank()) {   // 1.5: Gemini failed (limit / key) -> Nemotron, through English when Gemini can translate
                 val alt = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history)
                           else AiClient.nvidiaDirect(nvKey, history)
+                bump(if (alt.error == null) "nv_ok" else "nv_err")
                 ans = if (alt.error == null) AiAnswer(alt.text + "\n\n(Gemini रुका था: जवाब NVIDIA Nemotron से)", emptyList()) else ans
             }
             runOnUiThread {
@@ -703,6 +705,35 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         return BotKing.aiContext(keys, findings, fixes, (prefs.getString("bk_log", "") ?: "") + (if (sum.isEmpty()) "" else "\nकाम का सारांश:\n" + sum))
     }
 
+    private fun dayKey(back: Int = 0): String {
+        val c = java.util.Calendar.getInstance(); c.add(java.util.Calendar.DAY_OF_YEAR, -back)
+        return java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(c.time)
+    }
+
+    private fun bump(name: String) {
+        val k = "u_" + dayKey() + "_" + name
+        prefs.edit().putInt(k, prefs.getInt(k, 0) + 1).apply()
+    }
+
+    private fun usageLine(back: Int): String {
+        val d = dayKey(back)
+        fun n(x: String) = prefs.getInt("u_" + d + "_" + x, 0)
+        return (if (back == 0) "आज" else "कल") + ": Gemini ✓" + n("gemini_ok") + " ✗" + n("gemini_err") + " • Nemotron (Gemini रुकने पर) ✓" + n("nv_ok") + " ✗" + n("nv_err")
+    }
+
+    /** One short "today's state" line-set per day in the memory (the same day is replaced, only the last 7 days stay). */
+    private fun saveDailyDigest(report: String) {
+        val keep = BotKing.keyLines(report)
+        val pick = mutableListOf<String>()
+        keep.firstOrNull { it.startsWith("रिपोर्ट 20") }?.let { pick.add(it) }
+        listOf("ऑटो-बोट:", "सिम्युलेटर", "सिम प्रगति", "Dhan टोकन", "अपडेट:", "जाँच:").forEach { p -> keep.firstOrNull { it.startsWith(p) }?.let { pick.add(it) } }
+        if (pick.isEmpty()) return
+        val day = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.US).format(java.util.Date())
+        val prefix = "BOT KING आज का हाल "
+        notebook.add(prefix + day, pick.joinToString("\n"))
+        notebook.all().filter { it.q.startsWith(prefix) }.sortedBy { it.t }.dropLast(7).forEach { notebook.remove(it.q) }
+    }
+
     private fun renderDoctor() {
         base("डॉक्टर", "कौन-सा कोड चल रहा है • GitHub से नया कोड • एरर का लॉग", "doctor")
         val c = card(GOLD)
@@ -710,6 +741,11 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         c.addView(label("चल रहा कोड: " + ShellInfo.source, 13f))
         c.addView(label("नया कोड देखना: " + (if (ShellInfo.checking.isEmpty()) "अभी नहीं देखा" else ShellInfo.checking), 12f, MUTED))
         content.addView(c)
+        val u = card()
+        u.addView(label("AI का इस्तेमाल (मुफ़्त सीमा का हिसाब)", 14f, GOLD, true))
+        u.addView(label(usageLine(0), 12f))
+        u.addView(label(usageLine(1), 12f, MUTED))
+        content.addView(u)
         content.addView(row(action("🔄 नया कोड अभी देखें", true) {
             ShellInfo.checkNow?.invoke()
             toast("देख रहा हूँ… कुछ सेकंड बाद यह पन्ना फिर खोलें")
@@ -895,7 +931,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 bkBusy = false
                 val now = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date())
                 val e = prefs.edit()
-                if (report != null) e.putString("bk_report", report)
+                if (report != null) { e.putString("bk_report", report); try { saveDailyDigest(report) } catch (x: Exception) { ShellInfo.note("digest: " + x.javaClass.simpleName) } }
                 if (runs.isNotEmpty()) e.putString("bk_runs", runs.joinToString("\n") {
                     (if (it.conclusion == "success") "✅" else if (it.conclusion == "failure") "❌" else "⏳") + " " + it.sha + " • " + it.name + " • " + it.at.take(16).replace("T", " ")
                 })
