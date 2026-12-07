@@ -22,7 +22,7 @@ object Shell {
     private class ChildFirst(dex: String, opt: String, parent: ClassLoader) : DexClassLoader(dex, opt, null, parent) {
         override fun loadClass(name: String, resolve: Boolean): Class<*> {
             if (!name.startsWith("ai.appforge.mobile.core.")) return super.loadClass(name, resolve)
-            synchronized(getClassLoadingLock(name)) {
+            synchronized(this) {
                 findLoadedClass(name)?.let { return it }
                 return try { findClass(name) } catch (e: ClassNotFoundException) { super.loadClass(name, resolve) }
             }
