@@ -360,9 +360,10 @@ class MainActivity : Activity() {
 
     private fun askAi(question: String) {
         if (busy) return
-        val key = secrets.get("gemini")
-        if (key.isNullOrBlank()) {
-            add(Msg("model", "AI के लिए पहले ⚙ AI सेटिंग में Gemini चाबी सेव करें।", "info"))
+        val key = secrets.get("gemini") ?: ""
+        val nvKey = secrets.get("nvidia") ?: ""
+        if (key.isBlank() && nvKey.isBlank()) {
+            add(Msg("model", "AI के लिए पहले ⚙ AI सेटिंग में Gemini या NVIDIA चाबी सेव करें।", "info"))
             return
         }
         busy = true
@@ -379,7 +380,12 @@ class MainActivity : Activity() {
             if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
         }
         Thread {
-            val ans = AiClient.ask(key, model, history, web)
+            var ans = if (key.isNotBlank()) AiClient.ask(key, model, history, web) else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
+            if (ans.error != null && nvKey.isNotBlank()) {   // 1.5: Gemini failed (limit / key) -> Nemotron, through English when Gemini can translate
+                val alt = if (prefs.getBoolean("nv_english", true) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history)
+                          else AiClient.nvidiaDirect(nvKey, history)
+                ans = if (alt.error == null) AiAnswer(alt.text + "\n\n(Gemini रुका था: जवाब NVIDIA Nemotron से)", emptyList()) else ans
+            }
             runOnUiThread {
                 busy = false
                 chatBox?.removeView(waiting)
@@ -497,7 +503,7 @@ class MainActivity : Activity() {
     private fun renderAiSettings() {
         base("AI सेटिंग", "चाबी इसी फ़ोन के ताले (Android Keystore) में • APK या GitHub कोड में नहीं जाती", "ai_settings")
         val has = secrets.has("gemini")
-        content.addView(label("AI सेवा: Gemini (मुफ़्त स्तर) • Claude बाद में", 14f, GOLD, true))
+        content.addView(label("AI सेवा: Gemini + NVIDIA Nemotron (मुफ़्त) • Claude बाद में", 14f, GOLD, true))
         content.addView(label("स्थिति: चाबी " + (if (has) "सेव है ✓" else "नहीं है"), 13f, if (has) GREEN else RED))
         val keyField = field(if (has) "चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "Gemini चाबी (AIza...) यहाँ चिपकाएँ")
         keyField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -506,12 +512,20 @@ class MainActivity : Activity() {
         val modelField = field("मॉडल")
         modelField.setText(prefs.getString("ai_model", AiClient.DEFAULT_MODEL))
         content.addView(modelField)
+        val hasNv = secrets.has("nvidia")
+        content.addView(label("दूसरा AI: NVIDIA Nemotron (मुफ़्त) • Gemini रुके तो यह चलेगा • चाबी " + (if (hasNv) "सेव है ✓" else "नहीं है"), 13f, if (hasNv) GREEN else MUTED))
+        val nvField = field(if (hasNv) "NVIDIA चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "NVIDIA चाबी (nvapi-...) यहाँ चिपकाएँ")
+        nvField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        content.addView(nvField)
+        content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे)", true))
         content.addView(check("free_web", "पहले मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)", true))
         content.addView(check("auto_ai", "कहीं हल न मिले तो अपने-आप AI से पूछें", true))
         content.addView(check("ai_web", "AI जवाब में Google नेट-सर्च इस्तेमाल करे", true))
         val save = action("सेव करें", true) {
             val k = keyField.text.toString().trim()
             if (k.isNotEmpty()) secrets.put("gemini", k)
+            val nk = nvField.text.toString().trim()
+            if (nk.isNotEmpty()) secrets.put("nvidia", nk)
             prefs.edit().putString("ai_model", modelField.text.toString().trim().ifEmpty { AiClient.DEFAULT_MODEL })
                 .putString("ai_provider", "Gemini").apply()
             toast(if (secrets.has("gemini")) "सेव हुआ • चाबी ताले में" else "सेव हुआ • चाबी अभी नहीं डाली")
@@ -522,7 +536,41 @@ class MainActivity : Activity() {
             toast("चाबी हटा दी")
             renderAiSettings()
         }
-        content.addView(row(save, remove))
+        val removeNv = action("NVIDIA चाबी हटाएँ") {
+            secrets.put("nvidia", "")
+            toast("NVIDIA चाबी हटा दी")
+            renderAiSettings()
+        }
+        content.addView(row(save, remove, removeNv))
+        content.addView(label("तीन तरह का परीक्षण: एक ही सवाल A सीधे Nemotron • B हिंदी→अंग्रेज़ी→Nemotron→हिंदी • C Gemini", 12f, MUTED))
+        val testField = field("परीक्षण का सवाल (जैसे: स्टॉप-लॉस क्या होता है?)")
+        content.addView(testField)
+        val testOut = label("", 13f, TEXT)
+        val runTest = action("तीनों से परीक्षण") {
+            val q = testField.text.toString().trim()
+            val gk = secrets.get("gemini") ?: ""
+            val nk2 = secrets.get("nvidia") ?: ""
+            if (q.isEmpty()) { toast("पहले सवाल लिखें"); return@action }
+            if (nk2.isBlank()) { toast("पहले NVIDIA चाबी सेव करें"); return@action }
+            testOut.text = "⏳ तीनों से पूछ रहा हूँ…"
+            val mdl = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
+            Thread {
+                val hist = listOf(ChatTurn("user", q))
+                val t0 = System.currentTimeMillis()
+                val a = AiClient.nvidiaDirect(nk2, hist)
+                val t1 = System.currentTimeMillis()
+                val b = if (gk.isBlank()) AiAnswer("", emptyList(), "Gemini चाबी चाहिए (अनुवाद के लिए)") else AiClient.nvidiaViaEnglish(nk2, gk, mdl, hist)
+                val t2 = System.currentTimeMillis()
+                val c = if (gk.isBlank()) AiAnswer("", emptyList(), "Gemini चाबी नहीं") else AiClient.ask(gk, mdl, hist, false)
+                val t3 = System.currentTimeMillis()
+                fun show(n: String, r: AiAnswer, ms: Long) = n + " (" + (ms / 1000) + " s)\n" + (r.error?.let { "⚠ " + it } ?: r.text.take(900))
+                runOnUiThread {
+                    testOut.text = show("A • सीधे Nemotron", a, t1 - t0) + "\n\n" + show("B • अनुवाद वाला रास्ता", b, t2 - t1) + "\n\n" + show("C • Gemini", c, t3 - t2)
+                }
+            }.start()
+        }
+        content.addView(row(runTest))
+        content.addView(testOut)
         val studio = action("मुफ़्त चाबी (aistudio)") {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))

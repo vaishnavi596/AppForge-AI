@@ -30,14 +30,14 @@ object AiClient {
         return first
     }
 
-    private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean): AiAnswer {
+    private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()
         history.takeLast(20).forEach { t ->
             contents.put(JSONObject().put("role", t.role).put("parts", JSONArray().put(JSONObject().put("text", t.text))))
         }
         body.put("contents", contents)
-        body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+        body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
         if (webSearch) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
 
         val m = model.trim().ifEmpty { DEFAULT_MODEL }
@@ -92,4 +92,59 @@ object AiClient {
         if (text.isEmpty()) return AiAnswer("", sources, "AI ने ख़ाली जवाब दिया (${cand.optString("finishReason")})")
         return AiAnswer(text, sources.distinctBy { it.second }.take(5))
     }
+
+    // ---------- 1.5: NVIDIA Nemotron (OpenAI-style, free endpoint) + Hindi <-> English route ----------
+    const val NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+    const val NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+    private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
+        "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
+
+    /** One OpenAI-style chat call (NVIDIA hosted Nemotron). */
+    fun nvidia(apiKey: String, history: List<ChatTurn>, system: String): AiAnswer {
+        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+        history.takeLast(12).forEach { t ->
+            msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
+        }
+        val body = JSONObject().put("model", NVIDIA_MODEL).put("messages", msgs).put("max_tokens", 1200).put("temperature", 0.3)
+        val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 20000
+            conn.readTimeout = 120000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim())
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) return AiAnswer("", emptyList(), explain(code, raw.take(160)))
+            val text = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim() ?: ""
+            if (text.isEmpty()) AiAnswer("", emptyList(), "Nemotron ने ख़ाली जवाब दिया") else AiAnswer(text, emptyList())
+        } catch (e: Exception) {
+            AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName} (इंटरनेट देखें)")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Hindi -> English or English -> Hindi through Gemini (translation only, no search). */
+    fun translate(geminiKey: String, model: String, text: String, toEnglish: Boolean): AiAnswer {
+        val sys = if (toEnglish) "Translate the user's text into English. Keep share-market terms, names, numbers and symbols exact. Output only the translation."
+        else "इस अंग्रेज़ी पाठ को सरल हिंदी में बदलिए। शेयर-बाज़ार के शब्द, नाम, संख्याएँ और चिह्न जस के तस रखें। सिर्फ़ अनुवाद दें।"
+        return gemini(geminiKey, model, listOf(ChatTurn("user", text)), false, sys)
+    }
+
+    /** Route B: Hindi question -> English -> Nemotron -> Hindi answer. */
+    fun nvidiaViaEnglish(nvKey: String, geminiKey: String, model: String, history: List<ChatTurn>): AiAnswer {
+        val q = history.lastOrNull()?.text ?: return AiAnswer("", emptyList(), "सवाल ख़ाली")
+        val en = translate(geminiKey, model, q, true)
+        if (en.error != null) return en
+        val ans = nvidia(nvKey, history.dropLast(1) + ChatTurn("user", en.text), SYSTEM_EN)
+        if (ans.error != null) return ans
+        val hi = translate(geminiKey, model, ans.text, false)
+        return if (hi.error != null) AiAnswer(ans.text, emptyList()) else AiAnswer(hi.text, emptyList())
+    }
+
+    /** Route A: Hindi straight to Nemotron. */
+    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>): AiAnswer = nvidia(nvKey, history, SYSTEM)
 }
