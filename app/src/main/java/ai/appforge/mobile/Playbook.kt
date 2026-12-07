@@ -65,6 +65,10 @@ object Playbook {
     private data class Rule(val words: List<String>, val title: String, val answer: String)
 
     private val rules = listOf(
+        Rule(listOf("paper_unavailable"), "PAPER_UNAVAILABLE (सर्वर रिपोर्ट नहीं मिली)",
+            "सर्वर उस पल व्यस्त था या अपडेट के बाद रीस्टार्ट हो रहा था। 2-3 मिनट रुककर रिपोर्ट फिर खींचें। बार-बार आए तो सर्वर RAM भरी हो सकती है (सिम्युलेटर चल रहा हो तो भारी रहता है): तब यही लाइन Claude को भेजें।"),
+        Rule(listOf("exceeded", "quota"), "Gemini की मुफ़्त सीमा पूरी",
+            "मुफ़्त सीमा रोज़ नई होती है। तब तक AI सेटिंग में NVIDIA चाबी सेव करें (ऐप 1.5 में): Gemini रुकने पर जवाब अपने-आप NVIDIA से आएगा।"),
         Rule(listOf("रिपोर्ट", "कहाँ"), "BOT KING रिपोर्ट कहाँ मिलेगी",
             "Options → 'ऑर्डर डैशबोर्ड' → सबसे नीचे 'सर्वर रिपोर्ट' → 'मार्केट जाँच' → 'कॉपी करें'। यहाँ AppForge में '📋 रिपोर्ट जाँच' में चिपकाएँ।"),
         Rule(listOf("सिम्युलेटर"), "सिम्युलेटर का नतीजा",
