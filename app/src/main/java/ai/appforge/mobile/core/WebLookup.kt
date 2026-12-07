@@ -1,4 +1,4 @@
-package ai.appforge.mobile
+package ai.appforge.mobile.core
 
 import org.json.JSONObject
 import java.net.HttpURLConnection

@@ -1,4 +1,4 @@
-package ai.appforge.mobile
+package ai.appforge.mobile.core
 
 import android.content.SharedPreferences
 import org.json.JSONArray

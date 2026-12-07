@@ -1,4 +1,4 @@
-package ai.appforge.mobile
+package ai.appforge.mobile.core
 
 /**
  * Layer 1 — the app's own "हल-किताब": known problems and their fixes, no internet and no AI.

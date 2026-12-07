@@ -1,4 +1,4 @@
-package ai.appforge.mobile
+package ai.appforge.mobile.core
 
 import android.util.Base64
 import org.json.JSONObject

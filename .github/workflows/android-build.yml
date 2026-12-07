@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 
 jobs:
@@ -31,6 +31,46 @@ jobs:
 
       - name: Build and test
         run: gradle :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Build OTA core jar (the app inside the shell)
+        run: |
+          set -euo pipefail
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          D8="$ANDROID_HOME/build-tools/$BT/d8"
+          AJ="$ANDROID_HOME/platforms/android-35/android.jar"
+          CL="$PWD/app/build/tmp/kotlin-classes/debug"
+          STD=$(find "$HOME/.gradle" -name 'kotlin-stdlib-2*.jar' ! -name '*sources*' | head -1)
+          test -f "$AJ" && test -n "$STD" && test -d "$CL/ai/appforge/mobile/core"
+          rm -rf ota-out && mkdir ota-out
+          find "$CL/ai/appforge/mobile/core" -name '*.class' > ota-out/classes.txt
+          "$D8" --release --min-api 26 --lib "$AJ" --classpath "$CL" --classpath "$STD" --output ota-out $(cat ota-out/classes.txt)
+          (cd ota-out && zip -q core.jar classes.dex)
+          SHA=$(sha256sum ota-out/core.jar | cut -d' ' -f1)
+          VER=$(grep -o 'VERSION = "[0-9.]*"' app/src/main/java/ai/appforge/mobile/core/AppCore.kt | head -1 | grep -o '[0-9.]*')
+          N=${{ github.run_number }}
+          cp ota-out/core.jar "ota-out/core-$N.jar"
+          printf '{"core":%s,"file":"core-%s.jar","sha256":"%s","min_shell":1,"version":"%s","sha":"%s"}\n' "$N" "$N" "$SHA" "$VER" "${GITHUB_SHA::7}" > ota-out/manifest.json
+          cat ota-out/manifest.json
+          ls -la ota-out
+
+      - name: Publish OTA (branch ota, only after a green build on main)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          N=${{ github.run_number }}
+          git config --global user.name "appforge-ota"
+          git config --global user.email "ota@users.noreply.github.com"
+          URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          rm -rf ota-repo
+          if git ls-remote --exit-code --heads "$URL" ota >/dev/null 2>&1; then
+            git clone --depth 1 --branch ota "$URL" ota-repo
+          else
+            mkdir ota-repo && cd ota-repo && git init -q -b ota && git remote add origin "$URL" && cd ..
+          fi
+          cd ota-repo
+          ls core-*.jar 2>/dev/null | sort -V | head -n -2 | xargs -r rm -f
+          cp ../ota-out/core-$N.jar . && cp ../ota-out/manifest.json .
+          git add -A && git commit -qm "ota: core #$N" && git push -q origin ota
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
