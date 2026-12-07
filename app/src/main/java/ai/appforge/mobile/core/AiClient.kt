@@ -120,7 +120,7 @@ object AiClient {
         history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
-        val body = JSONObject().put("model", NVIDIA_MODEL).put("messages", msgs).put("max_tokens", 1200).put("temperature", 0.3)
+        val body = JSONObject().put("model", NVIDIA_MODEL).put("messages", msgs).put("max_tokens", 3000).put("temperature", 0.3)
         val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
