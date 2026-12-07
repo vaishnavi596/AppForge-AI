@@ -41,6 +41,24 @@ class Notebook(private val prefs: SharedPreferences) {
 
     fun remove(q: String) = save(all().filter { it.q != q })
 
+    /** A fact the app learned from a conversation (at most 60 are kept, oldest first to go). */
+    fun addLearned(fact: String) {
+        val f = fact.trim().trimStart('-', '•', '*', ' ').take(260)
+        if (f.length < 12) return
+        if (Regex("nvapi|AIza|github_pat|ghp_|[A-Za-z0-9_\\-]{32,}|\\d{10,}").containsMatchIn(f)) return   // never keep anything that looks like a key or a number
+        val q = "सीखा: " + f.take(60)
+        add(q, f)
+        all().filter { it.q.startsWith("सीखा: ") }.sortedBy { it.t }.dropLast(60).forEach { remove(it.q) }
+    }
+
+    /** Saved notes that share at least two words with the question (learned facts and daily digests first). */
+    fun relevant(question: String, n: Int): List<Entry> {
+        val qw = words(question)
+        if (qw.size < 2) return emptyList()
+        return all().map { e -> e to qw.intersect(words(e.q + " " + e.a)).size }
+            .filter { it.second >= 2 }.sortedByDescending { it.second }.take(n).map { it.first }
+    }
+
     companion object {
         private val stop = setOf("है", "हैं", "का", "की", "के", "को", "में", "से", "पर", "और", "क्या", "कैसे", "यह", "वह", "एक", "भी",
             "तो", "ही", "कि", "the", "a", "is", "to", "of", "in", "and", "what", "how")

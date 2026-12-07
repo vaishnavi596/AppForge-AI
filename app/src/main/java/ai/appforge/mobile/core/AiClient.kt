@@ -165,6 +165,19 @@ object AiClient {
         return if (hi.error != null) AiAnswer(ans.text, emptyList()) else AiAnswer(hi.text, emptyList())
     }
 
+    private const val SYSTEM_NV = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
+        "आपके पास इंटरनेट नहीं है: ताज़ा जानकारी का भरोसा न दें, पक्का न पता हो तो साफ़ कहें। अंदाज़े को तथ्य की तरह न लिखें। " +
+        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।"
+
     /** Route A: Hindi straight to Nemotron. */
-    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>): AiAnswer = nvidia(nvKey, history, SYSTEM)
+    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>): AiAnswer = nvidia(nvKey, history, SYSTEM_NV)
+
+    /** Learning: up to 2 lasting facts / decisions / preferences from one exchange (empty when there is nothing worth keeping). */
+    fun learn(nvKey: String, question: String, answer: String): List<String> {
+        val sys = "आप एक याद-सहायक हैं। नीचे मालिक के सवाल और AI के जवाब से सिर्फ़ वे बातें निकालिए जो आगे भी काम आएँगी: मालिक की पसंद, फ़ैसले, प्रोजेक्ट के पक्के तथ्य, सही किया हुआ तरीक़ा। " +
+            "हर बात एक छोटी हिंदी पंक्ति में, अधिकतम 2 पंक्तियाँ। चाबी, पासवर्ड, PIN, नंबर, निजी बात बिल्कुल न लिखें। काम की कोई बात न हो तो सिर्फ़ NONE लिखें।"
+        val r = nvidia(nvKey, listOf(ChatTurn("user", "सवाल: " + question.take(600) + "\n\nजवाब: " + answer.take(1500))), sys)
+        if (r.error != null || r.text.trim().equals("NONE", ignoreCase = true)) return emptyList()
+        return r.text.lines().map { it.trim() }.filter { it.length >= 12 && !it.contains("NONE") }.take(2)
+    }
 }

@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.1.0"
+        const val VERSION = "2.2.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -406,14 +406,46 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
             if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
         }
+        val learnOn = prefs.getBoolean("learn", true)
+        if (learnOn) {   // 2.2: what the app learned earlier goes with the question
+            val mem = notebook.relevant(question, 4)
+            if (mem.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", "आपकी याद (पहले की बातों से सीखा), ज़रूरी लगे तो ही काम में लें:\n" + mem.joinToString("\n") { "• " + it.a.take(220) }))
+        }
+        val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
+        val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
         Thread {
-            var ans = if (key.isNotBlank()) AiClient.ask(key, model, history, web) else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
-            if (key.isNotBlank()) bump(if (ans.error == null) "gemini_ok" else "gemini_err")
-            if (ans.error != null && nvKey.isNotBlank()) {   // 1.5: Gemini failed (limit / key) -> Nemotron, through English when Gemini can translate
-                val alt = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history)
-                          else AiClient.nvidiaDirect(nvKey, history)
-                bump(if (alt.error == null) "nv_ok" else "nv_err")
-                ans = if (alt.error == null) AiAnswer(alt.text + "\n\n(Gemini रुका था: जवाब NVIDIA Nemotron से)", emptyList()) else ans
+            fun viaNv(): AiAnswer {
+                val r = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history)
+                bump(if (r.error == null) "nv_ok" else "nv_err")
+                return r
+            }
+            fun viaGem(): AiAnswer {
+                val r = AiClient.ask(key, model, history, web)
+                bump(if (r.error == null) "gemini_ok" else "gemini_err")
+                return r
+            }
+            var ans: AiAnswer
+            if (nvPrimary) {
+                // NVIDIA first. Questions that need today's facts try Gemini first (it can search Google), when its key is there.
+                if (fresh && key.isNotBlank()) {
+                    ans = viaGem()
+                    if (ans.error != null) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+                } else {
+                    ans = viaNv()
+                    if (ans.error != null && key.isNotBlank()) { val r = viaGem(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(NVIDIA रुका था: जवाब Gemini से)", r.sources) }
+                }
+            } else {
+                ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
+                if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+            }
+            if (ans.error == null && learnOn && nvKey.isNotBlank() && ans.text.length > 30) {   // learn from this exchange (background, never blocks the answer)
+                Thread {
+                    try {
+                        AiClient.learn(nvKey, question, ans.text).forEach { notebook.addLearned(it) }
+                    } catch (e: Exception) {
+                        ShellInfo.note("सीखना: " + e.javaClass.simpleName)
+                    }
+                }.start()
             }
             runOnUiThread {
                 busy = false
@@ -543,6 +575,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val nvField = field(if (hasNv) "NVIDIA चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "NVIDIA चाबी (nvapi-...) यहाँ चिपकाएँ")
         nvField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         content.addView(nvField)
+        content.addView(check("primary_nv", "NVIDIA मुख्य AI (Gemini सिर्फ़ बैकअप और आज की ताज़ा जानकारी के लिए)", true))
+        content.addView(check("learn", "ऐप हमारी बातचीत से सीखकर याद बनाए (हर जवाब के बाद छोटा सीखना)", true))
         content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे; परीक्षण में सीधा रास्ता ही बेहतर निकला)", false))
         content.addView(check("free_web", "पहले मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)", true))
         content.addView(check("auto_ai", "कहीं हल न मिले तो अपने-आप AI से पूछें", true))
