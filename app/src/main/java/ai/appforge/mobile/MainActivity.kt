@@ -734,8 +734,7 @@ class MainActivity : Activity() {
                 val now = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date())
                 val e = prefs.edit()
                 if (report != null) e.putString("bk_report", report)
-                if (runs.isNotEmpty()) e.putString("bk_runs", runs.joinToString("
-") {
+                if (runs.isNotEmpty()) e.putString("bk_runs", runs.joinToString("\n") {
                     (if (it.conclusion == "success") "✅" else if (it.conclusion == "failure") "❌" else "⏳") + " " + it.sha + " • " + it.name + " • " + it.at.take(16).replace("T", " ")
                 })
                 if (fixes.isNotEmpty()) {
@@ -744,9 +743,7 @@ class MainActivity : Activity() {
                     e.putString("bk_fixes", arr.toString())
                     val seen = (prefs.getStringSet("bk_seen", emptySet()) ?: emptySet()).toMutableSet()
                     fixes.filter { it.sha !in seen }.forEach {
-                        notebook.add("BOT KING सुधार: " + it.title, it.title + (if (it.body.isNotEmpty()) "
-" + it.body else "") + "
-(" + it.date.take(10) + ", " + it.sha + ")")
+                        notebook.add("BOT KING सुधार: " + it.title, it.title + (if (it.body.isNotEmpty()) "\n" + it.body else "") + "\n(" + it.date.take(10) + ", " + it.sha + ")")
                         seen.add(it.sha)
                     }
                     e.putStringSet("bk_seen", seen)
