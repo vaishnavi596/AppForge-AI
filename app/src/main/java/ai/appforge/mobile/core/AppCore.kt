@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.0.2"
+        const val VERSION = "2.0.3"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -409,7 +409,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         Thread {
             var ans = if (key.isNotBlank()) AiClient.ask(key, model, history, web) else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
             if (ans.error != null && nvKey.isNotBlank()) {   // 1.5: Gemini failed (limit / key) -> Nemotron, through English when Gemini can translate
-                val alt = if (prefs.getBoolean("nv_english", true) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history)
+                val alt = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history)
                           else AiClient.nvidiaDirect(nvKey, history)
                 ans = if (alt.error == null) AiAnswer(alt.text + "\n\n(Gemini रुका था: जवाब NVIDIA Nemotron से)", emptyList()) else ans
             }
@@ -541,7 +541,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val nvField = field(if (hasNv) "NVIDIA चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "NVIDIA चाबी (nvapi-...) यहाँ चिपकाएँ")
         nvField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         content.addView(nvField)
-        content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे)", true))
+        content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे; परीक्षण में सीधा रास्ता ही बेहतर निकला)", false))
         content.addView(check("free_web", "पहले मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)", true))
         content.addView(check("auto_ai", "कहीं हल न मिले तो अपने-आप AI से पूछें", true))
         content.addView(check("ai_web", "AI जवाब में Google नेट-सर्च इस्तेमाल करे", true))
