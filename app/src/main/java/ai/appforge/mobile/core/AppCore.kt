@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.5.1"
+        const val VERSION = "2.5.2"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -438,7 +438,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
         val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
         val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
-        val codeQ = Regex("बॉट|बोट|bot|किंग|king|सर्वर|टोकन|सिम्युलेटर|सिम |कैंडल|सर्वे|ऑटो|सौदा|स्टॉप|गेटवे|पिन|रिपोर्ट|सुधार", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
         var codeRead = false
         Thread {
             if (codeQ) {   // 2.3: read the real BOT KING code that the question is about
@@ -478,7 +478,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 try {
                     val h2 = ArrayList(history)
                     h2.add(ChatTurn("model", ans.text))
-                    h2.add(ChatTurn("user", "ऊपर के जवाब को ऊपर दिए असली कोड और फ़ाइल-सूची से जाँचो। जो फ़ाइल, फ़ंक्शन या बात कोड में नहीं मिलती उसे हटाओ या सुधारो। फिर छोटा, सीधा अंतिम जवाब हिंदी में दो: कौन सी फ़ाइल, कौन सा फ़ंक्शन, क्या बदलना है, और कितना भरोसा है। जो कोड में नहीं दिखा उसे साफ़ लिखो कि पक्का नहीं।"))
+                    h2.add(ChatTurn("user", "ऊपर के जवाब को जाँचो। पहले देखो कि मालिक ने असल में क्या पूछा था और जवाब ठीक उसी का है या नहीं; सवाल कोड का न हो तो कोड की बातें हटाकर सीधा जवाब दो। जो फ़ाइल या फ़ंक्शन ऊपर दिए कोड और सूची में नहीं मिलता उसे हटाओ। अंतिम जवाब सरल बोलचाल की हिंदी में, छोटा, बिना तालिका और बिना भारी चिह्नों के लिखो। कोड के बदलाव की बात हो तभी फ़ाइल, फ़ंक्शन और क्या बदलना है बताओ। जो पक्का नहीं उसे साफ़ कहो।"))
                     val r2 = AiClient.nvidiaDirect(nvKey, h2)
                     bump(if (r2.error == null) "nv_ok" else "nv_err")
                     if (r2.error == null && r2.text.length > 30) ans = AiAnswer(r2.text + "\n\n(✔ कोड से दो बार जाँचा)", ans.sources)
