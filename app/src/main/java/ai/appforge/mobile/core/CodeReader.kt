@@ -6,7 +6,7 @@ import java.net.URL
 
 /**
  * 2.3.0 - READ THE REAL BOT KING CODE. For a BOT KING question the app fetches the source files that matter from GitHub
- * (public repo, read-only), cuts out the parts around the question's words (with file:line) and hands that code to the AI.
+ * (public repo, read-only; the auto-made code map on branch codemap helps choose files), cuts out the parts around the question's words (with file:line) and hands that code to the AI.
  * Nothing is written anywhere; no server action.
  */
 object CodeReader {
@@ -71,6 +71,34 @@ object CodeReader {
         if (out.isNotEmpty()) { listing = out; listedAt = System.currentTimeMillis() }
     }
 
+    @Volatile private var mapSections: Map<String, String> = emptyMap()   // "backend/x.py" -> its map text
+    @Volatile private var mapAt = 0L
+
+    /** The auto-generated map (branch codemap): every module, function, what it says it does, who calls it. */
+    private fun loadMap() {
+        if (mapSections.isNotEmpty() && System.currentTimeMillis() - mapAt < 3600_000L) return
+        val (code, text) = http("https://api.github.com/repos/$REPO/contents/CODE_MAP.md?ref=codemap", "application/vnd.github.raw")
+        if (code !in 200..299 || text.isBlank()) return
+        val out = LinkedHashMap<String, String>()
+        for (part in text.split("\n## ").drop(1)) {
+            val head = part.substringBefore(" (")
+            if (head.contains(".py")) out[head.trim()] = "## " + part
+        }
+        if (out.isNotEmpty()) { mapSections = out; mapAt = System.currentTimeMillis() }
+    }
+
+    /** Best modules by how many of the words their map text holds (function names and what they say). */
+    private fun fromMap(words: List<String>, have: Set<String>): List<String> {
+        if (mapSections.isEmpty() || words.isEmpty()) return emptyList()
+        val scored = mapSections.entries.map { e ->
+            val t = e.value.lowercase()
+            var sc = 0
+            for (w in words) { val k = w.lowercase(); if (k.length >= 4) sc += minOf(6, t.windowed(k.length).count { it == k }) }
+            e.key to sc
+        }.filter { it.second >= 3 && it.first.substringAfterLast('/') !in have && !it.first.contains("/test") }
+        return scored.sortedByDescending { it.second }.take(2).map { it.first.substringAfterLast('/') }
+    }
+
     private fun source(path: String): String? {
         val hit = cache[path]
         if (hit != null && System.currentTimeMillis() - hit.first < 3600_000L) return hit.second
@@ -126,13 +154,16 @@ object CodeReader {
     /** Text for the AI, or "" when nothing matched or GitHub could not be reached. */
     fun read(question: String): String {
         refreshListing()
-        val (files, words) = plan(question)
+        loadMap()
+        val (base, words) = plan(question)
+        val files = (base + fromMap(words, base.toSet())).take(MAX_FILES + 1)
         if (files.isEmpty()) return ""
         val sb = StringBuilder("BOT KING का असली कोड (GitHub, शाखा $BRANCH). इन्हीं पंक्तियों के आधार पर जवाब दें, फ़ाइल:लाइन बताएँ; जो इस कोड में न दिखे उसे 'कोड में नहीं मिला' कहें, अपनी तरफ़ से फ़ाइल/फ़ंक्शन के नाम न गढ़ें।\n")
         for (f in files) {
             if (sb.length >= TOTAL) break
             val path = listing.keys.firstOrNull { it.substringAfterLast('/') == f } ?: continue
             val src = source(path) ?: continue
+            mapSections[path]?.let { sb.append("[नक्शा] ").append(it.lines().take(40).joinToString("\n").take(2500)).append("\n") }
             sb.append(excerpt(path, src, words, PER_FILE)).append("\n")
         }
         return if (sb.length < 400) "" else sb.toString().take(TOTAL + 2500)
