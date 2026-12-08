@@ -44,13 +44,25 @@ object Journal {
         }
     }
 
-    /** The newest ~90 KB of the BOT KING work log (the file is large; only its end is fetched). */
+    /** Why the last [recentLog] failed (HTTP codes), shown to the owner. */
+    @Volatile var lastWhy: String = ""
+
+    /** The newest ~90 KB of the BOT KING work log (the file is large; only its end is fetched). Raw file first, GitHub API as the second way. */
     fun recentLog(): String {
         val (code, text) = http("https://raw.githubusercontent.com/$LOG_REPO/$LOG_BRANCH/docs/BOT_KING_WORK_LOG.md",
             headers = mapOf("Range" to "bytes=-90000", "Accept" to "text/plain"))
-        if (code !in 200..299) return ""
-        val i = text.indexOf("\n## ")
-        return if (i >= 0) text.substring(i + 1) else text
+        var body = if (code in 200..299) text else ""
+        var why = "raw " + code
+        if (body.isBlank()) {
+            val (c2, t2) = http("https://api.github.com/repos/$LOG_REPO/contents/docs/BOT_KING_WORK_LOG.md?ref=$LOG_BRANCH",
+                headers = mapOf("Accept" to "application/vnd.github.raw"))
+            why += " • api " + c2
+            if (c2 in 200..299) body = t2.takeLast(90000)
+        }
+        lastWhy = if (body.isBlank()) why else ""
+        if (body.isBlank()) return ""
+        val i = body.indexOf("\n## ")
+        return if (i >= 0) body.substring(i + 1) else body
     }
 
     /** Rule-based summary: the newest [n] entries, each as heading + first useful line. */

@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.2.2"
+        const val VERSION = "2.2.3"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -807,7 +807,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 val items = Journal.summarize(log, 12)
                 runOnUiThread {
                     if (items.isEmpty()) {
-                        status.text = "⚠ लॉग नहीं मिला (नेट देखें)"
+                        status.text = "⚠ लॉग नहीं मिला (" + Journal.lastWhy + ") — नेट देखें"
                     } else {
                         val txt = Journal.summaryText(items)
                         prefs.edit().putString("jr_summary", txt).putString("jr_status", "सारांश बना • " + items.size + " ताज़ा काम").apply()
