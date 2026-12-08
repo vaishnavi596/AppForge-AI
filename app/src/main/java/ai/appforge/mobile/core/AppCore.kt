@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.5.0"
+        const val VERSION = "2.5.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -351,11 +351,17 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो)\\s*[:：-]?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
         val selfCmd = text.trim('।', '.', ' ')
         if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
+            if (selfReq != null) {   // 2.5.1: one request does everything: propose, wait for CI, merge when green, retry when red
+                Thread {
+                    try { SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim()) { m -> runOnUiThread { add(Msg("model", m, "info")) } } }
+                    catch (e: Exception) { runOnUiThread { add(Msg("model", "⚠ गड़बड़ी: " + e.javaClass.simpleName, "info")) } }
+                }.start()
+                return
+            }
             busy = true
             Thread {
                 val r = try {
                     when {
-                        selfReq != null -> SelfEdit.propose(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim())
                         selfCmd == "जाँचो" -> SelfEdit.check(ghTok)
                         selfCmd == "लगाओ" -> SelfEdit.apply(ghTok)
                         else -> SelfEdit.discard(ghTok)

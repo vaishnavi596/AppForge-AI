@@ -130,6 +130,44 @@ object SelfEdit {
         return if (r.optString("status") != "completed") "running" else r.optString("conclusion", "failure")
     }
 
+    private fun failedSteps(gh: String, branch: String): String {
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/actions/runs?branch=" + branch.replace("/", "%2F") + "&per_page=1", gh)
+        val id = if (c == 200) JSONObject(t).optJSONArray("workflow_runs")?.optJSONObject(0)?.optLong("id") ?: return "" else return ""
+        val (c2, t2) = call("GET", "https://api.github.com/repos/$REPO/actions/runs/$id/jobs", gh)
+        if (c2 != 200) return ""
+        val out = ArrayList<String>()
+        val jobs = JSONObject(t2).optJSONArray("jobs") ?: return ""
+        for (i in 0 until jobs.length()) {
+            val st = jobs.getJSONObject(i).optJSONArray("steps") ?: continue
+            for (j in 0 until st.length()) st.getJSONObject(j).takeIf { it.optString("conclusion") == "failure" }?.let { out.add(it.optString("name")) }
+        }
+        return out.joinToString(", ")
+    }
+
+    /** Whole job in one go (blocking, run in a thread): propose -> wait for CI -> merge when green; on red retry up to 3 times with the failure in the prompt. */
+    fun auto(gh: String, nv: String, request: String, say: (String) -> Unit) {
+        var req = request
+        for (attempt in 1..3) {
+            val r = propose(gh, nv, req)
+            if (!r.startsWith("🛠")) { say(r); return }
+            val p = pending ?: return
+            say("🛠 कोशिश $attempt: ${p.summary}\nफ़ाइलें: ${p.files.joinToString()}\nCI जाँच रहा है, हरा होते ही ख़ुद लग जाएगा।")
+            var state = "running"
+            for (i in 1..45) {   // up to ~15 min
+                try { Thread.sleep(20000L) } catch (e: Exception) { }
+                state = ci(gh, p.branch)
+                if (state == "success" || (state != "running" && state != "none")) break
+            }
+            if (state == "success") { say(apply(gh)); return }
+            if (state == "running" || state == "none") { say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें"); return }
+            val steps = failedSteps(gh, p.branch)
+            discard(gh)
+            if (attempt == 3) { say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)। main सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
+            say("❌ CI लाल (फेल: $steps)। बदलाव हटाकर दूसरा तरीका आज़मा रहा हूँ…")
+            req = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}. इस बार कम और सुरक्षित बदलाव करो, कम्पाइल पक्का करो।)"
+        }
+    }
+
     fun check(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         return when (ci(gh, p.branch)) {
