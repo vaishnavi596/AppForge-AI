@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.6.0"
+        const val VERSION = "2.6.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -485,7 +485,17 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
         var codeRead = false
+        val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
         Thread {
+            if (tvQ) {   // 2.6.1: the TV hub app's own repo
+                try {
+                    val code = RepoReader.read(RepoReader.TV, question, secrets.get("github") ?: "")
+                    if (code.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", code)); codeRead = true }
+                    val st = RepoReader.status
+                    if (st.isNotEmpty()) runOnUiThread { add(Msg("model", st, "info")) }
+                } catch (e: Exception) {
+                }
+            }
             if (codeQ) {   // 2.3: read the real BOT KING code that the question is about
                 try {
                     val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
@@ -521,7 +531,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
                 if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
             }
-            if (ans.error == null && codeQ && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4: second NVIDIA pass cross-checks the draft against the real code
+            if (ans.error == null && (codeQ || tvQ) && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4: second NVIDIA pass cross-checks the draft against the real code
                 try {
                     val h2 = ArrayList(history)
                     h2.add(ChatTurn("model", ans.text))
