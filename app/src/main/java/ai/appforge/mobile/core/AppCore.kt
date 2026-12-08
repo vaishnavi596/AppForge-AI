@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.2.4"
+        const val VERSION = "2.3.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -413,7 +413,15 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
         val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
         val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val codeQ = Regex("बॉट|बोट|bot|किंग|king|सर्वर|टोकन|सिम्युलेटर|सिम |कैंडल|सर्वे|ऑटो|सौदा|स्टॉप|गेटवे|पिन|रिपोर्ट|सुधार", RegexOption.IGNORE_CASE).containsMatchIn(question)
         Thread {
+            if (codeQ) {   // 2.3: read the real BOT KING code that the question is about
+                try {
+                    val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
+                    if (code.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", code))
+                } catch (e: Exception) {
+                }
+            }
             fun viaNv(): AiAnswer {
                 val r = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history)
                 bump(if (r.error == null) "nv_ok" else "nv_err")

@@ -1,0 +1,140 @@
+package ai.appforge.mobile.core
+
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 2.3.0 - READ THE REAL BOT KING CODE. For a BOT KING question the app fetches the source files that matter from GitHub
+ * (public repo, read-only), cuts out the parts around the question's words (with file:line) and hands that code to the AI.
+ * Nothing is written anywhere; no server action.
+ */
+object CodeReader {
+    private const val REPO = BotKing.REPO
+    private const val BRANCH = BotKing.BRANCH
+    private val DIRS = listOf("backend", "src")
+    private const val MAX_FILES = 3
+    private const val PER_FILE = 9000
+    private const val TOTAL = 24000
+
+    @Volatile private var listing: Map<String, Int> = emptyMap()   // path -> size
+    @Volatile private var listedAt = 0L
+    private val cache = HashMap<String, Pair<Long, String>>()
+
+    /** question words (Hindi or English) -> source files and code words to look for. */
+    private val TOPICS = listOf(
+        Triple(Regex("कैंडल|सर्वे|sweep|candle", RegexOption.IGNORE_CASE), listOf("clone_signal_runner.py"), listOf("sweep", "box_fetch_loop", "tier_a", "candle")),
+        Triple(Regex("सिम्युलेटर|सिम |simulat|sim_", RegexOption.IGNORE_CASE), listOf("sim_bot.py", "clone_signal_runner.py"), listOf("sim_", "spread", "run_day", "world")),
+        Triple(Regex("टोकन|renew|नवीनीकरण", RegexOption.IGNORE_CASE), listOf("dhan_renewal_scheduler.py", "dhan_web_token_renew.py"), listOf("renew", "token", "expiry")),
+        Triple(Regex("ऑटो-?बोट|auto.?bot|सौदा|ट्रेड|स्टॉप|टारगेट|एवरेज|trade", RegexOption.IGNORE_CASE), listOf("auto_bot.py"), listOf("stop", "target", "average", "entry", "trend_gate", "flow")),
+        Triple(Regex("पैसा|flow|फ्यूचर्स|बिल्ड", RegexOption.IGNORE_CASE), listOf("market_flow.py", "auto_bot.py"), listOf("flow", "buildup", "recorder")),
+        Triple(Regex("सलाहकार|advisor|प्लान|संभावना", RegexOption.IGNORE_CASE), listOf("trade_advisor.py"), listOf("option_entry", "assess", "plan")),
+        Triple(Regex("रिपोर्ट|report", RegexOption.IGNORE_CASE), listOf("server_report.py"), listOf("lines.append")),
+        Triple(Regex("गेटवे|मेमोरी|pin|पिन|लॉगिन|gateway", RegexOption.IGNORE_CASE), listOf("clone_v2_gateway.py", "pin_login.py"), listOf("pin", "rss", "memory")),
+        Triple(Regex("पेपर|paper|ऑर्डर|order", RegexOption.IGNORE_CASE), listOf("paper_engine.py", "clone_v2_gateway.py"), listOf("paper", "order", "close")),
+        Triple(Regex("बॉक्स|box|फ़िल्टर|filter|वर्ग", RegexOption.IGNORE_CASE), listOf("box_table.py", "auto_bot.py"), listOf("box", "filter")),
+    )
+
+    private fun http(url: String, accept: String): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.requestMethod = "GET"
+            c.connectTimeout = 15000
+            c.readTimeout = 40000
+            c.setRequestProperty("Accept", accept)
+            c.setRequestProperty("User-Agent", "AppForgeAI/2.3")
+            val code = c.responseCode
+            code to ((if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+        } catch (e: Exception) {
+            -1 to e.javaClass.simpleName
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun refreshListing() {
+        if (listing.isNotEmpty() && System.currentTimeMillis() - listedAt < 6 * 3600_000L) return
+        val out = HashMap<String, Int>()
+        for (d in DIRS) {
+            val (code, text) = http("https://api.github.com/repos/$REPO/contents/$d?ref=$BRANCH", "application/vnd.github+json")
+            if (code != 200) continue
+            try {
+                val arr = JSONArray(text)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val name = o.optString("name")
+                    if (o.optString("type") == "file" && name.endsWith(".py")) out[o.optString("path")] = o.optInt("size")
+                }
+            } catch (e: Exception) {
+            }
+        }
+        if (out.isNotEmpty()) { listing = out; listedAt = System.currentTimeMillis() }
+    }
+
+    private fun source(path: String): String? {
+        val hit = cache[path]
+        if (hit != null && System.currentTimeMillis() - hit.first < 3600_000L) return hit.second
+        val (code, text) = http("https://api.github.com/repos/$REPO/contents/$path?ref=$BRANCH", "application/vnd.github.raw")
+        if (code !in 200..299 || text.isBlank()) return null
+        cache[path] = System.currentTimeMillis() to text
+        return text
+    }
+
+    /** The files and the words to look for, from the question (and the watched report lines). */
+    fun plan(question: String): Pair<List<String>, List<String>> {
+        val files = LinkedHashSet<String>()
+        val words = LinkedHashSet<String>()
+        for ((rx, fs, ws) in TOPICS) if (rx.containsMatchIn(question)) { files.addAll(fs); words.addAll(ws) }
+        // a file or function name written in the question itself
+        Regex("[A-Za-z_][A-Za-z0-9_]{3,}").findAll(question).forEach { m ->
+            val w = m.value
+            if (w.contains('_') || w.length > 6) words.add(w.lowercase())
+            listing.keys.firstOrNull { it.substringAfterLast('/').removeSuffix(".py").equals(w, true) }?.let { files.add(it.substringAfterLast('/')) }
+        }
+        return files.toList().take(MAX_FILES) to words.toList().take(14)
+    }
+
+    /** def/class lines (a map of the file) + windows around the lines that hit the words. */
+    private fun excerpt(path: String, src: String, words: List<String>, budget: Int): String {
+        val lines = src.lines()
+        val sb = StringBuilder()
+        sb.append("── ").append(path).append(" (").append(lines.size).append(" लाइन) ──\n")
+        val defs = lines.withIndex().filter { it.value.startsWith("def ") || it.value.startsWith("class ") || it.value.startsWith("    def ") }
+        sb.append("फ़ंक्शन-नक्शा: ").append(defs.joinToString(" ") { it.value.trim().removePrefix("def ").substringBefore("(") + ":" + (it.index + 1) }.take(1800)).append("\n")
+        val score = IntArray(lines.size)
+        val lw = words.map { it.lowercase() }
+        for ((i, l) in lines.withIndex()) { val t = l.lowercase(); for (w in lw) if (t.contains(w)) score[i]++ }
+        val picked = BooleanArray(lines.size)
+        var used = 0
+        val order = lines.indices.filter { score[it] > 0 }.sortedByDescending { score[it] }
+        for (i in order) {
+            if (used >= budget) break
+            if (picked[i]) continue
+            val lo = maxOf(0, i - 8); val hi = minOf(lines.size - 1, i + 28)
+            for (j in lo..hi) if (!picked[j]) { picked[j] = true; used += lines[j].length + 1 }
+        }
+        var prev = -2
+        for (j in lines.indices) {
+            if (!picked[j]) continue
+            if (j != prev + 1) sb.append("…\n")
+            sb.append(j + 1).append(": ").append(lines[j].take(200)).append("\n")
+            prev = j
+        }
+        return sb.toString()
+    }
+
+    /** Text for the AI, or "" when nothing matched or GitHub could not be reached. */
+    fun read(question: String): String {
+        refreshListing()
+        val (files, words) = plan(question)
+        if (files.isEmpty()) return ""
+        val sb = StringBuilder("BOT KING का असली कोड (GitHub, शाखा $BRANCH). इन्हीं पंक्तियों के आधार पर जवाब दें, फ़ाइल:लाइन बताएँ; जो इस कोड में न दिखे उसे 'कोड में नहीं मिला' कहें, अपनी तरफ़ से फ़ाइल/फ़ंक्शन के नाम न गढ़ें।\n")
+        for (f in files) {
+            if (sb.length >= TOTAL) break
+            val path = listing.keys.firstOrNull { it.substringAfterLast('/') == f } ?: continue
+            val src = source(path) ?: continue
+            sb.append(excerpt(path, src, words, PER_FILE)).append("\n")
+        }
+        return if (sb.length < 400) "" else sb.toString().take(TOTAL + 2500)
+    }
+}
