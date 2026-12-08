@@ -17,7 +17,11 @@ object CodeReader {
     private const val PER_FILE = 9000
     private const val TOTAL = 24000
 
+    /** What happened on the last read, shown to the owner above the answer. */
+    @Volatile var status: String = ""
+
     @Volatile private var listing: Map<String, Int> = emptyMap()   // path -> size
+    @Volatile private var lastCode = 0
     @Volatile private var listedAt = 0L
     private val cache = HashMap<String, Pair<Long, String>>()
 
@@ -57,6 +61,7 @@ object CodeReader {
         val out = HashMap<String, Int>()
         for (d in DIRS) {
             val (code, text) = http("https://api.github.com/repos/$REPO/contents/$d?ref=$BRANCH", "application/vnd.github+json")
+            lastCode = code
             if (code != 200) continue
             try {
                 val arr = JSONArray(text)
@@ -151,21 +156,36 @@ object CodeReader {
         return sb.toString()
     }
 
+    /** The real file names (so the AI can not invent any). */
+    private fun fileNames(): String {
+        if (listing.isEmpty()) return ""
+        val byDir = listing.keys.sorted().groupBy { it.substringBefore('/') }
+        return "BOT KING की असली फ़ाइलें (सिर्फ़ यही हैं; इनके बाहर के नाम, जैसे gateway/, simulator/, toli/, .yaml, .sh, मत लिखना): " +
+            byDir.entries.joinToString(" | ") { it.key + ": " + it.value.joinToString(" ") { f -> f.substringAfter('/') } }
+    }
+
     /** Text for the AI, or "" when nothing matched or GitHub could not be reached. */
     fun read(question: String): String {
+        status = ""
         refreshListing()
         loadMap()
+        if (listing.isEmpty()) { status = "⚠ कोड नहीं पढ़ पाया: GitHub की फ़ाइल-सूची नहीं मिली (HTTP $lastCode) — जवाब बिना कोड के है, भरोसा कम"; return "" }
         val (base, words) = plan(question)
         val files = (base + fromMap(words, base.toSet())).take(MAX_FILES + 1)
-        if (files.isEmpty()) return ""
-        val sb = StringBuilder("BOT KING का असली कोड (GitHub, शाखा $BRANCH). इन्हीं पंक्तियों के आधार पर जवाब दें, फ़ाइल:लाइन बताएँ; जो इस कोड में न दिखे उसे 'कोड में नहीं मिला' कहें, अपनी तरफ़ से फ़ाइल/फ़ंक्शन के नाम न गढ़ें।\n")
+        val names = fileNames()
+        if (files.isEmpty()) { status = "ℹ इस सवाल के लिए कोई फ़ाइल नहीं चुनी जा सकी (सिर्फ़ फ़ाइलों के नाम दिए)"; return names }
+        val sb = StringBuilder(names + "\n")
+        sb.append("BOT KING का असली कोड (GitHub, शाखा $BRANCH). इन्हीं पंक्तियों के आधार पर जवाब दें, फ़ाइल:लाइन बताएँ; जो इस कोड में न दिखे उसे 'कोड में नहीं मिला' कहें, अपनी तरफ़ से फ़ाइल/फ़ंक्शन के नाम न गढ़ें।\n")
+        val read = ArrayList<String>()
         for (f in files) {
             if (sb.length >= TOTAL) break
             val path = listing.keys.firstOrNull { it.substringAfterLast('/') == f } ?: continue
             val src = source(path) ?: continue
+            read.add(path.substringAfterLast('/'))
             mapSections[path]?.let { sb.append("[नक्शा] ").append(it.lines().take(40).joinToString("\n").take(2500)).append("\n") }
             sb.append(excerpt(path, src, words, PER_FILE)).append("\n")
         }
-        return if (sb.length < 400) "" else sb.toString().take(TOTAL + 2500)
+        status = if (read.isEmpty()) "⚠ चुनी फ़ाइलें (${files.joinToString(", ")}) उतार नहीं पाया — जवाब में कोड नहीं है" else "📖 कोड पढ़ा: " + read.joinToString(", ")
+        return if (read.isEmpty()) names else sb.toString().take(TOTAL + 4000)
     }
 }

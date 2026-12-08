@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.3.1"
+        const val VERSION = "2.3.2"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -419,6 +419,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 try {
                     val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
                     if (code.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", code))
+                    val st = CodeReader.status
+                    if (st.isNotEmpty()) runOnUiThread { add(Msg("model", st, "info")) }
                 } catch (e: Exception) {
                 }
             }
