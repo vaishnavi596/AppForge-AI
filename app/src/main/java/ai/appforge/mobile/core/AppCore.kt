@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.3.2"
+        const val VERSION = "2.4.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -414,11 +414,12 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
         val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val codeQ = Regex("बॉट|बोट|bot|किंग|king|सर्वर|टोकन|सिम्युलेटर|सिम |कैंडल|सर्वे|ऑटो|सौदा|स्टॉप|गेटवे|पिन|रिपोर्ट|सुधार", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        var codeRead = false
         Thread {
             if (codeQ) {   // 2.3: read the real BOT KING code that the question is about
                 try {
                     val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
-                    if (code.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", code))
+                    if (code.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", code)); codeRead = true }
                     val st = CodeReader.status
                     if (st.isNotEmpty()) runOnUiThread { add(Msg("model", st, "info")) }
                 } catch (e: Exception) {
@@ -447,6 +448,17 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             } else {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
                 if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+            }
+            if (ans.error == null && codeQ && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4: second NVIDIA pass cross-checks the draft against the real code
+                try {
+                    val h2 = ArrayList(history)
+                    h2.add(ChatTurn("model", ans.text))
+                    h2.add(ChatTurn("user", "ऊपर के जवाब को ऊपर दिए असली कोड और फ़ाइल-सूची से जाँचो। जो फ़ाइल, फ़ंक्शन या बात कोड में नहीं मिलती उसे हटाओ या सुधारो। फिर छोटा, सीधा अंतिम जवाब हिंदी में दो: कौन सी फ़ाइल, कौन सा फ़ंक्शन, क्या बदलना है, और कितना भरोसा है। जो कोड में नहीं दिखा उसे साफ़ लिखो कि पक्का नहीं।"))
+                    val r2 = AiClient.nvidiaDirect(nvKey, h2)
+                    bump(if (r2.error == null) "nv_ok" else "nv_err")
+                    if (r2.error == null && r2.text.length > 30) ans = AiAnswer(r2.text + "\n\n(✔ कोड से दो बार जाँचा)", ans.sources)
+                } catch (e: Exception) {
+                }
             }
             if (ans.error == null && learnOn && nvKey.isNotBlank() && ans.text.length > 30) {   // learn from this exchange (background, never blocks the answer)
                 Thread {
