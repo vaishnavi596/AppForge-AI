@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.4.1"
+        const val VERSION = "2.5.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -346,6 +346,25 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (text.isEmpty() || busy) return
         input.setText("")
         add(Msg("user", text))
+        // 0. 2.5 self-edit commands
+        val ghTok = secrets.get("github") ?: ""
+        val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो)\\s*[:：-]?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
+        val selfCmd = text.trim('।', '.', ' ')
+        if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
+            busy = true
+            Thread {
+                val r = try {
+                    when {
+                        selfReq != null -> SelfEdit.propose(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim())
+                        selfCmd == "जाँचो" -> SelfEdit.check(ghTok)
+                        selfCmd == "लगाओ" -> SelfEdit.apply(ghTok)
+                        else -> SelfEdit.discard(ghTok)
+                    }
+                } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }
+                runOnUiThread { busy = false; add(Msg("model", r, "info")) }
+            }.start()
+            return
+        }
         // 1. own rules: a pasted BOT KING report, or a known question
         if (Playbook.isBotKingReport(text)) {
             val f = Playbook.readReport(text)
@@ -601,6 +620,11 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val nvField = field(if (hasNv) "NVIDIA चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "NVIDIA चाबी (nvapi-...) यहाँ चिपकाएँ")
         nvField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         content.addView(nvField)
+        val hasGh = secrets.has("github")
+        content.addView(label("ऐप ख़ुद को बदले (चैट में 'ऐप बदलो: …') • GitHub टोकन " + (if (hasGh) "सेव है ✓" else "नहीं है") + " • सिर्फ़ AppForge-AI रेपो का, Contents+Actions पढ़ना/लिखना", 12f, if (hasGh) GREEN else MUTED))
+        val ghField = field(if (hasGh) "GitHub टोकन सेव है (बदलनी हो तो नया चिपकाएँ)" else "GitHub टोकन (github_pat_...) यहाँ चिपकाएँ")
+        ghField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        content.addView(ghField)
         content.addView(check("primary_nv", "NVIDIA मुख्य AI (Gemini सिर्फ़ बैकअप और आज की ताज़ा जानकारी के लिए)", true))
         content.addView(check("learn", "ऐप हमारी बातचीत से सीखकर याद बनाए (हर जवाब के बाद छोटा सीखना)", true))
         content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे; परीक्षण में सीधा रास्ता ही बेहतर निकला)", false))
@@ -612,6 +636,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             if (k.isNotEmpty()) secrets.put("gemini", k)
             val nk = nvField.text.toString().trim()
             if (nk.isNotEmpty()) secrets.put("nvidia", nk)
+            val gk = ghField.text.toString().trim()
+            if (gk.isNotEmpty()) secrets.put("github", gk)
             prefs.edit().putString("ai_model", modelField.text.toString().trim().ifEmpty { AiClient.DEFAULT_MODEL })
                 .putString("ai_provider", "Gemini").apply()
             toast(if (secrets.has("gemini")) "सेव हुआ • चाबी ताले में" else "सेव हुआ • चाबी अभी नहीं डाली")
