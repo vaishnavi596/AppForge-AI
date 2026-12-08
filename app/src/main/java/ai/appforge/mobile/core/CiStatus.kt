@@ -1,0 +1,69 @@
+package ai.appforge.mobile.core
+
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** 2.6: shows the GitHub Actions state of both repos (public, so no token is needed; a token is used when present). */
+object CiStatus {
+    private val REPOS = listOf("vaishnavi596/AppForge-AI" to "4G AI", "vaishnavi596/volume-king" to "BOT KING")
+
+    private fun get(url: String, token: String): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = 15000; c.readTimeout = 30000
+            c.setRequestProperty("Accept", "application/vnd.github+json")
+            c.setRequestProperty("User-Agent", "AppForgeAI")
+            if (token.isNotBlank()) c.setRequestProperty("Authorization", "Bearer " + token.filter { it.code in 33..126 })
+            val code = c.responseCode
+            Pair(code, (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+        } catch (e: Exception) {
+            Pair(-1, e.javaClass.simpleName)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun ago(iso: String): String {
+        return try {
+            val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+            f.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            val m = (System.currentTimeMillis() - f.parse(iso)!!.time) / 60000
+            if (m < 60) "$m मिनट पहले" else if (m < 1440) "${m / 60} घंटे पहले" else "${m / 1440} दिन पहले"
+        } catch (e: Exception) { "" }
+    }
+
+    /** Blocking; run in a thread. */
+    fun report(token: String): String {
+        val sb = StringBuilder()
+        for ((repo, name) in REPOS) {
+            val (c, t) = get("https://api.github.com/repos/$repo/actions/runs?per_page=4", token)
+            sb.append("◆ ").append(name).append("\n")
+            if (c != 200) { sb.append("  ⚠ नहीं मिला (HTTP $c)\n"); continue }
+            val runs = JSONObject(t).optJSONArray("workflow_runs")
+            if (runs == null || runs.length() == 0) { sb.append("  कोई दौड़ नहीं\n"); continue }
+            for (i in 0 until runs.length()) {
+                val r = runs.getJSONObject(i)
+                val st = r.optString("status"); val cc = r.optString("conclusion")
+                val icon = if (st != "completed") "⏳" else if (cc == "success") "✅" else if (cc == "cancelled" || cc == "skipped") "⏹" else "❌"
+                sb.append("  ").append(icon).append(" ").append(r.optString("name").take(28)).append(" • ").append(r.optString("head_branch").take(26))
+                    .append(" • ").append(ago(r.optString("created_at"))).append("\n")
+                if (i == 0 && icon == "❌") {
+                    val (c2, t2) = get("https://api.github.com/repos/$repo/actions/runs/${r.optLong("id")}/jobs", token)
+                    if (c2 == 200) {
+                        val jobs = JSONObject(t2).optJSONArray("jobs")
+                        val bad = ArrayList<String>()
+                        if (jobs != null) for (a in 0 until jobs.length()) {
+                            val steps = jobs.getJSONObject(a).optJSONArray("steps") ?: continue
+                            for (b in 0 until steps.length()) steps.getJSONObject(b).takeIf { it.optString("conclusion") == "failure" }?.let { bad.add(it.optString("name")) }
+                        }
+                        if (bad.isNotEmpty()) sb.append("     फेल स्टेप: ").append(bad.joinToString(", ")).append("\n")
+                    }
+                }
+            }
+        }
+        val own = SelfEdit.pending
+        if (own != null) sb.append("\n🛠 ऐप का अपना बदलाव बाक़ी: ").append(own.branch).append(" — ").append(own.summary.take(80)).append("\n")
+        return sb.toString().trim()
+    }
+}

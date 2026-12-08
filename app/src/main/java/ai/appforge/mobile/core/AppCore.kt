@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.5.2"
+        const val VERSION = "2.6.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -241,6 +241,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         content.addView(row(
             tile("📓", "जर्नल और सारांश", "काम पढ़ें • सारांश • अपना नोट लिखें") { renderJournal() },
             tile("🩺", "डॉक्टर", "संस्करण • नया कोड • एरर") { renderDoctor() }))
+        content.addView(row(
+            tile("🔧", "CI स्थिति", "दोनों रेपो के वर्कफ़्लो • फेल स्टेप • मदद-पैकेज") { renderCi() },
+            tile("🆘", "मदद-पैकेज", "अटके काम की जानकारी कॉपी करें") { copyHelpPack() }))
         content.addView(label("सुरक्षा: कोड बदलना, सर्वर कमांड, डेटा हटाना और deploy बिना मालिक की मंज़ूरी के नहीं होते।", 11f, MUTED))
     }
 
@@ -283,6 +286,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         box.layoutParams = lp
         if (!mine) box.addView(label(srcLabel(m.src), 11f, GOLD, true))
         box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
+        if (!mine) box.addView(action("📋 कॉपी") { copyText("AppForge", m.text) })
         if (!mine && m.q.isNotEmpty()) {
             val btns = row()
             if (m.src == "ai" || m.src == "web") btns.addView(action("📌 याद रखो") {
@@ -293,6 +297,36 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             box.addView(btns)
         }
         return box
+    }
+
+    private fun copyText(label: String, text: String) {
+        val cb = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText(label, text))
+        toast("कॉपी हो गया")
+    }
+
+    /** What a bigger AI needs when this app is stuck: the last question, the last answer, the CI state. */
+    private fun copyHelpPack() {
+        val q = chat.lastOrNull { it.role == "user" }?.text ?: ""
+        val a = chat.lastOrNull { it.role != "user" }?.text ?: ""
+        Thread {
+            val ci = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "CI नहीं मिला" }
+            val pack = "AppForge AI v$VERSION — मदद चाहिए\nसवाल/काम: $q\n\nऐप का जवाब या अटकन:\n$a\n\nCI स्थिति:\n$ci\n\nकोड: github.com/vaishnavi596/AppForge-AI (core फ़ोल्डर), github.com/vaishnavi596/volume-king (backend)"
+            runOnUiThread { copyText("help", pack); add(Msg("model", "🆘 मदद-पैकेज कॉपी हो गया — किसी बड़े AI में चिपकाएँ", "info")) }
+        }.start()
+    }
+
+    private fun renderCi() {
+        base("CI स्थिति", "GitHub वर्कफ़्लो: दोनों रेपो • ताज़ा 4-4 दौड़ें", "ci")
+        val out = label("देख रहा हूँ…", 13f, TEXT)
+        content.addView(out)
+        var last = ""
+        content.addView(row(action("🔄 फिर देखें") { renderCi() }, action("📋 कॉपी") { copyText("ci", last) }, action("🆘 मदद-पैकेज") { copyHelpPack() }))
+        Thread {
+            val r = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
+            last = r
+            runOnUiThread { out.text = r }
+        }.start()
     }
 
     private fun renderChat() {
@@ -346,6 +380,17 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (text.isEmpty() || busy) return
         input.setText("")
         add(Msg("user", text))
+        // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
+        val t0 = text.trim('।', '.', ' ', '?')
+        if (Regex("^(ci देखो|सीआई देखो|वर्कफ़्लो देखो|workflow देखो|ci स्थिति)$", RegexOption.IGNORE_CASE).matches(t0)) {
+            Thread { val r = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
+            return
+        }
+        if (t0 == "मदद पैकेज" || t0 == "मदद-पैकेज") { copyHelpPack(); return }
+        if (!text.startsWith("ऐप बदलो") && Regex("(अपने आप|खुद|ख़ुद).{0,20}(सुधार|बदल)").containsMatchIn(text) && text.length < 140) {
+            add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))
+            return
+        }
         // 0. 2.5 self-edit commands
         val ghTok = secrets.get("github") ?: ""
         val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो)\\s*[:：-]?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
@@ -445,6 +490,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 try {
                     val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
                     if (code.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", code)); codeRead = true }
+                    val rat = prefs.getLong("bk_report_at", 0L)
+                    if (rat > 0) history.add(history.size - 1, ChatTurn("user", "ध्यान: जो BOT KING रिपोर्ट ऐप में सेव है वह " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(rat)) + " की है। उसके आँकड़ों को 'उस समय के' कहें, 'अभी के' नहीं।"))
                     val st = CodeReader.status
                     if (st.isNotEmpty()) runOnUiThread { add(Msg("model", st, "info")) }
                 } catch (e: Exception) {
@@ -1023,7 +1070,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 bkBusy = false
                 val now = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date())
                 val e = prefs.edit()
-                if (report != null) { e.putString("bk_report", report); try { saveDailyDigest(report) } catch (x: Exception) { ShellInfo.note("digest: " + x.javaClass.simpleName) } }
+                if (report != null) { e.putString("bk_report", report); e.putLong("bk_report_at", System.currentTimeMillis()); try { saveDailyDigest(report) } catch (x: Exception) { ShellInfo.note("digest: " + x.javaClass.simpleName) } }
                 if (runs.isNotEmpty()) e.putString("bk_runs", runs.joinToString("\n") {
                     (if (it.conclusion == "success") "✅" else if (it.conclusion == "failure") "❌" else "⏳") + " " + it.sha + " • " + it.name + " • " + it.at.take(16).replace("T", " ")
                 })
