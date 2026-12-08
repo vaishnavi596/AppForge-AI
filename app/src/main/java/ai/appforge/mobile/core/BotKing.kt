@@ -43,15 +43,22 @@ object BotKing {
     }
 
     /** mobile + PIN (the same as the BOT KING app) -> a revocable session key; null + reason on failure. */
+    /** Only digits, always written 0-9 (a Hindi/Arabic keyboard can type other digit shapes that the server does not match). */
+    fun asciiDigits(text: String): String = buildString {
+        for (ch in text) { if (Character.isDigit(ch)) append(Character.digit(ch, 10).toString()) }
+    }
+
     fun login(server: String, mobile: String, pin: String): Pair<String?, String> {
-        val body = JSONObject().put("mobile", mobile.trim()).put("pin", pin.trim()).put("name", "AppForge").toString()
+        val m = asciiDigits(mobile)
+        val p = asciiDigits(pin)
+        val body = JSONObject().put("mobile", m).put("pin", p).put("name", "AppForge").toString()
         val (code, text) = http(server.trimEnd('/') + "/clone-v2/pin/login", "POST", body)
         if (code == 200) {
             val key = try { JSONObject(text).optString("key") } catch (e: Exception) { "" }
             return if (key.isNotEmpty()) key to "ok" else null to "जवाब में चाबी नहीं"
         }
         return null to when (code) {
-            403 -> "मोबाइल या PIN ग़लत"
+            403 -> "मोबाइल या PIN ग़लत (भेजा: मोबाइल ${m.length} अंक, PIN ${p.length} अंक; ज़रूरी 10 और 6)"
             429 -> "बहुत बार ग़लत PIN: कुछ देर रुकें"
             -1 -> "सर्वर तक नहीं पहुँचे ($text)"
             else -> "सर्वर गड़बड़ी $code"
