@@ -38,7 +38,10 @@ object RepoTools {
     // ---- what was really read (the coverage line) ----
     private val readSet = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     private val fileSet = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-    fun resetCoverage() { readSet.clear(); fileSet.clear() }
+    /** 2.24.0: everything the tools really returned (capped) - the answer's names are checked against it. */
+    private val evidence = StringBuilder()
+    fun evidenceText(): String = synchronized(evidence) { evidence.toString() }
+    fun resetCoverage() { readSet.clear(); fileSet.clear(); synchronized(evidence) { evidence.setLength(0) } }
     fun coverage(): String =
         if (readSet.isEmpty()) "AI ने कोई फ़ाइल नहीं पढ़ी — जवाब सिर्फ़ अंदाज़े/बातचीत पर है"
         else "AI ने ख़ुद पढ़ा: " + fileSet.size + " फ़ाइल, " + readSet.size + " हिस्से — " + fileSet.toList().take(6).joinToString(", ") { it.substringAfterLast('/') } + (if (fileSet.size > 6) " …" else "")
@@ -112,6 +115,7 @@ object RepoTools {
                 }
             }
         } catch (e: Exception) { "टूल में गड़बड़ी: " + e.javaClass.simpleName }
+        synchronized(evidence) { if (evidence.length < 700_000) evidence.append(out).append('\n') }
         return if (out.length > OUT_MAX) out.take(OUT_MAX) + "\n…(कटा हुआ; छोटा हिस्सा माँगें)" else out
     }
 

@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.23.0"
+        const val VERSION = "2.24.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -524,9 +524,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             val now = System.currentTimeMillis()
             val total = (now - workStart) / 1000
             val stuck = (now - stageSince) / 1000
-            val warn = stuck >= 45
+            val warn = stuck >= 300
             statusLine?.setTextColor(if (warn) RED else GOLD)
-            statusLine?.text = (if (warn) "⚠ अटका लगता है: " else "") + stageText + " • " + stuck + " से • कुल " + total + " से"
+            statusLine?.text = (if (warn) "⚠ बहुत देर से कोई जवाब नहीं: " else "") + stageText + " • " + stuck + " से • कुल " + total + " से"
             stepsLine?.text = stepsText()
             statusRetry?.visibility = if (warn) View.VISIBLE else View.GONE
             ui.postDelayed(this, 1000)
@@ -821,7 +821,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 val ghTok = secrets.get("github") ?: ""
                 if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
                     stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
-                    val ar = Agent.runLane(nvKey, history, ghTok) { m -> runOnUiThread { stage(m) } }
+                    val rep = (prefs.getString("bk_report", "") ?: "")
+                    val histA = ArrayList(history)
+                    if (rep.length > 200 && codeQ) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
+                    val ar = Agent.runLane(nvKey, histA, ghTok) { m -> runOnUiThread { stage(m) } }
                     if (ar.error == null) {
                         bump("nv_ok"); usedSource = "NVIDIA " + ar.model.substringAfter('/') + " (टूल)"
                         return AiAnswer(ar.text + "\n\n📚 " + ar.coverage, emptyList())

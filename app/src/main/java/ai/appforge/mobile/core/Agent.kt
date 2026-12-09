@@ -29,7 +29,7 @@ object Agent {
             if (k.length < 20) return Turn("", emptyList(), null, "NVIDIA चाबी ख़ाली या अधूरी (चाबी)")
             val conn = URL(AiClient.NVIDIA_URL).openConnection() as HttpURLConnection
             return try {
-                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 100000; conn.doOutput = true
+                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 240000; conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.setRequestProperty("Authorization", "Bearer $k")
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -45,7 +45,7 @@ object Agent {
                 }
                 Turn(msg.optString("content", "").let { if (it == "null") "" else it }.trim(), calls, msg, null)
             } catch (e: java.net.SocketTimeoutException) {
-                Turn("", emptyList(), null, "टाइमआउट: मॉडल 100 सेकंड में नहीं बोला (धीमा/भारी)")
+                Turn("", emptyList(), null, "टाइमआउट: मॉडल 240 सेकंड में नहीं बोला (धीमा/भारी)")
             } catch (e: Exception) {
                 Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName + " " + (e.message ?: "").take(50))
             } finally {
@@ -67,7 +67,7 @@ object Agent {
 
     private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी इंजीनियर-सहायक। मालिक के ऐप/रेपो (4G AI, TV, BOT KING, और जोड़े गए) कोड आप टूल्स से ख़ुद पढ़ सकते हैं। " +
         "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
-        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
+        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (0) काम का क्रम: पहले 'योजना' लिखें (सवाल का मतलब, कौन-सी फ़ाइलें/रिपोर्ट चाहिए), फिर फ़ाइलें पूरी, टुकड़ा-टुकड़ा पढ़ें, और हर फ़ाइल के बाद 'नोट:' में 2 पंक्तियाँ लिखें। जवाब सिर्फ़ पढ़े हुए पाठ और सर्वर-रिपोर्ट पर बने; जो फ़ंक्शन/फ़ाइल पढ़े पाठ में नहीं दिखा उसका नाम न लिखें। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
 
     /** 2.22.0: the loop's conversation so far, kept so the next model in the lane continues from the same point instead of starting over. */
     @Volatile private var carry: JSONArray? = null
@@ -87,7 +87,7 @@ object Agent {
         }
     }
 
-    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 10, resume: Boolean = false): Result {
+    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 14, resume: Boolean = false): Result {
         val msgs: JSONArray
         var startRound = 1
         if (resume && carry != null) { msgs = carry!!; startRound = carryRound }
@@ -97,6 +97,15 @@ object Agent {
             history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
         }
         carry = msgs
+        if (!(resume && startRound > 1)) {   // 2.24.0: first the AI states what is asked and what evidence it needs (no tools) - it gets the time it needs
+            say("🧭 AI पहले सवाल समझकर पढ़ने की योजना बना रहा")
+            val pl = p.step(SYSTEM, JSONArray(msgs.toString()).put(JSONObject().put("role", "user").put("content", "पहले सिर्फ़ योजना लिखें (टूल न चलाएँ): 1) मालिक ने असल में क्या पूछा, 2) जवाब के लिए कौन-सी फ़ाइलें, कौन-सा हिस्सा और कौन-सी सर्वर-रिपोर्ट की बातें चाहिए, 3) किस क्रम में पढ़ेंगे। 8 पंक्तियों से कम।")), JSONArray(), "none")
+            if (pl.error == null && pl.text.length > 20) {
+                msgs.put(JSONObject().put("role", "assistant").put("content", "योजना:\n" + pl.text.take(1500)))
+                msgs.put(JSONObject().put("role", "user").put("content", "ठीक है, इसी योजना से टूल चलाकर पढ़िए।"))
+                say("🧭 योजना बनी: " + pl.text.replace("\n", " ").take(90))
+            }
+        }
         var nudged = false
         for (round in startRound..(maxRounds + 1)) {
             carryRound = round
@@ -120,7 +129,25 @@ object Agent {
                     if (!nudged) { nudged = true; msgs.put(JSONObject().put("role", "user").put("content", "अपना अंतिम जवाब अभी लिखकर दीजिए (टूल नहीं)।")); say("⏱ AI ने ख़ाली जवाब दिया — एक बार फिर माँग रहा"); continue }
                     return Result("", RepoTools.coverage(), "AI ने ख़ाली जवाब दिया", p.label)
                 }
-                return Result(turn.text, RepoTools.coverage(), null, p.label)
+                var finalText = turn.text
+                val ev = RepoTools.evidenceText() + "\n" + history.joinToString("\n") { it.text }
+                fun missing(t: String): List<String> {
+                    val ns = LinkedHashSet<String>()
+                    Regex("`([A-Za-z_][A-Za-z0-9_]{3,})\\(\\)`").findAll(t).forEach { ns.add(it.groupValues[1]) }
+                    Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,}\\.py)\\b").findAll(t).forEach { ns.add(it.groupValues[1]) }
+                    return ns.filter { !ev.contains(it) }.take(8)
+                }
+                val miss1 = missing(finalText)
+                if (miss1.isNotEmpty()) {   // one strict re-ask: remove or correct names that are not in the read text
+                    say("🔍 जाँच: ये नाम पढ़े पाठ में नहीं मिले (" + miss1.joinToString(", ") + ") — AI से सुधारकर दोबारा माँग रहा")
+                    msgs.put(JSONObject().put("role", "assistant").put("content", finalText))
+                    msgs.put(JSONObject().put("role", "user").put("content", "इन नामों का सबूत आपके पढ़े पाठ में नहीं मिला: " + miss1.joinToString(", ") + "। इन्हें हटाइए या असली नाम से बदलिए (जो पढ़ा नहीं वह साफ़ 'नहीं पढ़ा' लिखिए), और पूरा जवाब दोबारा लिखिए।"))
+                    val t2 = p.step(SYSTEM, msgs, JSONArray(), "none")
+                    if (t2.error == null && t2.text.length > 30) finalText = t2.text
+                    val miss2 = missing(finalText)
+                    if (miss2.isNotEmpty()) finalText += "\n\n⚠ अनजाँचे नाम (पढ़े पाठ में नहीं मिले): " + miss2.joinToString(", ")
+                }
+                return Result(finalText, RepoTools.coverage(), null, p.label)
             }
             msgs.put(turn.raw ?: JSONObject().put("role", "assistant").put("content", turn.text))
             for (c in turn.calls) {
@@ -138,7 +165,7 @@ object Agent {
         carry = null
         var first = true
         for (m in AiClient.nvQualityLane()) {
-            val r = run(NvidiaProvider(nvKey, m), history, token, say, 10, !first)
+            val r = run(NvidiaProvider(nvKey, m), history, token, say, 14, !first)
             first = false
             if (r.error == null) { AiClient.nvUsed = m; return r }
             last = r
