@@ -174,7 +174,10 @@ object CodeReader {
         loadMap()
         if (listing.isEmpty()) { status = "⚠ कोड नहीं पढ़ पाया: GitHub की फ़ाइल-सूची नहीं मिली (HTTP $lastCode) — जवाब बिना कोड के है, भरोसा कम"; return "" }
         val (base, words) = plan(question)
-        val files = (base + fromMap(words, base.toSet())).take(MAX_FILES + 1)
+        var files = (base + fromMap(words, base.toSet())).take(MAX_FILES + 1)
+        // 2.23.0: questions about filters / improvements / loss-profit / entries are decided in auto_bot.py - it is always read first for them
+        if (Regex("फ़िल्टर|फिल्टर|सुधार|लॉस|प्रॉफिट|नुकसान|मुनाफ़ा|ट्रेड|एंट्री|स्टॉप|टारगेट|filter|loss|profit|entry|stop", RegexOption.IGNORE_CASE).containsMatchIn(question) && "auto_bot.py" !in files)
+            files = (listOf("auto_bot.py") + files).take(MAX_FILES + 1)
         val names = fileNames()
         if (files.isEmpty()) { status = "ℹ इस सवाल के लिए कोई फ़ाइल नहीं चुनी जा सकी (सिर्फ़ फ़ाइलों के नाम दिए)"; return names }
         val sb = StringBuilder(names + "\n")

@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.22.0"
+        const val VERSION = "2.23.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -732,6 +732,15 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         return t
     }
 
+    /** 2.23.0: names the answer uses (`func()` or file.py) that appear in NONE of the code/context given to the AI = probably invented. */
+    private fun unverifiedNames(answer: String, history: List<ChatTurn>): List<String> {
+        val ctx = history.joinToString("\n") { it.text }
+        val names = LinkedHashSet<String>()
+        Regex("`([A-Za-z_][A-Za-z0-9_]{3,})\\(\\)`").findAll(answer).forEach { names.add(it.groupValues[1]) }
+        Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,}\\.py)\\b").findAll(answer).forEach { names.add(it.groupValues[1]) }
+        return names.filter { !ctx.contains(it) }.take(8)
+    }
+
     private fun askAi(rawQuestion: String) {
         if (busy) return
         val question = fixLang(rawQuestion)
@@ -890,6 +899,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 }
             } else if (ans.error == null && serious && !codeRead) {
                 ans = AiAnswer(ans.text + "\n\nभरोसा: कम — कोड पढ़ नहीं पाया, यह सिर्फ़ अंदाज़ा है", ans.sources)
+            }
+            if (ans.error == null && serious && codeRead) {   // 2.23.0: names that were not in the code the AI was given are flagged, and the confidence is lowered
+                val miss = try { unverifiedNames(ans.text, history) } catch (e: Exception) { emptyList() }
+                if (miss.isNotEmpty()) {
+                    val body = ans.text.lines().filter { !it.trim().startsWith("भरोसा:") && !it.contains("कोड से दो बार जाँचा") }.joinToString("\n").trimEnd()
+                    ans = AiAnswer(body + "\n\n⚠ अनजाँचे नाम (पढ़े गए कोड में नहीं मिले, ग़लत हो सकते हैं): " + miss.joinToString(", ") + "\nभरोसा: कम — ऊपर के कुछ नाम पढ़े कोड से मेल नहीं खाए", ans.sources)
+                }
             }
             if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
                 val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
