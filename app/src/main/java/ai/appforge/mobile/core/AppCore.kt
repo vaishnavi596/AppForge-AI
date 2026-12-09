@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.24.0"
+        const val VERSION = "2.25.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -844,11 +844,12 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 if (r.error == null) usedSource = "Gemini " + model
                 return r
             }
+            val agentEligible = (codeQ || tvQ || ciQ) && (secrets.get("github") ?: "").isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)   // 2.25.0: code/CI questions always go the strict NVIDIA reading way, even when they mention "today"
             fun compute(): AiAnswer {
             var ans: AiAnswer
             if (nvPrimary) {
                 // NVIDIA first. Questions that need today's facts try Gemini first (it can search Google), when its key is there.
-                if (fresh && key.isNotBlank()) {
+                if (fresh && key.isNotBlank() && !agentEligible) {
                     ans = viaGem()
                     if (ans.error != null) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
                 } else {
