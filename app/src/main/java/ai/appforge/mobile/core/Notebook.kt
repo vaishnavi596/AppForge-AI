@@ -11,7 +11,7 @@ import kotlin.math.sqrt
  */
 class Notebook(private val prefs: SharedPreferences) {
     @Volatile var onChange: (() -> Unit)? = null
-    data class Entry(val q: String, val a: String, val t: Long)
+    data class Entry(val q: String, val a: String, val t: Long, val s: Int = 0)
 
     private val keep = 300
 
@@ -21,7 +21,7 @@ class Notebook(private val prefs: SharedPreferences) {
             val arr = JSONArray(prefs.getString("notebook", "[]"))
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                out.add(Entry(o.getString("q"), o.getString("a"), o.optLong("t")))
+                out.add(Entry(o.getString("q"), o.getString("a"), o.optLong("t"), o.optInt("s")))
             }
         } catch (e: Exception) {
         }
@@ -30,14 +30,15 @@ class Notebook(private val prefs: SharedPreferences) {
 
     private fun save(items: List<Entry>) {
         val arr = JSONArray()
-        items.takeLast(keep).forEach { arr.put(JSONObject().put("q", it.q).put("a", it.a).put("t", it.t)) }
+        items.takeLast(keep).forEach { arr.put(JSONObject().put("q", it.q).put("a", it.a).put("t", it.t).put("s", it.s)) }
         prefs.edit().putString("notebook", arr.toString()).apply()
         try { onChange?.invoke() } catch (e: Exception) { }
     }
 
     fun add(q: String, a: String) {
+        val old = all().firstOrNull { it.q.trim() == q.trim() }
         val items = all().filter { it.q.trim() != q.trim() }.toMutableList()
-        items.add(Entry(q.trim(), a.trim(), System.currentTimeMillis()))
+        items.add(Entry(q.trim(), a.trim(), System.currentTimeMillis(), if (old != null && old.a == a.trim()) old.s else 0))
         save(items)
     }
 
@@ -50,6 +51,23 @@ class Notebook(private val prefs: SharedPreferences) {
         return added
     }
 
+    /** 2.8.0: mark an entry right (+1), wrong (-1) or neutral (0). Wrong entries are never used for answers and never taught onward. */
+    fun mark(q: String, score: Int) = save(all().map { if (it.q == q) it.copy(s = score) else it })
+
+    /** 2.8.0: once a week the older "सीखा:" facts (7+ days) are folded into ONE short digest so the notebook stays small and sharp. Returns how many were folded. */
+    fun compactWeekly(now: Long = System.currentTimeMillis()): Int {
+        val old = all().filter { it.q.startsWith("सीखा: ") && it.s >= 0 && now - it.t > 7L * 86400000 }
+        if (old.size < 5) return 0
+        val day = java.text.SimpleDateFormat("dd MMM", java.util.Locale("hi", "IN")).format(java.util.Date(now))
+        val digest = old.sortedByDescending { it.s }.take(15).joinToString("\n") { "• " + it.a.take(110) }
+        val rest = all().filter { e -> old.none { it.q == e.q } }.toMutableList()
+        rest.add(Entry("साप्ताहिक सार ($day)", digest, now, 0))
+        // keep only the 4 newest digests
+        val digests = rest.filter { it.q.startsWith("साप्ताहिक सार") }.sortedBy { it.t }.dropLast(4)
+        save(rest.filter { e -> digests.none { it.q == e.q } })
+        return old.size
+    }
+
     fun remove(q: String) = save(all().filter { it.q != q })
 
     /** A fact the app learned from a conversation (at most 60 are kept, oldest first to go). */
@@ -58,6 +76,7 @@ class Notebook(private val prefs: SharedPreferences) {
         if (f.length < 12) return
         if (Regex("nvapi|AIza|github_pat|ghp_|[A-Za-z0-9_\\-]{32,}|\\d{10,}").containsMatchIn(f)) return   // never keep anything that looks like a key or a number
         val q = "सीखा: " + f.take(60)
+        if (all().any { it.q == q && it.s < 0 }) return
         add(q, f)
         all().filter { it.q.startsWith("सीखा: ") }.sortedBy { it.t }.dropLast(60).forEach { remove(it.q) }
     }
@@ -66,7 +85,7 @@ class Notebook(private val prefs: SharedPreferences) {
     fun relevant(question: String, n: Int): List<Entry> {
         val qw = words(question)
         if (qw.size < 2) return emptyList()
-        return all().map { e -> e to qw.intersect(words(e.q + " " + e.a)).size }
+        return all().filter { it.s >= 0 }.map { e -> e to qw.intersect(words(e.q + " " + e.a)).size }
             .filter { it.second >= 2 }.sortedByDescending { it.second }.take(n).map { it.first }
     }
 
@@ -84,7 +103,7 @@ class Notebook(private val prefs: SharedPreferences) {
         if (qw.isEmpty()) return null
         var best: Entry? = null
         var bestScore = 0.0
-        for (e in all()) {
+        for (e in all().filter { it.s >= 0 }) {
             val ew = words(e.q)
             if (ew.isEmpty()) continue
             val common = qw.intersect(ew).size

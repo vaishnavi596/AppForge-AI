@@ -34,7 +34,7 @@ object MemorySync {
         val out = mutableListOf<Notebook.Entry>()
         try {
             val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) { val e = arr.getJSONObject(i); out.add(Notebook.Entry(e.getString("q"), e.getString("a"), e.optLong("t"))) }
+            for (i in 0 until arr.length()) { val e = arr.getJSONObject(i); out.add(Notebook.Entry(e.getString("q"), e.getString("a"), e.optLong("t"), e.optInt("s"))) }
         } catch (e: Exception) { }
         return Triple(200, o.optString("sha"), out)
     }
@@ -74,7 +74,7 @@ object MemorySync {
         if (c != 200 && c != 404) { status = "बैकअप: HTTP $c"; return status }
         if (c == 200) nb.mergeFrom(remoteList)
         val arr = JSONArray()
-        nb.all().filter { !SECRET.containsMatchIn(it.q + it.a) }.forEach { arr.put(JSONObject().put("q", it.q).put("a", it.a).put("t", it.t)) }
+        nb.all().filter { !SECRET.containsMatchIn(it.q + it.a) }.forEach { arr.put(JSONObject().put("q", it.q).put("a", it.a).put("t", it.t).put("s", it.s)) }
         val body = JSONObject().put("message", "memory backup").put("content", Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
         if (sha != null) body.put("sha", sha)
         val (pc, _) = call("PUT", "https://api.github.com/repos/$REPO/contents/$PATH", tok, body.toString())

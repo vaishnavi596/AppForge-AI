@@ -108,6 +108,8 @@ object AiClient {
     // ---------- 1.5: NVIDIA Nemotron (OpenAI-style, free endpoint) + Hindi <-> English route ----------
     const val NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
     const val NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+    @Volatile var nvModel: String = NVIDIA_MODEL   // 2.8.0: chosen in AI सेटिंग
+    val NV_CHOICES = listOf(NVIDIA_MODEL, "nvidia/llama-3.1-nemotron-ultra-253b-v1", "meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1")
     private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
         "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
 
@@ -120,7 +122,7 @@ object AiClient {
         history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
-        val body = JSONObject().put("model", NVIDIA_MODEL).put("messages", msgs).put("max_tokens", 10000).put("temperature", 0.3)
+        val body = JSONObject().put("model", nvModel.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 10000).put("temperature", 0.3)
         val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"

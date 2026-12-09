@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.7.2"
+        const val VERSION = "2.8.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -86,8 +86,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         window.navigationBarColor = BG
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "Voting King V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Voting King V3").apply()
+        AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
         loadChat()
-        Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { } }.start()
+        Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
+            try { val last = prefs.getLong("compact_at", 0L); if (System.currentTimeMillis() - last > 7L * 86400000) { notebook.compactWeekly(); prefs.edit().putLong("compact_at", System.currentTimeMillis()).apply() } } catch (e: Exception) { } }.start()
         renderHome()
     }
 
@@ -637,8 +639,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (items.isEmpty()) content.addView(label("अभी कुछ सेव नहीं है।", 13f, MUTED))
         items.forEach { e ->
             val c = card()
-            c.addView(label("❓ " + e.q, 13f, GOLD, true))
-            c.addView(label(e.a.take(600), 13f))
+            c.addView(label((if (e.s > 0) "✅ " else if (e.s < 0) "🚫 " else "") + "❓ " + e.q, 13f, if (e.s < 0) MUTED else GOLD, true))
+            c.addView(label(e.a.take(600), 13f, if (e.s < 0) MUTED else TEXT))
+            c.addView(row(action("👍 सही") { notebook.mark(e.q, if (e.s > 0) 0 else 1); renderNotebook() },
+                action("👎 गलत") { notebook.mark(e.q, if (e.s < 0) 0 else -1); renderNotebook() }))
             c.addView(action("हटाएँ") {
                 notebook.remove(e.q)
                 renderNotebook()
@@ -691,6 +695,12 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val nvField = field(if (hasNv) "NVIDIA चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "NVIDIA चाबी (nvapi-...) यहाँ चिपकाएँ")
         nvField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         content.addView(nvField)
+        content.addView(label("NVIDIA मॉडल (अभी: " + AiClient.nvModel + ") — दबाकर चुनें, फिर 'तीनों से परीक्षण' चलाएँ:", 12f, MUTED))
+        AiClient.NV_CHOICES.forEach { m ->
+            content.addView(action((if (m == AiClient.nvModel) "● " else "○ ") + m.substringAfter('/')) {
+                AiClient.nvModel = m; prefs.edit().putString("nv_model", m).apply(); toast("NVIDIA मॉडल: $m"); renderAiSettings()
+            })
+        }
         val hasGh = secrets.has("github")
         content.addView(label("ऐप ख़ुद को बदले (चैट में 'ऐप बदलो: …') • GitHub टोकन " + (if (hasGh) "सेव है ✓" else "नहीं है") + " • सिर्फ़ AppForge-AI रेपो का, Contents+Actions पढ़ना/लिखना", 12f, if (hasGh) GREEN else MUTED))
         val ghField = field(if (hasGh) "GitHub टोकन सेव है (बदलनी हो तो नया चिपकाएँ)" else "GitHub टोकन (github_pat_...) यहाँ चिपकाएँ")
