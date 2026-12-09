@@ -67,9 +67,9 @@ object AiClient {
         val k = cleanKey(nvKey)
         if (k.length < 20) return Pair(null, "NVIDIA चाबी नहीं")
         var last = ""
-        for (m in listOf("black-forest-labs/flux.1-schnell", "stabilityai/stable-diffusion-3-medium")) {
+        for (m in listOf("black-forest-labs/flux.1-schnell", "black-forest-labs/flux.1-dev", "stabilityai/stable-diffusion-3-medium")) {
             val body = JSONObject().put("prompt", prompt).put("seed", 0)
-            if (m.contains("flux")) body.put("width", 1024).put("height", 1024).put("steps", 4) else body.put("aspect_ratio", "1:1").put("cfg_scale", 5).put("steps", 28)
+            if (m.contains("schnell")) body.put("width", 1024).put("height", 1024).put("steps", 4) else if (m.contains("flux")) body.put("width", 1024).put("height", 1024).put("steps", 30).put("cfg_scale", 3.5).put("mode", "base") else body.put("aspect_ratio", "1:1").put("cfg_scale", 5).put("steps", 28)
             val conn = URL("https://ai.api.nvidia.com/v1/genai/$m").openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 150000; conn.doOutput = true
@@ -77,12 +77,12 @@ object AiClient {
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-                if (code !in 200..299) { last = m.substringAfter('/') + ": HTTP $code"; continue }
+                if (code !in 200..299) { last += (if (last.isEmpty()) "" else " | ") + m.substringAfter('/') + ": HTTP $code " + raw.replace("\n"," ").take(90); continue }
                 val j = JSONObject(raw)
                 val b64 = j.optJSONArray("artifacts")?.optJSONObject(0)?.optString("base64") ?: j.optString("image")
                 if (b64.length > 100) return Pair(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "jpg")
-                last = m.substringAfter('/') + ": चित्र ख़ाली"
-            } catch (e: Exception) { last = m.substringAfter('/') + ": " + e.javaClass.simpleName } finally { conn.disconnect() }
+                last += " | " + m.substringAfter('/') + ": चित्र ख़ाली " + raw.take(60)
+            } catch (e: Exception) { last += " | " + m.substringAfter('/') + ": " + e.javaClass.simpleName } finally { conn.disconnect() }
         }
         return Pair(null, last)
     }

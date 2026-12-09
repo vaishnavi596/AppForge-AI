@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.30.0"
+        const val VERSION = "2.30.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -1082,7 +1082,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             var res: Pair<ByteArray?, String> = Pair(null, "")
             if (nvKey.isNotBlank()) res = try { AiClient.nvidiaImage(nvKey, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }   // 2.29.0: NVIDIA first, Gemini only as backup
             if (res.first == null && key.isNotBlank()) {
-                runOnUiThread { stage("Gemini चित्र बना रहा" + (if (res.second.isNotEmpty()) " (NVIDIA: " + res.second.take(40) + ")" else "")) }
+                runOnUiThread { stage("Gemini चित्र बना रहा" + (if (res.second.isNotEmpty()) " (NVIDIA: " + res.second.take(300) + ")" else "")) }
                 res = try { AiClient.geminiImage(key, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
             }
             val (bytes, info) = res
