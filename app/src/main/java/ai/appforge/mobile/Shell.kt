@@ -122,7 +122,11 @@ object Shell {
     private fun sha256(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
     /** Background: newer verified code on GitHub? Downloads it and restarts the screen on it. */
+    @Volatile private var checkingNow = false   // 2.21.1: two checks at once downloaded the same code twice and the 2nd restart looked like a crash
+
     fun check(a: Activity, manual: Boolean) {
+        if (checkingNow) return
+        checkingNow = true
         Thread {
             try {
                 ShellInfo.checking = "देख रहा है…"
@@ -150,7 +154,7 @@ object Shell {
                 a.runOnUiThread { a.recreate() }
             } catch (e: Exception) {
                 ShellInfo.checking = "जाँच में गड़बड़ी: " + e.javaClass.simpleName
-            }
+            } finally { checkingNow = false }
         }.start()
     }
 }
