@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.13.0"
+        const val VERSION = "2.13.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -653,7 +653,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 } catch (e: Exception) {
                 }
             }
-            if (codeQ) {   stage("BOT KING का कोड (GitHub) पढ़ रहा")   // 2.3: read the real BOT KING code that the question is about
+            if (codeQ) {   CodeReader.token = secrets.get("github") ?: ""; stage("BOT KING का कोड (GitHub) पढ़ रहा")   // 2.3: read the real BOT KING code that the question is about
                 try {
                     val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
                     if (code.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", code)); codeRead = true }
@@ -665,8 +665,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 }
             }
             fun viaNv(): AiAnswer {
-                stage("NVIDIA • " + AiClient.nvModel.substringAfter('/') + " से पूछ रहा")
-                val r = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history)
+                val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
+                stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
+                val r = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history, fastOk)
                 bump(if (r.error == null) "nv_ok" else "nv_err")
                 if (r.error == null) usedSource = "NVIDIA " + AiClient.nvModel.substringAfter('/')
                 return r

@@ -39,6 +39,8 @@ object CodeReader {
         Triple(Regex("बॉक्स|box|फ़िल्टर|filter|वर्ग", RegexOption.IGNORE_CASE), listOf("box_table.py", "auto_bot.py"), listOf("box", "filter")),
     )
 
+    @Volatile var token: String = ""
+
     private fun http(url: String, accept: String): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
@@ -47,6 +49,7 @@ object CodeReader {
             c.readTimeout = 40000
             c.setRequestProperty("Accept", accept)
             c.setRequestProperty("User-Agent", "AppForgeAI/2.3")
+            if (token.isNotBlank()) c.setRequestProperty("Authorization", "Bearer " + token.filter { it.code in 33..126 })   // 2.13.1: without the token GitHub answers 403 (60 calls/hour per shared phone network)
             val code = c.responseCode
             code to ((if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
         } catch (e: Exception) {

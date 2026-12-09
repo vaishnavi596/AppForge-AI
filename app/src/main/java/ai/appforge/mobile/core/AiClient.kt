@@ -120,12 +120,12 @@ object AiClient {
     fun cleanKey(k: String): String = k.filter { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' || it == '.' }
 
     /** One OpenAI-style chat call (NVIDIA hosted Nemotron). */
-    fun nvidia(apiKey: String, history: List<ChatTurn>, system: String): AiAnswer {
+    fun nvidia(apiKey: String, history: List<ChatTurn>, system: String, model: String = nvModel): AiAnswer {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
-        val body = JSONObject().put("model", nvModel.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 3500).put("temperature", 0.3)
+        val body = JSONObject().put("model", model.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 3500).put("temperature", 0.3)
         val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
@@ -175,7 +175,15 @@ object AiClient {
         "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
 
     /** Route A: Hindi straight to Nemotron. */
-    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>): AiAnswer = nvidia(nvKey, history, SYSTEM_NV)
+    /** 2.13.1: quick everyday questions go to a fast model (about 3-6 s); the big 550B model (20-55 s) is kept for code/CI/BOT KING questions. */
+    const val NV_FAST = "meta/llama-3.3-70b-instruct"
+    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>, fast: Boolean = false): AiAnswer {
+        if (fast && nvModel == NVIDIA_MODEL) {
+            val r = nvidia(nvKey, history, SYSTEM_NV, NV_FAST)
+            if (r.error == null) return r
+        }
+        return nvidia(nvKey, history, SYSTEM_NV)
+    }
 
     /** Learning: up to 2 lasting facts / decisions / preferences from one exchange (empty when there is nothing worth keeping). */
     fun learn(nvKey: String, question: String, answer: String): List<String> {
