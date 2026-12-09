@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.19.0"
+        const val VERSION = "2.20.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -111,7 +111,11 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         RepoTools.extra = RepoTools.parseExtra(prefs.getString("extra_repos", "") ?: "")
         try { val j = org.json.JSONObject(prefs.getString("nv_speed", "{}") ?: "{}"); AiClient.nvSpeed = j.keys().asSequence().associateWith { j.getDouble(it) } } catch (e: Exception) { }
         loadChat()
+        try { seedMemory() } catch (e: Exception) { }
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
+            try {   // 2.20.0: empty chat after a reinstall -> bring the backed-up conversation back
+                if (chat.isEmpty()) { val js = MemorySync.chatRestore(secrets.get("github") ?: ""); if (js.length > 2) runOnUiThread { try { prefs.edit().putString("chat_v2", js).apply(); loadChat(); renderHome() } catch (e: Exception) { } } }
+            } catch (e: Exception) { }
             try { val last = prefs.getLong("compact_at", 0L); if (System.currentTimeMillis() - last > 7L * 86400000) { notebook.compactWeekly(); prefs.edit().putLong("compact_at", System.currentTimeMillis()).apply() } } catch (e: Exception) { }
             try { notebook.purgeBad() } catch (e: Exception) { }
             try { review.daily(secrets.get("nvidia") ?: "", notebook) } catch (e: Exception) { } }.start()
@@ -276,6 +280,20 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     }
 
     // ---------------- chat: the 4-layer answer chain ----------------
+    /** 2.20.0: starter knowledge so the AI starts useful (added once; the owner can delete any of it in the Notebook). */
+    private fun seedMemory() {
+        if (prefs.getInt("seed_v", 0) >= 1) return
+        val s = listOf(
+            "मालिक कौन/भाषा" to "मालिक हिंदी में काम करते हैं; जवाब छोटे, सरल हिंदी में, मुख्य बात पहले। कमांड और कोड कॉपी-बटन वाले कोड-ब्लॉक में दें।",
+            "ऐप-बदलाव का नियम" to "छोटे-छोटे बिल्ड नहीं: सारे सुधार जमा करके एक बार। कोड सुधार OTA से फ़ोन तक जाते हैं; पूरा APK सिर्फ़ तब जब OTA से न हो सके। पहले CI जाँचें, फिर अगला क़दम।",
+            "रेपो और जगहें" to "4G AI = vaishnavi596/AppForge-AI (OTA सिर्फ़ main से), BOT KING = vaishnavi596/volume-king (शाखा pilot/v1-pure-original-clone-phone-20261120), TV = vaishnavi596/tv-app, याद का निजी बैकअप = vaishnavi596/4g-ai-memory।",
+            "BOT KING सर्वर" to "Oracle VM (945 MB RAM), पेपर-ट्रेडिंग, लाइव ऑर्डर बंद। सर्वर ख़ुद CI-पास कोड से अपडेट होता है। निजी डेटा-फ़ोल्डर /home/opc/botking-clone-v2-private; Dhan टोकन /etc/bot-king/dhan-token।",
+            "कोड/कमांड देने का तरीक़ा" to "ज़रूरत हो तो पूरा चलने-लायक़ कोड लिखें (फ़ाइल का नाम और कहाँ रखना है बताकर)। Windows पर PowerShell/CMD कमांड और सर्वर पर bash कमांड अलग-अलग कोड-ब्लॉक में, एक-एक स्टेप, और साथ में एक पंक्ति कि कमांड क्या करती है। कोई कमांड डेटा हटाने वाली हो तो साफ़ चेतावनी दें और बिना मंज़ूरी न चलवाएँ।",
+            "जवाब का अनुशासन" to "पहले असली फ़ाइल/CI पढ़ें, फिर बोलें; जो नहीं पढ़ा वह साफ़ कहें। फ़ाइल:लाइन का हवाला दें। अंदाज़े को पक्की बात न बताएँ।")
+        s.forEach { (q, a) -> if (notebook.all().none { it.q == q }) notebook.add(q, a) }
+        prefs.edit().putInt("seed_v", 1).apply()
+    }
+
     private fun loadChat() {
         chat.clear()
         try {
@@ -293,6 +311,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val arr = JSONArray()
         chat.takeLast(60).forEach { arr.put(JSONObject().put("r", it.role).put("t", it.text).put("s", it.src).put("q", it.q)) }
         prefs.edit().putString("chat_v2", arr.toString()).apply()
+        try { val js = arr.toString(); MemorySync.chatSchedule({ secrets.get("github") ?: "" }, { prefs.getString("chat_v2", js) ?: js }) } catch (e: Exception) { }
     }
 
     private fun srcLabel(src: String): String = when (src) {

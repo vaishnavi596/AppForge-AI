@@ -82,6 +82,39 @@ object MemorySync {
         return status
     }
 
+    /** 2.20.0: the chat itself is backed up too (memory/chat.json, text only, keys filtered) so a reinstall brings the conversation back. */
+    private const val CHAT_PATH = "memory/chat.json"
+    @Volatile private var chatPending = false
+
+    fun chatBackup(tok: String, json: String): String {
+        if (tok.isBlank()) return ""
+        val clean = if (SECRET.containsMatchIn(json.replace(Regex("\\s+"), " ")) ) json.replace(Regex("nvapi-[A-Za-z0-9_\\-]+|AIza[A-Za-z0-9_\\-]+|github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+"), "[छिपा]") else json
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$CHAT_PATH", tok)
+        val sha = if (c == 200) try { JSONObject(t).optString("sha") } catch (e: Exception) { null } else null
+        val body = JSONObject().put("message", "chat backup").put("content", Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (!sha.isNullOrEmpty()) body.put("sha", sha)
+        val (pc, _) = call("PUT", "https://api.github.com/repos/$REPO/contents/$CHAT_PATH", tok, body.toString())
+        return if (pc in 200..299) "चैट बैकअप ✓" else "चैट बैकअप: HTTP $pc"
+    }
+
+    /** The backed-up chat as a JSON array string, or "" when none. */
+    fun chatRestore(tok: String): String {
+        if (tok.isBlank()) return ""
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$CHAT_PATH", tok)
+        if (c != 200) return ""
+        return try { String(Base64.decode(JSONObject(t).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8) } catch (e: Exception) { "" }
+    }
+
+    fun chatSchedule(tok: () -> String, json: () -> String) {
+        if (chatPending) return
+        chatPending = true
+        Thread {
+            try { Thread.sleep(15000) } catch (e: Exception) { }
+            chatPending = false
+            try { chatBackup(tok(), json()) } catch (e: Exception) { }
+        }.start()
+    }
+
     /** Debounced background backup after the Notebook changed. */
     fun schedule(tok: () -> String, nb: Notebook) {
         if (pending) return
