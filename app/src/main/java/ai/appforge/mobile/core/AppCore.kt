@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.25.0"
+        const val VERSION = "2.26.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -407,6 +407,21 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         stageText = t; stageSince = now
     }
 
+    /** 2.26.0: the whole run as one copyable log (every step with its seconds, counts of reads / retries / timeouts / model switches), pasted into the chat after each job. */
+    private fun workLog(result: String): String {
+        val list = synchronized(steps) { ArrayList(steps) }
+        val total = (System.currentTimeMillis() - workStart) / 1000
+        fun cnt(p: String) = list.count { it.first.contains(p) }
+        val sb = StringBuilder("📋 काम का लॉग (कॉपी करके भेजें)\n")
+        sb.append("ऐप ").append(VERSION).append(" • ").append(java.text.SimpleDateFormat("d MMM HH:mm:ss", java.util.Locale("hi", "IN")).format(java.util.Date(workStart))).append(" • कुल ").append(total).append(" सेकंड • ").append(result).append("\n")
+        sb.append("सवाल: ").append(pendingQuestion.take(120)).append("\n")
+        if (usedSource.isNotEmpty()) sb.append("जवाब का स्रोत: ").append(usedSource).append("\n")
+        sb.append("गिनती: फ़ाइल/हिस्से पढ़े ").append(cnt("पढ़ रहा:")).append(" • AI को भेजे चरण ").append(list.size).append(" • नेट टूटा/फिर कोशिश ").append(cnt("नेट टूटा") + cnt("फिर कोशिश")).append(" • टाइमआउट ").append(cnt("टाइमआउट")).append(" • मॉडल बदले ").append(cnt("अगला मॉडल")).append(" • जाँच-दोबारा ").append(cnt("🔍")).append("\n")
+        sb.append("चरण:\n")
+        list.forEachIndexed { i, s -> sb.append(i + 1).append(". ").append(s.first.take(220)).append(" — ").append((s.second / 100) / 10.0).append("s\n") }
+        return sb.toString().take(7000)
+    }
+
     private fun stepsText(): String = synchronized(steps) { steps.takeLast(5).joinToString("  ›  ") { "✓ " + it.first + " " + (it.second / 100) / 10.0 + "s" } }
 
     private fun insertInChat(v: View) {
@@ -453,6 +468,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 statusLine?.setTextColor(RED); statusLine?.setPadding(0, 0, 0, 0)
                 statusLine?.text = "⏹ रोक दिया • " + ((System.currentTimeMillis() - workStart) / 1000) + " सेकंड"
                 stepsLine?.text = stepsText()
+                try { add(Msg("model", workLog("⏹ आपने रोका"), "info")) } catch (e: Exception) { }
             }
         }
         r.addView(sp); r.addView(tv)
@@ -516,6 +532,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         statusLine?.setPadding(0, 0, 0, 0)
         statusLine?.text = (if (ok) "✔ पूरा • " else "⚠ रुका • ") + (Math.round(sec * 10) / 10.0) + " सेकंड" + (if (usedSource.isNotEmpty()) " • " + usedSource else "")
         stepsLine?.text = stepsText()
+        try { add(Msg("model", workLog(if (ok) "✔ पूरा" else "⚠ रुका"), "info")) } catch (e: Exception) { }
     }
 
     private val tick: Runnable = object : Runnable {
