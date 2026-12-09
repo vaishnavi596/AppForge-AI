@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.17.0"
+        const val VERSION = "2.17.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -418,10 +418,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 stepsLine?.text = stepsText()
             }
         }
-        r.addView(sp); r.addView(tv); r.addView(rb); r.addView(stopBtn)
+        r.addView(sp); r.addView(tv)
+        val r2 = LinearLayout(this)   // 2.17.1: the buttons sit on their own row, so the status text keeps the full width
+        r2.orientation = LinearLayout.HORIZONTAL
+        r2.addView(rb); r2.addView(stopBtn)
         statusStop = stopBtn
         val st = label("", 11f, MUTED)
-        col.addView(r); col.addView(st)
+        col.addView(r); col.addView(r2); col.addView(st)
         statusRow = col; statusLine = tv; stepsLine = st; statusSpin = sp; statusRetry = rb
         return col
     }

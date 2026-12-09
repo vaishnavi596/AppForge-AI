@@ -84,6 +84,7 @@ object AiClient {
         400 -> "अनुरोध ग़लत ($msg)"
         401, 403 -> "चाबी नहीं चली: सेटिंग में चाबी जाँचें ($msg)"
         404 -> "मॉडल नहीं मिला: सेटिंग में मॉडल का नाम $DEFAULT_MODEL रखें ($msg)"
+        410 -> "मॉडल आपकी चाबी पर बंद/हटा है (410)",
         429 -> "मुफ़्त सीमा पूरी: कुछ मिनट बाद फिर पूछें ($msg)"
         else -> "AI सेवा की गड़बड़ी $code ($msg)"
     }.take(300)
@@ -186,15 +187,18 @@ object AiClient {
     const val NV_ULTRA253 = "nvidia/llama-3.1-nemotron-ultra-253b-v1"
     const val NV_R1 = "deepseek-ai/deepseek-r1"
     private const val DOWN_MS = 5 * 60 * 1000L
+    /** Models NVIDIA answered with 404/410 (removed or not enabled for this key): skipped for the rest of the app session. */
+    val nvGone: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     /** Quality lane (code, CI, hard analysis): the biggest models first; the slow thinking model is left out. */
-    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL, NV_ULTRA253, NV_FAST)
+    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL, NV_ULTRA253, NV_FAST).filter { it !in nvGone }.ifEmpty { listOf(NVIDIA_MODEL) }
 
     /** Fast lane (everyday questions): ordered by the measured speed when a speed test exists, else the known order. */
     fun nvFastLane(): List<String> {
         val known = listOf(NV_FAST, NVIDIA_MODEL, NV_ULTRA253, NV_R1)
         val sp = nvSpeed
-        return if (sp.size >= 2) known.sortedBy { sp[it] ?: 9999.0 } else known
+        val usable = known.filter { it !in nvGone }.ifEmpty { known }
+        return if (sp.size >= 2) usable.sortedBy { sp[it] ?: 9999.0 } else usable
     }
 
     private fun lane(fast: Boolean): List<String> {
@@ -207,8 +211,8 @@ object AiClient {
         if (!nvFallbackOn) { val r = nvidia(nvKey, history, system, nvModel); if (r.error == null) nvUsed = nvModel; return r }
         var last = AiAnswer("", emptyList(), "कोई NVIDIA मॉडल उपलब्ध नहीं")
         val now = System.currentTimeMillis()
-        var order = lane(fast).filter { (nvDown[it] ?: 0L) + DOWN_MS < now }
-        if (order.isEmpty()) order = lane(fast)   // everything is resting: try them anyway rather than give up
+        var order = lane(fast).filter { (nvDown[it] ?: 0L) + DOWN_MS < now && it !in nvGone }
+        if (order.isEmpty()) order = lane(fast).filter { it !in nvGone }.ifEmpty { lane(fast) }   // everything is resting: try them anyway rather than give up
         for ((i, m) in order.withIndex()) {
             nvNote?.invoke("NVIDIA • " + m.substringAfter('/') + (if (i > 0) " (अगला मॉडल)" else ""))
             val t0 = System.currentTimeMillis()
@@ -216,6 +220,7 @@ object AiClient {
             if (r.error == null) { nvUsed = m; nvDown.remove(m); return r }
             last = r
             if (r.error?.contains("चाबी") == true) return r          // key problems are the same for every model
+            if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true || r.error?.contains("नहीं मिला") == true) nvGone.add(m)
             nvDown[m] = System.currentTimeMillis()
             nvNote?.invoke(m.substringAfter('/') + " फेल (" + ((System.currentTimeMillis() - t0) / 1000) + " से) → अगला")
         }
@@ -245,6 +250,7 @@ object AiClient {
     fun nvidiaBenchmark(nvKey: String): List<NvRun> {
         val runs = nvidiaAll(nvKey, listOf(ChatTurn("user", "एक छोटे वाक्य में बताइए: शेयर बाज़ार में स्टॉप-लॉस क्या होता है?")), SYSTEM_NV, NV_CHOICES, 70000L)
         nvSpeed = runs.filter { it.answer.error == null }.associate { it.model to it.sec }
+        runs.forEach { if (it.answer.error == null) nvGone.remove(it.model) else if (it.answer.error?.contains("410") == true || it.answer.error?.contains("नहीं मिला") == true) nvGone.add(it.model) }
         return runs
     }
 

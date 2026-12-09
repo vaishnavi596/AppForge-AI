@@ -35,7 +35,7 @@ object Agent {
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-                if (code !in 200..299) return Turn("", emptyList(), null, "HTTP $code " + raw.take(100))
+                if (code !in 200..299) return Turn("", emptyList(), null, (if (code == 410 || code == 404) "मॉडल बंद ($code)" else "HTTP $code") + " " + raw.take(80))
                 val msg = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return Turn("", emptyList(), null, "ख़ाली जवाब")
                 val tc = msg.optJSONArray("tool_calls")
                 val calls = ArrayList<ToolCall>()
@@ -45,7 +45,7 @@ object Agent {
                 }
                 Turn(msg.optString("content", "").let { if (it == "null") "" else it }.trim(), calls, msg, null)
             } catch (e: Exception) {
-                Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName)
+                Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName + " " + (e.message ?: "").take(50))
             } finally {
                 conn.disconnect()
             }
@@ -59,10 +59,11 @@ object Agent {
     fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 8): Result {
         RepoTools.resetCoverage()
         val msgs = JSONArray()
-        history.takeLast(10).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(9000))) }
+        history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
         for (round in 1..(maxRounds + 1)) {
             val finalRound = round > maxRounds
-            val turn = p.step(SYSTEM, msgs, if (finalRound) JSONArray() else RepoTools.schema())
+            var turn = p.step(SYSTEM, msgs, if (finalRound) JSONArray() else RepoTools.schema())
+            if (turn.error?.startsWith("नेटवर्क") == true) { try { Thread.sleep(1500L) } catch (e: Exception) { }; turn = p.step(SYSTEM, msgs, if (finalRound) JSONArray() else RepoTools.schema()) }   // one quiet retry after a dropped connection
             if (turn.error != null) return Result("", RepoTools.coverage(), turn.error, p.label)
             if (turn.calls.isEmpty()) {
                 if (turn.text.isBlank()) return Result("", RepoTools.coverage(), "AI ने ख़ाली जवाब दिया", p.label)
@@ -85,6 +86,7 @@ object Agent {
             val r = run(NvidiaProvider(nvKey, m), history, token, say)
             if (r.error == null) { AiClient.nvUsed = m; return r }
             last = r
+            if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true) AiClient.nvGone.add(m)
             if (r.error.contains("चाबी")) return r
             say(m.substringAfter('/') + " टूल-रास्ते पर फेल (" + r.error.take(40) + ") → अगला")
         }
