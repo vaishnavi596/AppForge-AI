@@ -43,9 +43,13 @@ object MemorySync {
     fun restore(tok: String, nb: Notebook): String {
         if (tok.isBlank()) return "बैकअप: GitHub टोकन नहीं"
         val (c, _, list) = remote(tok)
-        status = when (c) { 200 -> { val n = nb.mergeFrom(list); "बैकअप से $n नई बातें वापस आईं" }
-            404 -> "बैकअप: निजी रेपो 4g-ai-memory नहीं मिला (या टोकन को उसकी अनुमति नहीं)"
-            else -> "बैकअप: पढ़ नहीं सका (HTTP $c)" }
+        if (c == 404) {   // no backup file yet: is the repo itself reachable? then make the first backup now
+            val (rc, _) = call("GET", "https://api.github.com/repos/$REPO", tok)
+            if (rc == 200) return backup(tok, nb)
+            status = "बैकअप: निजी रेपो 4g-ai-memory नहीं मिला (या टोकन को उसकी अनुमति नहीं)"
+            return status
+        }
+        status = if (c == 200) "बैकअप से ${nb.mergeFrom(list)} नई बातें वापस आईं" else "बैकअप: पढ़ नहीं सका (HTTP $c)"
         return status
     }
 
@@ -60,7 +64,7 @@ object MemorySync {
         val body = JSONObject().put("message", "memory backup").put("content", Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
         if (sha != null) body.put("sha", sha)
         val (pc, _) = call("PUT", "https://api.github.com/repos/$REPO/contents/$PATH", tok, body.toString())
-        status = if (pc in 200..299) "बैकअप ✓ ${arr.length()} बातें" else if (pc == 404) "बैकअप: निजी रेपो 4g-ai-memory नहीं मिला" else "बैकअप: लिख नहीं सका (HTTP $pc)"
+        status = if (pc in 200..299) "बैकअप ✓ ${arr.length()} बातें" else if (pc == 403 || pc == 404) "बैकअप: टोकन में Contents (Read and write) की अनुमति चाहिए (HTTP $pc)" else "बैकअप: लिख नहीं सका (HTTP $pc)"
         return status
     }
 
