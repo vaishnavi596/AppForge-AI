@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.18.0"
+        const val VERSION = "2.19.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -418,6 +418,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         rb.visibility = View.GONE
         val stopBtn = action("⏹ रोकें") {
             gen++   // the running thread's result is ignored from now on
+            keepAlive(false)
             SelfEdit.cancel = true
             prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
             busy = false
@@ -460,7 +461,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }.start()
     }
 
+    /** 2.19.0: the shell's foreground service keeps the job alive with the screen off (older APK without it: silently nothing). */
+    private fun keepAlive(on: Boolean, text: String = "AI काम कर रहा है…") {
+        try { if (on) ai.appforge.mobile.KeepAliveService.start(this, text) else ai.appforge.mobile.KeepAliveService.stop(this) } catch (t: Throwable) { }
+    }
+
     private fun startWork(q: String) {
+        keepAlive(true, "AI काम कर रहा है: " + q.take(40))
         pendingQuestion = q
         prefs.edit().putString("pending_q", q).putLong("pending_at", System.currentTimeMillis()).apply()
         if (!tickOn) {
@@ -474,6 +481,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     }
 
     private fun finishWork(ok: Boolean) {
+        keepAlive(false)
         prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
         if (!tickOn) return
         stage("")   // closes the last step
