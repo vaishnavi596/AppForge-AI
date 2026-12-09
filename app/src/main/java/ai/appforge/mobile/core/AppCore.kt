@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.30.1"
+        const val VERSION = "2.31.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -1084,6 +1084,11 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             if (res.first == null && key.isNotBlank()) {
                 runOnUiThread { stage("Gemini चित्र बना रहा" + (if (res.second.isNotEmpty()) " (NVIDIA: " + res.second.take(300) + ")" else "")) }
                 res = try { AiClient.geminiImage(key, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+            }
+            if (res.first == null) {
+                runOnUiThread { stage("मुफ़्त चित्र-सेवा आज़मा रहा") }
+                val r2 = try { AiClient.freeImage(prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+                res = if (r2.first != null) r2 else Pair(null, res.second + " | " + r2.second)
             }
             val (bytes, info) = res
             runOnUiThread {

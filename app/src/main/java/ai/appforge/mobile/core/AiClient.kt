@@ -62,6 +62,19 @@ object AiClient {
         } catch (e: Exception) { AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
+    /** 2.31.0: keyless free drawing service (Pollinations) as the last fallback. */
+    fun freeImage(prompt: String): Pair<ByteArray?, String> {
+        return try {
+            val u = "https://image.pollinations.ai/prompt/" + java.net.URLEncoder.encode(prompt, "UTF-8").replace("+", "%20") + "?width=768&height=768&nologo=true&model=flux"
+            val conn = URL(u).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000; conn.readTimeout = 120000
+            val code = conn.responseCode
+            if (code !in 200..299) return Pair(null, "मुफ़्त सेवा: HTTP $code")
+            val b = conn.inputStream.use { it.readBytes() }
+            if (b.size < 2000) Pair(null, "मुफ़्त सेवा: चित्र ख़ाली") else Pair(b, "jpg")
+        } catch (e: Exception) { Pair(null, "मुफ़्त सेवा: " + e.javaClass.simpleName) }
+    }
+
     /** 2.29.0: NVIDIA draws a picture (FLUX / Stable Diffusion hosted endpoints), no daily limit like Gemini's. Returns (bytes, ext) or (null, error). */
     fun nvidiaImage(nvKey: String, prompt: String): Pair<ByteArray?, String> {
         val k = cleanKey(nvKey)
