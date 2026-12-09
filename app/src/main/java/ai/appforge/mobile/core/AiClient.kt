@@ -62,10 +62,20 @@ object AiClient {
         } catch (e: Exception) { AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
+    /** 2.33.0: turn a spoken Hindi drawing request into a short English image prompt (free drawing services do not understand Hindi). */
+    fun imagePromptEnglish(nvKey: String, text: String): String {
+        return try {
+            val sys = "Convert the user's request into ONE short English prompt (max 25 words) for an image generator. Describe only the picture asked for. Drop words like 'draw/show/make'. If it asks for a business or visiting card, describe a clean flat graphic design of a business card layout with text areas, no people. Output only the prompt."
+            val r = nvidia(nvKey, listOf(ChatTurn("user", text)), sys, "meta/llama-3.3-70b-instruct")
+            val t = r.text.trim().trim('"').take(300)
+            if (r.error != null || t.length < 5) text else t
+        } catch (e: Exception) { text }
+    }
+
     /** 2.31.0: keyless free drawing service (Pollinations) as the last fallback. */
     fun freeImage(prompt: String): Pair<ByteArray?, String> {
         return try {
-            val u = "https://image.pollinations.ai/prompt/" + java.net.URLEncoder.encode(prompt, "UTF-8").replace("+", "%20") + "?width=768&height=768&nologo=true&model=flux"
+            val u = "https://image.pollinations.ai/prompt/" + java.net.URLEncoder.encode(prompt + ", safe for work", "UTF-8").replace("+", "%20") + "?width=768&height=768&nologo=true&model=flux"
             val conn = URL(u).openConnection() as HttpURLConnection
             conn.connectTimeout = 20000; conn.readTimeout = 120000
             val code = conn.responseCode
