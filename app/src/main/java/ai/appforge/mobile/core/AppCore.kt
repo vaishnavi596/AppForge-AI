@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.31.0"
+        const val VERSION = "2.32.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -654,8 +654,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             return
         }
         add(Msg("user", text))
-        val drawNoun = Regex("(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture)", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        val drawVerb = Regex("(बनाओ|बना\\s*दो|बना\\s*दीजिए|बनाइए|बनाएँ|बनाना|बनाकर|generate|create|draw)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val drawNoun = Regex("(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture|कार्ड|card|लोगो|logo|पोस्टर|poster|वॉलपेपर|wallpaper)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val drawVerb = Regex("(बनाओ|बना\\s*दो|बना\\s*दीजिए|बनाइए|बनाएँ|बनाना|बनाकर|दिखाओ|दिखा\\s*दो|दिखाइए|generate|create|draw|show)", RegexOption.IGNORE_CASE).containsMatchIn(text)
         if (drawNoun && drawVerb && text.length < 300 && !Regex("(कोड|auto_bot|\\.py|\\.kt)").containsMatchIn(text)) { runGenJob(text.trim().trimEnd('।', '.', '?', ' ')); return }   // 2.30.0: "एक car का चित्र बनाओ तो" works too
         // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
         val t0 = text.trim('।', '.', ' ', '?')
