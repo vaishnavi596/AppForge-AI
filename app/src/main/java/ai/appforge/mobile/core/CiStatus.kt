@@ -34,7 +34,18 @@ object CiStatus {
     }
 
     /** Blocking; run in a thread. */
+    @Volatile private var lastAt = 0L
+    @Volatile private var lastText = ""
+
+    /** 2.12.0: asked again within 45 s -> same answer, no new GitHub calls. */
     fun report(token: String): String {
+        if (lastText.isNotEmpty() && System.currentTimeMillis() - lastAt < 45_000L) return lastText
+        val r = reportRaw(token)
+        if (!r.startsWith("⚠")) { lastText = r; lastAt = System.currentTimeMillis() }
+        return r
+    }
+
+    private fun reportRaw(token: String): String {
         val sb = StringBuilder()
         for ((repo, name) in REPOS) {
             val (c, t) = get("https://api.github.com/repos/$repo/actions/runs?per_page=4", token)

@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.11.0"
+        const val VERSION = "2.12.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -706,7 +706,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 ans = compute()
             }
             val serious = codeQ || tvQ || ciQ
-            if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
+            if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 400) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
                 stage("NVIDIA • " + AiClient.nvModel.substringAfter('/') + " से कोड-मिलान (दूसरी जाँच)")
                 try {
                     val h2 = ArrayList(history)

@@ -125,12 +125,12 @@ object AiClient {
         history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
-        val body = JSONObject().put("model", nvModel.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 10000).put("temperature", 0.3)
+        val body = JSONObject().put("model", nvModel.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 3500).put("temperature", 0.3)
         val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 20000
-            conn.readTimeout = 240000
+            conn.readTimeout = 100000   // 2.12.0: was 4 minutes - a hung call now falls back to the other AI sooner
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             val k = cleanKey(apiKey)

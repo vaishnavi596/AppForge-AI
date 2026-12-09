@@ -15,10 +15,22 @@ class Notebook(private val prefs: SharedPreferences) {
 
     private val keep = 300
 
+    private var cacheRaw: String? = null
+    private var cacheList: List<Entry> = emptyList()
+
+    /** 2.12.0: the JSON is parsed only when the stored text changed (all() is called many times per question). */
     fun all(): MutableList<Entry> {
+        val raw = prefs.getString("notebook", "[]") ?: "[]"
+        if (raw == cacheRaw) return cacheList.toMutableList()
+        val parsed = parse(raw)
+        cacheRaw = raw; cacheList = parsed
+        return parsed.toMutableList()
+    }
+
+    private fun parse(raw: String): MutableList<Entry> {
         val out = mutableListOf<Entry>()
         try {
-            val arr = JSONArray(prefs.getString("notebook", "[]"))
+            val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 out.add(Entry(o.getString("q"), o.getString("a"), o.optLong("t"), o.optInt("s")))

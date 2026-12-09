@@ -10,7 +10,19 @@ object RepoReader {
     private val TEXT = listOf(".py", ".kt", ".java", ".yml", ".yaml", ".toml", ".md", ".gradle", ".kts", ".xml", ".sh")
     @Volatile var status = ""
 
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<Int, String>>>()
+
+    /** 2.12.0: the same GitHub page is not downloaded again for 5 minutes (it was re-read for every question). */
     private fun get(url: String, accept: String, token: String): Pair<Int, String> {
+        val key = accept + "|" + url
+        val hit = cache[key]
+        if (hit != null && System.currentTimeMillis() - hit.first < 300_000L) return hit.second
+        val r = getRaw(url, accept, token)
+        if (r.first == 200) cache[key] = Pair(System.currentTimeMillis(), r)
+        return r
+    }
+
+    private fun getRaw(url: String, accept: String, token: String): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
             c.connectTimeout = 15000; c.readTimeout = 30000
@@ -53,8 +65,10 @@ object RepoReader {
         }.take(3)
         val sb = StringBuilder("$repo का असली कोड (GitHub) — सिर्फ़ संदर्भ: पहले सवाल का सीधा जवाब दें; कोड सिर्फ़ तब इस्तेमाल करें जब सवाल उसी के बारे में हो। फ़ाइल सूची (केवल यही हैं): " +
             files.joinToString(" ") { it.first } + "\n")
-        for ((p, _) in ranked) {
-            val (c2, src) = get("https://api.github.com/repos/$repo/contents/$p", "application/vnd.github.raw", token)
+        val fetched = ranked.map { (p, _) -> p to java.util.concurrent.atomic.AtomicReference<Pair<Int, String>?>(null) }
+        fetched.map { (p, ref) -> Thread { ref.set(get("https://api.github.com/repos/$repo/contents/$p", "application/vnd.github.raw", token)) }.also { it.start() } }.forEach { it.join(35000) }   // 2.12.0: files download in parallel
+        for ((p, ref) in fetched) {
+            val (c2, src) = ref.get() ?: continue
             if (c2 != 200) continue
             val lines = src.lines()
             val hit = lines.indices.filter { i -> w.any { lines[i].lowercase().contains(it) } }.take(6)
