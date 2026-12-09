@@ -10,6 +10,7 @@ import kotlin.math.sqrt
  * A new question is first looked up here; a close match is answered without the internet or AI.
  */
 class Notebook(private val prefs: SharedPreferences) {
+    @Volatile var onChange: (() -> Unit)? = null
     data class Entry(val q: String, val a: String, val t: Long)
 
     private val keep = 300
@@ -31,12 +32,22 @@ class Notebook(private val prefs: SharedPreferences) {
         val arr = JSONArray()
         items.takeLast(keep).forEach { arr.put(JSONObject().put("q", it.q).put("a", it.a).put("t", it.t)) }
         prefs.edit().putString("notebook", arr.toString()).apply()
+        try { onChange?.invoke() } catch (e: Exception) { }
     }
 
     fun add(q: String, a: String) {
         val items = all().filter { it.q.trim() != q.trim() }.toMutableList()
         items.add(Entry(q.trim(), a.trim(), System.currentTimeMillis()))
         save(items)
+    }
+
+    /** Merge a backup: new questions are added, for a known question the newer entry wins. Returns how many were new. */
+    fun mergeFrom(other: List<Entry>): Int {
+        val cur = all().associateBy { it.q }.toMutableMap()
+        var added = 0
+        for (e in other) { val c = cur[e.q]; if (c == null) { added++; cur[e.q] = e } else if (e.t > c.t) cur[e.q] = e }
+        if (added > 0 || other.isNotEmpty()) { val cb = onChange; onChange = null; save(cur.values.sortedBy { it.t }); onChange = cb }
+        return added
     }
 
     fun remove(q: String) = save(all().filter { it.q != q })

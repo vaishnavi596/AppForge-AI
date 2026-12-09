@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.6.1"
+        const val VERSION = "2.7.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -50,7 +50,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
 
     private val prefs by lazy { getSharedPreferences("appforge_owner", Context.MODE_PRIVATE) }
     private val secrets by lazy { SecretBox(prefs) }
-    private val notebook by lazy { Notebook(prefs) }
+    private val notebook by lazy { Notebook(prefs).also { nb -> nb.onChange = { MemorySync.schedule({ secrets.get("github") ?: "" }, nb) } } }
     private lateinit var content: LinearLayout
 
     /** One chat line: role user/model, src = rules/memory/web/ai/info, q = the question it answers. */
@@ -87,6 +87,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "Voting King V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Voting King V3").apply()
         loadChat()
+        Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { } }.start()
         renderHome()
     }
 
@@ -230,7 +231,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             tile("🗨", "AI चैट", "हल-किताब → याद → नेट → AI") { renderChat() },
             tile("📋", "रिपोर्ट जाँच", "BOT KING रिपोर्ट चिपकाएँ") { renderReportCheck() }))
         content.addView(row(
-            tile("📒", "याद (नोटबुक)", "${notebook.all().size} सेव जवाब") { renderNotebook() },
+            tile("📒", "याद (नोटबुक)", "${notebook.all().size} सेव जवाब • ${MemorySync.status}") { renderNotebook() },
             tile("📁", "प्रोजेक्ट", "${projects().size} प्रोजेक्ट") { renderProjects() }))
         content.addView(row(
             tile("⚙", "AI सेटिंग", "चाबी • मॉडल • नेट") { renderAiSettings() },

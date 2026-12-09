@@ -1,0 +1,77 @@
+package ai.appforge.mobile.core
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** 2.7.0: the Notebook is backed up to a PRIVATE GitHub repo (memory/notebook.json) so an uninstall never loses it. */
+object MemorySync {
+    const val REPO = "vaishnavi596/4g-ai-memory"
+    private const val PATH = "memory/notebook.json"
+    private val SECRET = Regex("nvapi|AIza|github_pat|ghp_|[A-Za-z0-9_\\-]{32,}|\\d{10,}")
+    @Volatile var status = "बैकअप: अभी नहीं हुआ"
+    @Volatile private var pending = false
+
+    private fun call(method: String, url: String, tok: String, body: String? = null): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 30000
+            c.setRequestProperty("Accept", "application/vnd.github+json"); c.setRequestProperty("User-Agent", "AppForgeAI")
+            c.setRequestProperty("Authorization", "Bearer " + tok.filter { it.code in 33..126 })
+            if (body != null) { c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body.toByteArray()) } }
+            val code = c.responseCode
+            Pair(code, (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+        } catch (e: Exception) { Pair(-1, e.javaClass.simpleName) } finally { c.disconnect() }
+    }
+
+    private fun remote(tok: String): Triple<Int, String?, List<Notebook.Entry>> {
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$PATH", tok)
+        if (c != 200) return Triple(c, null, emptyList())
+        val o = JSONObject(t)
+        val raw = String(Base64.decode(o.getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)
+        val out = mutableListOf<Notebook.Entry>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) { val e = arr.getJSONObject(i); out.add(Notebook.Entry(e.getString("q"), e.getString("a"), e.optLong("t"))) }
+        } catch (e: Exception) { }
+        return Triple(200, o.optString("sha"), out)
+    }
+
+    /** Pull the backup and merge it into the Notebook (newer entry per question wins). Blocking. */
+    fun restore(tok: String, nb: Notebook): String {
+        if (tok.isBlank()) return "बैकअप: GitHub टोकन नहीं"
+        val (c, _, list) = remote(tok)
+        status = when (c) { 200 -> { val n = nb.mergeFrom(list); "बैकअप से $n नई बातें वापस आईं" }
+            404 -> "बैकअप: निजी रेपो 4g-ai-memory नहीं मिला (या टोकन को उसकी अनुमति नहीं)"
+            else -> "बैकअप: पढ़ नहीं सका (HTTP $c)" }
+        return status
+    }
+
+    /** Push the Notebook (keys/numbers filtered out). Blocking. */
+    fun backup(tok: String, nb: Notebook): String {
+        if (tok.isBlank()) return "बैकअप: GitHub टोकन नहीं"
+        val (c, sha, remoteList) = remote(tok)
+        if (c != 200 && c != 404) { status = "बैकअप: HTTP $c"; return status }
+        if (c == 200) nb.mergeFrom(remoteList)
+        val arr = JSONArray()
+        nb.all().filter { !SECRET.containsMatchIn(it.q + it.a) }.forEach { arr.put(JSONObject().put("q", it.q).put("a", it.a).put("t", it.t)) }
+        val body = JSONObject().put("message", "memory backup").put("content", Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (sha != null) body.put("sha", sha)
+        val (pc, _) = call("PUT", "https://api.github.com/repos/$REPO/contents/$PATH", tok, body.toString())
+        status = if (pc in 200..299) "बैकअप ✓ ${arr.length()} बातें" else if (pc == 404) "बैकअप: निजी रेपो 4g-ai-memory नहीं मिला" else "बैकअप: लिख नहीं सका (HTTP $pc)"
+        return status
+    }
+
+    /** Debounced background backup after the Notebook changed. */
+    fun schedule(tok: () -> String, nb: Notebook) {
+        if (pending) return
+        pending = true
+        Thread {
+            try { Thread.sleep(20000) } catch (e: Exception) { }
+            pending = false
+            try { backup(tok(), nb) } catch (e: Exception) { status = "बैकअप: " + e.javaClass.simpleName }
+        }.start()
+    }
+}
