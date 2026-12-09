@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.27.0"
+        const val VERSION = "2.28.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -72,6 +72,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private var busy = false
     private val voiceRequest = 41
     private val imgRequest = 42
+    @Volatile private var pendingImgSmall: String = ""   // 2.28.0: the same picture, small enough for NVIDIA's inline limit
     @Volatile private var pendingImg: String? = null   // 2.27.0: a picked picture (JPEG, base64) waiting for the question
     private val ui = Handler(Looper.getMainLooper())
     private var bkTimer: Runnable? = null
@@ -1017,6 +1018,16 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 val bmp = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp0, (bmp0.width * k).toInt(), (bmp0.height * k).toInt(), true) else bmp0
                 val bo = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, bo)
                 pendingImg = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP)
+                var side = 1500f; var q = 60; var small = ""
+                for (tries in 0 until 6) {   // NVIDIA takes an inline picture only up to about 180 KB of text: shrink until it fits
+                    val ks = side / maxOf(bmp0.width, bmp0.height)
+                    val b2 = if (ks < 1f) android.graphics.Bitmap.createScaledBitmap(bmp0, (bmp0.width * ks).toInt(), (bmp0.height * ks).toInt(), true) else bmp0
+                    val o2 = java.io.ByteArrayOutputStream(); b2.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, o2)
+                    small = android.util.Base64.encodeToString(o2.toByteArray(), android.util.Base64.NO_WRAP)
+                    if (small.length < 175000) break
+                    side *= 0.8f; q = maxOf(40, q - 5)
+                }
+                pendingImgSmall = if (small.length < 180000) small else ""
                 runOnUiThread { chatInput?.hint = "📎 तस्वीर जुड़ी है — सवाल लिखकर ➤ दबाएँ (खाली छोड़ें तो बस पढ़कर बताऊँगा)"; toast("तस्वीर जुड़ गई") }
             } catch (e: Throwable) { runOnUiThread { toast("तस्वीर पढ़ नहीं सका: " + e.javaClass.simpleName) } }
         }.start()
@@ -1024,20 +1035,34 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
 
     private fun runImageJob(text: String, img: String) {
         val key = secrets.get("gemini") ?: ""
-        if (key.isBlank()) { add(Msg("model", "तस्वीर पढ़ने के लिए Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        val nvKey = secrets.get("nvidia") ?: ""
+        if (key.isBlank() && nvKey.isBlank()) { add(Msg("model", "तस्वीर पढ़ने के लिए NVIDIA या Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        val small = pendingImgSmall
         busy = true
         startWork("🖼 तस्वीर: " + text.take(60))
-        stage("Gemini तस्वीर पढ़ रहा")
         val myGen = gen
+        val readPrompt = "यह एक स्क्रीनशॉट/तस्वीर है। (1) इसमें जो भी लिखा है (एरर, संदेश, कोड, आँकड़े) ज्यों का त्यों उतारो। (2) फिर 3-4 पंक्तियों में सरल हिंदी में बताओ कि तस्वीर में क्या दिख रहा है और कुछ गड़बड़ दिखे तो क्या।"
         Thread {
-            val r = try { AiClient.geminiVision(key, img, "यह एक स्क्रीनशॉट/तस्वीर है। (1) इसमें जो भी लिखा है (एरर, संदेश, कोड, आँकड़े) ज्यों का त्यों उतारो। (2) फिर 3-4 पंक्तियों में सरल हिंदी में बताओ कि तस्वीर में क्या दिख रहा है और कुछ गड़बड़ दिखे तो क्या।") } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+            var txt: String? = null; var who = ""; var err = ""
+            if (nvKey.isNotBlank() && small.isNotBlank()) {   // 2.28.0: NVIDIA first (no daily limit), Gemini only when NVIDIA cannot
+                runOnUiThread { stage("NVIDIA तस्वीर पढ़ रहा") }
+                val (t, m) = try { AiClient.nvidiaVision(nvKey, small, readPrompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+                if (t != null) { txt = t; who = "NVIDIA " + m } else err = "NVIDIA: " + m
+            }
+            if (txt == null && key.isNotBlank()) {
+                runOnUiThread { stage("Gemini तस्वीर पढ़ रहा" + (if (err.isNotEmpty()) " (" + err.take(50) + ")" else "")) }
+                val r = try { AiClient.geminiVision(key, img, readPrompt) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                if (r.error == null && r.text.isNotBlank()) { txt = r.text; who = "Gemini" } else err += " • Gemini: " + (r.error ?: "ख़ाली")
+            }
+            val out = txt; val by = who; val why = err
             runOnUiThread {
                 if (myGen != gen) return@runOnUiThread
                 busy = false
-                if (r.error != null || r.text.isBlank()) { add(Msg("model", "⚠ तस्वीर नहीं पढ़ी जा सकी: " + (r.error ?: "ख़ाली जवाब"), "info")); finishWork(false); return@runOnUiThread }
-                add(Msg("model", "🖼 तस्वीर से पढ़ा:\n" + r.text.trim(), "info"))
+                if (out == null) { add(Msg("model", "⚠ तस्वीर नहीं पढ़ी जा सकी: $why", "info")); finishWork(false); return@runOnUiThread }
+                usedSource = "तस्वीर: $by"
+                add(Msg("model", "🖼 तस्वीर से पढ़ा ($by):\n" + out.trim(), "info"))
                 finishWork(true)
-                if (text.isNotBlank()) askAi(text + "\n\n[ऐप ने तस्वीर/स्क्रीनशॉट से यह पाठ पढ़ा, इसी के आधार पर जवाब दें]\n" + r.text.trim().take(3500))
+                if (text.isNotBlank()) askAi(text + "\n\n[ऐप ने तस्वीर/स्क्रीनशॉट से यह पाठ पढ़ा, इसी के आधार पर जवाब दें]\n" + out.trim().take(3500))
             }
         }.start()
     }

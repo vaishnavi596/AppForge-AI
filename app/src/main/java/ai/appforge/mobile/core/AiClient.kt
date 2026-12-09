@@ -283,8 +283,50 @@ object AiClient {
             val ids = HashSet<String>()
             for (i in 0 until data.length()) ids.add(data.getJSONObject(i).optString("id"))
             NV_CHOICES.forEach { if (it in ids) nvGone.remove(it) else nvGone.add(it) }
+            nvAllIds = ids
         } catch (e: Exception) {
         } finally { c.disconnect() }
+    }
+
+    /** 2.28.0: every model id this NVIDIA key can see (filled by nvidiaCheckAvailable) - used to find picture-reading models. */
+    @Volatile var nvAllIds: Set<String> = emptySet()
+
+    private val VISION_KNOWN = listOf("meta/llama-3.2-90b-vision-instruct", "nvidia/llama-3.1-nemotron-nano-vl-8b-v1", "nvidia/nemotron-nano-12b-v2-vl",
+        "meta/llama-3.2-11b-vision-instruct", "microsoft/phi-3.5-vision-instruct", "meta/llama-4-maverick-17b-128e-instruct", "meta/llama-4-scout-17b-16e-instruct")
+
+    fun nvVisionLane(): List<String> {
+        val ids = nvAllIds
+        val found = ids.filter { Regex("vision|[-_]vl[-_]|[-_]vl$|vlm|pixtral|llava|neva|paligemma", RegexOption.IGNORE_CASE).containsMatchIn(it) && !it.contains("guard", true) && it !in VISION_KNOWN }
+        val known = if (ids.isEmpty()) VISION_KNOWN else VISION_KNOWN.filter { it in ids }
+        return (known + found).filter { it !in nvGone }.take(5)
+    }
+
+    /** 2.28.0: NVIDIA reads a picture (no daily limit like Gemini's). The small JPEG must stay under ~180 KB as text. Returns (text, model) or (null, error). */
+    fun nvidiaVision(nvKey: String, smallB64: String, prompt: String): Pair<String?, String> {
+        val k = cleanKey(nvKey)
+        if (k.length < 20) return Pair(null, "NVIDIA चाबी नहीं")
+        val lane = nvVisionLane()
+        if (lane.isEmpty()) return Pair(null, "इस चाबी पर तस्वीर पढ़ने वाला कोई NVIDIA मॉडल नहीं मिला")
+        var lastErr = ""
+        for (m in lane) {
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$smallB64")))
+            val body = JSONObject().put("model", m).put("max_tokens", 1500).put("temperature", 0.1).put("stream", false)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 120000; conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8"); conn.setRequestProperty("Authorization", "Bearer $k")
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) { lastErr = m.substringAfter('/') + ": HTTP $code"; if (code == 404 || code == 410) nvGone.add(m); continue }
+                val txt = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "")?.trim() ?: ""
+                if (txt.length > 15) return Pair(txt, m.substringAfter('/'))
+                lastErr = m.substringAfter('/') + ": ख़ाली जवाब"
+            } catch (e: Exception) { lastErr = m.substringAfter('/') + ": " + e.javaClass.simpleName } finally { conn.disconnect() }
+        }
+        return Pair(null, lastErr)
     }
 
     class NvRun(val model: String, val sec: Double, val answer: AiAnswer)
