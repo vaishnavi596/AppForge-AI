@@ -39,6 +39,20 @@ object MemorySync {
         return Triple(200, o.optString("sha"), out)
     }
 
+    /** One-shot test with exact HTTP codes for each step (shown in the Notebook screen). Blocking. */
+    fun diagnose(tok: String, nb: Notebook): String {
+        if (tok.isBlank()) return "GitHub टोकन ऐप में सेव नहीं है (AI सेटिंग → GitHub टोकन)"
+        val (uc, ut) = call("GET", "https://api.github.com/user", tok)
+        val who = if (uc == 200) try { JSONObject(ut).optString("login") } catch (e: Exception) { "?" } else "?"
+        val (rc, _) = call("GET", "https://api.github.com/repos/$REPO", tok)
+        val (fc, _) = call("GET", "https://api.github.com/repos/$REPO/contents/$PATH", tok)
+        val sb = StringBuilder("जाँच: टोकन-खाता HTTP $uc ($who) • रेपो HTTP $rc • फ़ाइल HTTP $fc")
+        if (uc == 401) sb.append("\n→ ऐप की टोकन गलत/पुरानी है (नई बनाई या Regenerate की हो तो AI सेटिंग में नई चिपकाएँ)")
+        else if (rc == 404) sb.append("\n→ ऐप की टोकन को रेपो 4g-ai-memory की अनुमति नहीं (शायद पुरानी टोकन है; AI सेटिंग में वही टोकन चिपकाएँ जिसमें यह रेपो जुड़ा है)")
+        else if (rc == 200) sb.append("\n→ " + backup(tok, nb))
+        return sb.toString()
+    }
+
     /** Pull the backup and merge it into the Notebook (newer entry per question wins). Blocking. */
     fun restore(tok: String, nb: Notebook): String {
         if (tok.isBlank()) return "बैकअप: GitHub टोकन नहीं"

@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.7.1"
+        const val VERSION = "2.7.2"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -626,6 +626,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private fun renderNotebook() {
         base("याद (नोटबुक)", "AI/नेट के अच्छे जवाब '📌 याद रखो' से यहाँ आते हैं; अगली बार ऐप पहले यहीं ढूँढता है", "notebook")
         content.addView(row(action("+ खुद जोड़ें", true) { addNoteDialog() }, action("← होम") { renderHome() }))
+        val bk = label("बैकअप: " + MemorySync.status, 12f, MUTED)
+        content.addView(bk)
+        content.addView(action("☁ अभी बैकअप जाँचें/करें") {
+            bk.text = "जाँच चल रही है…"
+            Thread { val r = try { MemorySync.diagnose(secrets.get("github") ?: "", notebook) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
+                runOnUiThread { bk.text = r } }.start()
+        })
         val items = notebook.all().reversed()
         if (items.isEmpty()) content.addView(label("अभी कुछ सेव नहीं है।", 13f, MUTED))
         items.forEach { e ->
