@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.12.1"
+        const val VERSION = "2.13.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -627,7 +627,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
         var codeRead = false
         val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
-        val ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल|एरर|\\berror\\b|फेल|\\bfail|बिल्ड|\\bbuild\\b|ऐप बदलो|सुधार|कमी|दिक्कत", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val memQ = Regex("मेमोरी|याद|नोटबुक|बैकअप|memory", RegexOption.IGNORE_CASE).containsMatchIn(question)
         if (memQ) history.add(history.size - 1, ChatTurn("user", "ऐप की अपनी याद (असली, अभी की): नोटबुक में ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी GitHub रेपो ${MemorySync.REPO} में होता है" + (if (review.lastList().isNotEmpty()) " • ऐप की ताज़ा सुधार-सूची:\n" + review.lastList() else "") + "\nइसी के आधार पर जवाब दो; यह मत कहना कि याद/मेमोरी नहीं है।"))
         stage("स्रोत पढ़ रहा (याद / GitHub / कोड)")
@@ -704,6 +704,23 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 try { Thread.sleep(wait * 1000L) } catch (e: Exception) { }
                 stage("फिर कोशिश " + tries + "/5")
                 ans = compute()
+            }
+            if (ans.error == null && Notebook.isDenial(ans.text)) {   // 2.13.0: the AI said "I have no access / paste it" -> the APP reads everything itself and asks again, with the real data
+                stage("AI ने 'एक्सेस नहीं' कहा — ऐप खुद GitHub/याद/सर्वर पढ़कर दोबारा पूछ रहा")
+                try {
+                    val tok = secrets.get("github") ?: ""
+                    val ci = try { CiStatus.report(tok) } catch (e: Exception) { "CI नहीं मिला" }
+                    val own = RepoReader.read("vaishnavi596/AppForge-AI", question + " workflow ci", tok)
+                    val bk = RepoReader.read("vaishnavi596/volume-king", question + " workflow ci", tok)
+                    val mem = "ऐप की याद: ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी रेपो ${MemorySync.REPO}" + (if (review.lastList().isNotEmpty()) "\nसुधार-सूची:\n" + review.lastList() else "")
+                    val bkc = try { botKingContext() } catch (e: Exception) { "" }
+                    history.add(history.size - 1, ChatTurn("user", "ऐप ने अभी खुद ये असली जानकारी पढ़ी है (इसलिए 'एक्सेस नहीं है / पेस्ट करो' मत कहना — इसी के आधार पर सीधा जवाब या हल दो; जो इसमें नहीं है उसे 'इसमें नहीं मिला' कहो):\nGITHUB CI:\n" + ci + "\n\n" + mem + (if (bkc.isNotEmpty()) "\n\nBOT KING निगरानी:\n" + bkc else "") + "\n\n" + own.take(9000) + "\n\n" + bk.take(9000)))
+                    codeRead = true
+                    val again = compute()
+                    if (again.error == null && !Notebook.isDenial(again.text)) ans = AiAnswer(again.text + "\n\n(✔ पहले AI ने 'एक्सेस नहीं' कहा था; ऐप ने खुद पढ़कर दोबारा पूछा)", again.sources)
+                    else if (again.error == null) ans = AiAnswer("ऐप ने GitHub, याद और सर्वर खुद पढ़ लिए, पर AI फिर भी बिना पढ़े जवाब दे रहा है। इसलिए सीधा असली डेटा:\n\n" + ci + "\n\n" + mem, ans.sources)
+                } catch (e: Exception) {
+                }
             }
             val serious = codeQ || tvQ || ciQ
             if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 400) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
