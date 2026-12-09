@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.10.1"
+        const val VERSION = "2.11.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -342,54 +342,93 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }.start()
     }
 
-    // ---- 2.10.0: live work-status strip (spinner + stage + seconds + stall warning), pending-question resume, auto retry on lost network ----
+    // ---- 2.10.0/2.11.0: live work status INSIDE the chat (under the question, above the answer): spinner, who is being asked (net / Gemini / NVIDIA + model), seconds per step, stall warning ----
     @Volatile private var gen = 0
     @Volatile private var stageText = ""
     @Volatile private var stageSince = 0L
     @Volatile private var workStart = 0L
+    @Volatile private var usedSource = ""
+    private val steps = java.util.Collections.synchronizedList(ArrayList<Pair<String, Long>>())
     private var statusRow: LinearLayout? = null
     private var statusLine: TextView? = null
+    private var stepsLine: TextView? = null
     private var statusSpin: ProgressBar? = null
     private var statusRetry: Button? = null
+    private var chatSpacer: View? = null
+    private var lastUserView: View? = null
     private var tickOn = false
     private var pendingQuestion = ""
 
-    private fun stage(t: String) { stageText = t; stageSince = System.currentTimeMillis() }
+    private fun stage(t: String) {
+        val now = System.currentTimeMillis()
+        if (stageText.isNotEmpty() && stageText != t) steps.add(Pair(stageText, now - stageSince))
+        stageText = t; stageSince = now
+    }
 
-    private fun buildStatusStrip(): LinearLayout {
+    private fun stepsText(): String = synchronized(steps) { steps.takeLast(5).joinToString("  ›  ") { "✓ " + it.first + " " + (it.second / 100) / 10.0 + "s" } }
+
+    private fun insertInChat(v: View) {
+        val box = chatBox ?: return
+        val sp = chatSpacer
+        val idx = if (sp != null && sp.parent === box) box.indexOfChild(sp) else -1
+        if (idx >= 0) box.addView(v, idx) else box.addView(v)
+    }
+
+    private fun scrollQuestionToTop() {
+        val sc = chatScroll ?: return
+        val v = lastUserView ?: return
+        sc.postDelayed({ try { sc.smoothScrollTo(0, maxOf(0, v.top - dp(4))) } catch (e: Exception) { } }, 120)
+    }
+
+    private fun makeStatusStrip(): LinearLayout {
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.background = rounded(PANEL, GOLD, 10)
+        col.setPadding(dp(10), dp(6), dp(10), dp(6))
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.setMargins(dp(0), dp(4), dp(24), dp(4))
+        col.layoutParams = lp
         val r = LinearLayout(this)
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(dp(10), dp(4), dp(10), dp(4))
-        r.setBackgroundColor(PANEL)
         val sp = ProgressBar(this)
-        sp.layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
-        val tv = label("", 12f, MUTED)
+        sp.layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+        val tv = label("", 12f, GOLD, true)
         tv.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        tv.setPadding(dp(8), 0, 0, 0)
         val rb = action("↻ फिर कोशिश") { if (pendingQuestion.isNotEmpty()) { busy = false; askAi(pendingQuestion) } }
         rb.visibility = View.GONE
         r.addView(sp); r.addView(tv); r.addView(rb)
-        r.visibility = View.GONE
-        statusRow = r; statusLine = tv; statusSpin = sp; statusRetry = rb
-        return r
+        val st = label("", 11f, MUTED)
+        col.addView(r); col.addView(st)
+        statusRow = col; statusLine = tv; stepsLine = st; statusSpin = sp; statusRetry = rb
+        return col
     }
 
     private fun startWork(q: String) {
         pendingQuestion = q
         prefs.edit().putString("pending_q", q).putLong("pending_at", System.currentTimeMillis()).apply()
-        workStart = System.currentTimeMillis(); stage("सवाल भेजा")
-        statusRow?.visibility = View.VISIBLE; statusSpin?.visibility = View.VISIBLE; statusRetry?.visibility = View.GONE
-        if (!tickOn) { tickOn = true; ui.post(tick) }
+        if (!tickOn) {
+            workStart = System.currentTimeMillis(); stageText = ""; stageSince = workStart; usedSource = ""; steps.clear()
+            val strip = makeStatusStrip()
+            insertInChat(strip)
+            scrollQuestionToTop()
+            tickOn = true; ui.post(tick)
+        }
+        stage("सवाल भेजा")
     }
 
     private fun finishWork(ok: Boolean) {
         prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
+        if (!tickOn) return
+        stage("")   // closes the last step
         tickOn = false
-        val sec = (System.currentTimeMillis() - workStart) / 1000
+        val sec = (System.currentTimeMillis() - workStart) / 1000.0
         statusSpin?.visibility = View.GONE; statusRetry?.visibility = View.GONE
         statusLine?.setTextColor(if (ok) GREEN else RED)
-        statusLine?.text = (if (ok) "✔ पूरा • " else "⚠ रुका • ") + sec + " सेकंड"
-        statusRow?.visibility = View.VISIBLE
+        statusLine?.setPadding(0, 0, 0, 0)
+        statusLine?.text = (if (ok) "✔ पूरा • " else "⚠ रुका • ") + (Math.round(sec * 10) / 10.0) + " सेकंड" + (if (usedSource.isNotEmpty()) " • " + usedSource else "")
+        stepsLine?.text = stepsText()
     }
 
     private val tick: Runnable = object : Runnable {
@@ -400,7 +439,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             val stuck = (now - stageSince) / 1000
             val warn = stuck >= 45
             statusLine?.setTextColor(if (warn) RED else GOLD)
-            statusLine?.text = (if (warn) "⚠ अटका लगता है: " else "⏳ ") + stageText + " • चरण " + stuck + " सेकंड • कुल " + total + " सेकंड"
+            statusLine?.text = (if (warn) "⚠ अटका लगता है: " else "") + stageText + " • " + stuck + " से • कुल " + total + " से"
+            stepsLine?.text = stepsText()
             statusRetry?.visibility = if (warn) View.VISIBLE else View.GONE
             ui.postDelayed(this, 1000)
         }
@@ -425,12 +465,16 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 renderChat()
             }))
         root.addView(top)
-        root.addView(buildStatusStrip())
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(10), dp(6), dp(10), dp(6))
         if (chat.isEmpty()) box.addView(label("कुछ भी पूछें, या BOT KING की रिपोर्ट चिपकाएँ — पहले ऐप खुद हल ढूँढेगा।", 13f, MUTED))
-        chat.forEach { box.addView(bubble(it)) }
+        lastUserView = null
+        chat.forEach { val v = bubble(it); if (it.role == "user") lastUserView = v; box.addView(v) }
+        val spacer = View(this)
+        spacer.layoutParams = LinearLayout.LayoutParams(1, dp(460))
+        box.addView(spacer)
+        chatSpacer = spacer
         val scroll = ScrollView(this)
         scroll.addView(box)
         scroll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -447,8 +491,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         chatInput = input
         fitInsets(root)
         setContentView(root)
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
-        if (busy) { statusRow?.visibility = View.VISIBLE; if (!tickOn) { tickOn = true; ui.post(tick) } }   // work still running: show the strip again
+        if (busy && tickOn) { insertInChat(makeStatusStrip()); ui.post(tick) }   // work still running: show the strip again
+        scrollQuestionToTop()
         else {   // 2.10.0: an unfinished question (app was closed / killed / net lost) is picked up again, at most twice
             val pq = prefs.getString("pending_q", "") ?: ""
             val pn = prefs.getInt("pending_n", 0)
@@ -463,8 +507,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private fun add(m: Msg) {
         chat.add(m)
         saveChat()
-        chatBox?.addView(bubble(m))
-        chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
+        val v = bubble(m)
+        if (m.role == "user") lastUserView = v
+        insertInChat(v)
+        if (m.role == "user") scrollQuestionToTop()
     }
 
     private fun send() {
@@ -528,20 +574,21 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
         // 3. free web look-up, then 4. AI
         busy = true
-        val waiting = label("🌐 नेट पर ढूँढ रहा हूँ…", 12f, MUTED)
-        chatBox?.addView(waiting)
+        startWork(text)
+        stage("मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)")
         val useWeb = prefs.getBoolean("free_web", true)
         Thread {
             val hit = if (useWeb) WebLookup.lookup(text) else null
             runOnUiThread {
-                chatBox?.removeView(waiting)
                 busy = false
                 if (hit != null) {
+                    usedSource = "नेट: " + hit.title.take(30); finishWork(true)
                     val src = if (hit.url.isNotEmpty()) "\n\nस्रोत: " + hit.title + " — " + hit.url else ""
                     add(Msg("model", hit.text + src, "web", text))
                 } else if (prefs.getBoolean("auto_ai", true)) {
                     askAi(text)
                 } else {
+                    finishWork(false)
                     add(Msg("model", "हल-किताब, याद और नेट में सीधा जवाब नहीं मिला।", "info", text))
                 }
             }
@@ -557,7 +604,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             return
         }
         busy = true
-        val waiting = label("🤖 AI सोच रहा है…", 12f, MUTED)
+        val waiting = View(this)
         startWork(question)
         val myGen = ++gen
         chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
@@ -588,6 +635,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             if (ciQ) {   // 2.9.1: GitHub questions get the REAL CI status + workflow files, so the AI never says "I cannot see GitHub"
                 try {
                     val tok = secrets.get("github") ?: ""
+                    stage("GitHub से CI और फ़ाइलें पढ़ रहा")
                     val ci = try { CiStatus.report(tok) } catch (e: Exception) { "CI नहीं मिला" }
                     history.add(history.size - 1, ChatTurn("user", "GitHub की असली जानकारी (ऐप ने अभी GitHub से पढ़ी — इसलिए यह मत कहना कि GitHub नहीं देख सकते; इसी पर जवाब दो):\n" + ci))
                     val repo = if (Regex("बॉट|बोट|bot|king|किंग|volume|वॉल्यूम|सर्वर", RegexOption.IGNORE_CASE).containsMatchIn(question)) "vaishnavi596/volume-king" else if (tvQ) RepoReader.TV else "vaishnavi596/AppForge-AI"
@@ -596,7 +644,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 } catch (e: Exception) {
                 }
             }
-            if (tvQ) {   // 2.6.1: the TV hub app's own repo
+            if (tvQ) {   stage("TV ऐप का कोड (GitHub) पढ़ रहा")   // 2.6.1: the TV hub app's own repo
                 try {
                     val code = RepoReader.read(RepoReader.TV, question, secrets.get("github") ?: "")
                     if (code.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", code)); codeRead = true }
@@ -605,7 +653,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 } catch (e: Exception) {
                 }
             }
-            if (codeQ) {   // 2.3: read the real BOT KING code that the question is about
+            if (codeQ) {   stage("BOT KING का कोड (GitHub) पढ़ रहा")   // 2.3: read the real BOT KING code that the question is about
                 try {
                     val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
                     if (code.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", code)); codeRead = true }
@@ -617,16 +665,19 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 }
             }
             fun viaNv(): AiAnswer {
+                stage("NVIDIA • " + AiClient.nvModel.substringAfter('/') + " से पूछ रहा")
                 val r = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history)
                 bump(if (r.error == null) "nv_ok" else "nv_err")
+                if (r.error == null) usedSource = "NVIDIA " + AiClient.nvModel.substringAfter('/')
                 return r
             }
             fun viaGem(): AiAnswer {
+                stage("Gemini • " + model + (if (web) " + Google खोज" else "") + " से पूछ रहा")
                 val r = AiClient.ask(key, model, history, web)
                 bump(if (r.error == null) "gemini_ok" else "gemini_err")
+                if (r.error == null) usedSource = "Gemini " + model
                 return r
             }
-            stage("AI जवाब लिख रहा")
             fun compute(): AiAnswer {
             var ans: AiAnswer
             if (nvPrimary) {
@@ -656,7 +707,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             }
             val serious = codeQ || tvQ || ciQ
             if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
-                stage("कोड से मिलान (दूसरी जाँच)")
+                stage("NVIDIA • " + AiClient.nvModel.substringAfter('/') + " से कोड-मिलान (दूसरी जाँच)")
                 try {
                     val h2 = ArrayList(history)
                     h2.add(ChatTurn("model", ans.text))
