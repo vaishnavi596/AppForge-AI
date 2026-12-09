@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.28.0"
+        const val VERSION = "2.29.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -652,7 +652,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             return
         }
         add(Msg("user", text))
-        val gm = Regex("^\\s*(तस्वीर|चित्र|फोटो|फ़ोटो|image|picture)\\s*(बनाओ|बना दो|बनाइए|बनाएँ|generate)\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
+        val gm = Regex("^\\s*(?:एक|मेरे लिए|मुझे)?\\s*(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture)\\s*(बनाओ|बना दो|बना दीजिए|बनाइए|बनाएँ|बनाना|generate|create)\\s*[:：,-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
         if (gm != null) { runGenJob(gm.groupValues[3].trim()); return }
         // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
         val t0 = text.trim('।', '.', ' ', '?')
@@ -1069,13 +1069,20 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
 
     private fun runGenJob(prompt: String) {
         val key = secrets.get("gemini") ?: ""
-        if (key.isBlank()) { add(Msg("model", "चित्र बनाने के लिए Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        val nvKey = secrets.get("nvidia") ?: ""
+        if (key.isBlank() && nvKey.isBlank()) { add(Msg("model", "चित्र बनाने के लिए NVIDIA या Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
         busy = true
         startWork("🎨 चित्र: " + prompt.take(60))
-        stage("Gemini चित्र बना रहा")
+        stage("NVIDIA चित्र बना रहा")
         val myGen = gen
         Thread {
-            val (bytes, info) = try { AiClient.geminiImage(key, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+            var res: Pair<ByteArray?, String> = Pair(null, "")
+            if (nvKey.isNotBlank()) res = try { AiClient.nvidiaImage(nvKey, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }   // 2.29.0: NVIDIA first, Gemini only as backup
+            if (res.first == null && key.isNotBlank()) {
+                runOnUiThread { stage("Gemini चित्र बना रहा" + (if (res.second.isNotEmpty()) " (NVIDIA: " + res.second.take(40) + ")" else "")) }
+                res = try { AiClient.geminiImage(key, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+            }
+            val (bytes, info) = res
             runOnUiThread {
                 if (myGen != gen) return@runOnUiThread
                 busy = false

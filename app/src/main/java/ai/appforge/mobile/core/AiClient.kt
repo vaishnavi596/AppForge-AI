@@ -62,6 +62,31 @@ object AiClient {
         } catch (e: Exception) { AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
+    /** 2.29.0: NVIDIA draws a picture (FLUX / Stable Diffusion hosted endpoints), no daily limit like Gemini's. Returns (bytes, ext) or (null, error). */
+    fun nvidiaImage(nvKey: String, prompt: String): Pair<ByteArray?, String> {
+        val k = cleanKey(nvKey)
+        if (k.length < 20) return Pair(null, "NVIDIA चाबी नहीं")
+        var last = ""
+        for (m in listOf("black-forest-labs/flux.1-schnell", "stabilityai/stable-diffusion-3-medium")) {
+            val body = JSONObject().put("prompt", prompt).put("seed", 0)
+            if (m.contains("flux")) body.put("width", 1024).put("height", 1024).put("steps", 4) else body.put("aspect_ratio", "1:1").put("cfg_scale", 5).put("steps", 28)
+            val conn = URL("https://ai.api.nvidia.com/v1/genai/$m").openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 150000; conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json"); conn.setRequestProperty("Accept", "application/json"); conn.setRequestProperty("Authorization", "Bearer $k")
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) { last = m.substringAfter('/') + ": HTTP $code"; continue }
+                val j = JSONObject(raw)
+                val b64 = j.optJSONArray("artifacts")?.optJSONObject(0)?.optString("base64") ?: j.optString("image")
+                if (b64.length > 100) return Pair(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "jpg")
+                last = m.substringAfter('/') + ": चित्र ख़ाली"
+            } catch (e: Exception) { last = m.substringAfter('/') + ": " + e.javaClass.simpleName } finally { conn.disconnect() }
+        }
+        return Pair(null, last)
+    }
+
     /** 2.27.0: Gemini draws a picture. Returns (image bytes, extension) or (null, error text). */
     fun geminiImage(apiKey: String, prompt: String): Pair<ByteArray?, String> {
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
