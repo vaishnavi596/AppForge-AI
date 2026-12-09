@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.16.0"
+        const val VERSION = "2.17.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -96,6 +96,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Voting King V3").apply()
         AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
         AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
+        RepoTools.extra = RepoTools.parseExtra(prefs.getString("extra_repos", "") ?: "")
         try { val j = org.json.JSONObject(prefs.getString("nv_speed", "{}") ?: "{}"); AiClient.nvSpeed = j.keys().asSequence().associateWith { j.getDouble(it) } } catch (e: Exception) { }
         loadChat()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
@@ -746,6 +747,16 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             fun viaNv(): AiAnswer {
                 val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
                 stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
+                val ghTok = secrets.get("github") ?: ""
+                if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
+                    stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
+                    val ar = Agent.runLane(nvKey, history, ghTok) { m -> runOnUiThread { stage(m) } }
+                    if (ar.error == null) {
+                        bump("nv_ok"); usedSource = "NVIDIA " + ar.model.substringAfter('/') + " (टूल)"
+                        return AiAnswer(ar.text + "\n\n📚 " + ar.coverage, emptyList())
+                    }
+                    stage("टूल-रास्ता नहीं चला (" + ar.error.take(40) + ") — पुराना रास्ता")
+                }
                 AiClient.nvNote = { m -> runOnUiThread { stage(m) } }
                 val r = try { if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history, fastOk) } finally { AiClient.nvNote = null }
                 bump(if (r.error == null) "nv_ok" else "nv_err")
@@ -1007,6 +1018,19 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                     speedOut.text = runs.joinToString("\n") { (if (it.answer.error == null) "✓ " else "✗ ") + it.model.substringAfter('/') + " — " + String.format("%.1f", it.sec) + " से" + (if (it.answer.error != null) " (" + it.answer.error.take(50) + ")" else "") } + "\nतेज़ लेन अब: " + AiClient.nvFastLane().joinToString(" → ") { it.substringAfter('/') }
                 }
             }.start()
+        })
+        content.addView(check("agent_on", "कोड/CI/ऐप के सवाल पर AI ख़ुद फ़ाइलें पढ़े (टूल-रास्ता; टोकन फ़ोन में ही रहता है, AI सिर्फ़ पढ़ा हुआ हिस्सा देखता है)", true))
+        content.addView(label("AI जो ऐप पढ़ सकता है: " + RepoTools.repos().joinToString(" • ") { it.name } + "  — नया ऐप जोड़ने के लिए हर लाइन में: नाम=owner/repo@शाखा", 12f, MUTED))
+        val repoField = field("जोड़े गए ऐप (जैसे: मेरा ऐप=vaishnavi596/my-app@main)")
+        repoField.setText(prefs.getString("extra_repos", "") ?: "")
+        content.addView(repoField)
+        content.addView(action("➕ ऐप-सूची सेव करें") {
+            val txt = repoField.text.toString().trim()
+            val parsed = RepoTools.parseExtra(txt)
+            prefs.edit().putString("extra_repos", txt).apply()
+            RepoTools.extra = parsed
+            toast(parsed.size.toString() + " ऐप जुड़े • AI अब इन्हें भी पढ़ सकता है")
+            renderAiSettings()
         })
         content.addView(check("primary_nv", "NVIDIA मुख्य AI (Gemini सिर्फ़ बैकअप और आज की ताज़ा जानकारी के लिए)", true))
         content.addView(check("learn", "ऐप हमारी बातचीत से सीखकर याद बनाए (हर जवाब के बाद छोटा सीखना)", true))

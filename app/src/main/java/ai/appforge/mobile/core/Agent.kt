@@ -1,0 +1,93 @@
+package ai.appforge.mobile.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** 2.17.0: one AI + read-only repo tools in a loop (the AI asks, the app fetches on the phone, the AI continues).
+ *  Provider-agnostic: NVIDIA models are one Provider; a Claude/other provider is one more small class with the same step(). */
+object Agent {
+    class ToolCall(val id: String, val name: String, val args: String)
+    class Turn(val text: String, val calls: List<ToolCall>, val raw: JSONObject?, val error: String?)
+    class Result(val text: String, val coverage: String, val error: String?, val model: String)
+
+    interface Provider {
+        val label: String
+        /** msgs are OpenAI-style (user / assistant / tool). tools empty = final answer round. */
+        fun step(system: String, msgs: JSONArray, tools: JSONArray): Turn
+    }
+
+    class NvidiaProvider(private val key: String, private val model: String) : Provider {
+        override val label: String get() = model.substringAfter('/')
+        override fun step(system: String, msgs: JSONArray, tools: JSONArray): Turn {
+            val all = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+            for (i in 0 until msgs.length()) all.put(msgs.get(i))
+            val body = JSONObject().put("model", model).put("messages", all).put("max_tokens", 3500).put("temperature", 0.2)
+            if (tools.length() > 0) body.put("tools", tools).put("tool_choice", "auto")
+            val k = AiClient.cleanKey(key)
+            if (k.length < 20) return Turn("", emptyList(), null, "NVIDIA चाबी ख़ाली या अधूरी (चाबी)")
+            val conn = URL(AiClient.NVIDIA_URL).openConnection() as HttpURLConnection
+            return try {
+                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 100000; conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setRequestProperty("Authorization", "Bearer $k")
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) return Turn("", emptyList(), null, "HTTP $code " + raw.take(100))
+                val msg = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return Turn("", emptyList(), null, "ख़ाली जवाब")
+                val tc = msg.optJSONArray("tool_calls")
+                val calls = ArrayList<ToolCall>()
+                if (tc != null) for (i in 0 until tc.length()) {
+                    val f = tc.getJSONObject(i).optJSONObject("function") ?: continue
+                    calls.add(ToolCall(tc.getJSONObject(i).optString("id", "call$i"), f.optString("name"), f.optString("arguments", "{}")))
+                }
+                Turn(msg.optString("content", "").let { if (it == "null") "" else it }.trim(), calls, msg, null)
+            } catch (e: Exception) {
+                Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName)
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी इंजीनियर-सहायक। मालिक के ऐप/रेपो (4G AI, TV, BOT KING, और जोड़े गए) कोड आप टूल्स से ख़ुद पढ़ सकते हैं। " +
+        "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
+        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 8 बार टूल चलाएँ, फिर जवाब दें। (6) आप सिर्फ़ पढ़ सकते हैं; बदलाव का काम 'ऐप बदलो' रास्ते से होता है।"
+
+    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 8): Result {
+        RepoTools.resetCoverage()
+        val msgs = JSONArray()
+        history.takeLast(10).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(9000))) }
+        for (round in 1..(maxRounds + 1)) {
+            val finalRound = round > maxRounds
+            val turn = p.step(SYSTEM, msgs, if (finalRound) JSONArray() else RepoTools.schema())
+            if (turn.error != null) return Result("", RepoTools.coverage(), turn.error, p.label)
+            if (turn.calls.isEmpty()) {
+                if (turn.text.isBlank()) return Result("", RepoTools.coverage(), "AI ने ख़ाली जवाब दिया", p.label)
+                return Result(turn.text, RepoTools.coverage(), null, p.label)
+            }
+            msgs.put(turn.raw ?: JSONObject().put("role", "assistant").put("content", turn.text))
+            for (c in turn.calls) {
+                val args = try { JSONObject(if (c.args.isBlank()) "{}" else c.args) } catch (e: Exception) { JSONObject() }
+                say("📖 [" + p.label + " • " + round + "/" + maxRounds + "] " + RepoTools.describe(c.name, args))
+                msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.id).put("content", RepoTools.run(c.name, c.args, token)))
+            }
+        }
+        return Result("", RepoTools.coverage(), "टूल-लूप पूरा हुआ पर जवाब नहीं बना", p.label)
+    }
+
+    /** The quality lane: the first model that completes the loop wins; a model that cannot do tool calls simply fails over to the next. */
+    fun runLane(nvKey: String, history: List<ChatTurn>, token: String, say: (String) -> Unit): Result {
+        var last = Result("", "", "कोई मॉडल उपलब्ध नहीं", "")
+        for (m in AiClient.nvQualityLane()) {
+            val r = run(NvidiaProvider(nvKey, m), history, token, say)
+            if (r.error == null) { AiClient.nvUsed = m; return r }
+            last = r
+            if (r.error.contains("चाबी")) return r
+            say(m.substringAfter('/') + " टूल-रास्ते पर फेल (" + r.error.take(40) + ") → अगला")
+        }
+        return last
+    }
+}
