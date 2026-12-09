@@ -71,13 +71,13 @@ class Notebook(private val prefs: SharedPreferences) {
     fun remove(q: String) = save(all().filter { it.q != q })
 
     /** A fact the app learned from a conversation (at most 60 are kept, oldest first to go). */
-    fun addLearned(fact: String) {
+    fun addLearned(fact: String, topic: String = "") {
         val f = fact.trim().trimStart('-', '•', '*', ' ').take(260)
         if (f.length < 12) return
         if (Regex("nvapi|AIza|github_pat|ghp_|[A-Za-z0-9_\\-]{32,}|\\d{10,}").containsMatchIn(f)) return   // never keep anything that looks like a key or a number
         val q = "सीखा: " + f.take(60)
         if (all().any { it.q == q && it.s < 0 }) return
-        add(q, f)
+        add(q, if (topic.isNotEmpty()) "[$topic • " + java.text.SimpleDateFormat("d MMM", java.util.Locale("hi", "IN")).format(java.util.Date()) + "] " + f else f)
         all().filter { it.q.startsWith("सीखा: ") }.sortedBy { it.t }.dropLast(60).forEach { remove(it.q) }
     }
 

@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.8.0"
+        const val VERSION = "2.9.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -50,6 +50,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
 
     private val prefs by lazy { getSharedPreferences("appforge_owner", Context.MODE_PRIVATE) }
     private val secrets by lazy { SecretBox(prefs) }
+    private val review by lazy { SelfReview(prefs) }
+    private fun topicOf(q: String): String = when {
+        Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|\\bv3\\b|सिम|सर्वर", RegexOption.IGNORE_CASE).containsMatchIn(q) -> "BOT KING"
+        Regex("टीवी|\\btv\\b|हब|\\bhub\\b", RegexOption.IGNORE_CASE).containsMatchIn(q) -> "TV ऐप"
+        Regex("4g|ऐप|app|ओटा|ota|कोड|ci\\b", RegexOption.IGNORE_CASE).containsMatchIn(q) -> "4G AI"
+        else -> "आम"
+    }
     private val notebook by lazy { Notebook(prefs).also { nb -> nb.onChange = { MemorySync.schedule({ secrets.get("github") ?: "" }, nb) } } }
     private lateinit var content: LinearLayout
 
@@ -89,7 +96,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
         loadChat()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
-            try { val last = prefs.getLong("compact_at", 0L); if (System.currentTimeMillis() - last > 7L * 86400000) { notebook.compactWeekly(); prefs.edit().putLong("compact_at", System.currentTimeMillis()).apply() } } catch (e: Exception) { } }.start()
+            try { val last = prefs.getLong("compact_at", 0L); if (System.currentTimeMillis() - last > 7L * 86400000) { notebook.compactWeekly(); prefs.edit().putLong("compact_at", System.currentTimeMillis()).apply() } } catch (e: Exception) { }
+            try { review.daily(secrets.get("nvidia") ?: "", notebook) } catch (e: Exception) { } }.start()
         renderHome()
     }
 
@@ -534,21 +542,28 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
                 if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
             }
-            if (ans.error == null && (codeQ || tvQ) && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4: second NVIDIA pass cross-checks the draft against the real code
+            val serious = codeQ || tvQ
+            if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
                 try {
                     val h2 = ArrayList(history)
                     h2.add(ChatTurn("model", ans.text))
-                    h2.add(ChatTurn("user", "ऊपर के जवाब को जाँचो। पहले देखो कि मालिक ने असल में क्या पूछा था और जवाब ठीक उसी का है या नहीं; सवाल कोड का न हो तो कोड की बातें हटाकर सीधा जवाब दो। जो फ़ाइल या फ़ंक्शन ऊपर दिए कोड और सूची में नहीं मिलता उसे हटाओ। अंतिम जवाब सरल बोलचाल की हिंदी में, छोटा, बिना तालिका और बिना भारी चिह्नों के लिखो। कोड के बदलाव की बात हो तभी फ़ाइल, फ़ंक्शन और क्या बदलना है बताओ। जो पक्का नहीं उसे साफ़ कहो।"))
+                    h2.add(ChatTurn("user", "ऊपर के जवाब को जाँचो। पहले देखो कि मालिक ने असल में क्या पूछा था और जवाब ठीक उसी का है या नहीं; सवाल कोड का न हो तो कोड की बातें हटाकर सीधा जवाब दो। जो फ़ाइल या फ़ंक्शन ऊपर दिए कोड और सूची में नहीं मिलता उसे हटाओ। अंतिम जवाब सरल बोलचाल की हिंदी में, छोटा, बिना तालिका और बिना भारी चिह्नों के लिखो। कोड के बदलाव की बात हो तभी फ़ाइल, फ़ंक्शन और क्या बदलना है बताओ। जो पक्का नहीं उसे साफ़ कहो। सबसे आख़िर में अलग पंक्ति में सिर्फ़ यह लिखो: 'भरोसा: ऊँचा' या 'भरोसा: मध्यम' या 'भरोसा: कम', फिर ' — ' और 5-8 शब्दों में आधार (जैसे 'कोड की फ़ाइल से मिलान हुआ' या 'सिर्फ़ अंदाज़ा')।"))
                     val r2 = AiClient.nvidiaDirect(nvKey, h2)
                     bump(if (r2.error == null) "nv_ok" else "nv_err")
-                    if (r2.error == null && r2.text.length > 30) ans = AiAnswer(r2.text + "\n\n(✔ कोड से दो बार जाँचा)", ans.sources)
+                    if (r2.error == null && r2.text.length > 30) ans = AiAnswer(r2.text.trim() + "\n(✔ कोड से दो बार जाँचा)", ans.sources)
                 } catch (e: Exception) {
                 }
+            } else if (ans.error == null && serious && !codeRead) {
+                ans = AiAnswer(ans.text + "\n\nभरोसा: कम — कोड पढ़ नहीं पाया, यह सिर्फ़ अंदाज़ा है", ans.sources)
+            }
+            if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
+                val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
+                review.log(question, ans.text, if (cl.contains("ऊँचा")) "ऊँचा" else if (cl.contains("कम")) "कम" else if (cl.contains("मध्यम")) "मध्यम" else "अज्ञात")
             }
             if (ans.error == null && learnOn && nvKey.isNotBlank() && ans.text.length > 30) {   // learn from this exchange (background, never blocks the answer)
                 Thread {
                     try {
-                        AiClient.learn(nvKey, question, ans.text).forEach { notebook.addLearned(it) }
+                        AiClient.learn(nvKey, question, ans.text).forEach { notebook.addLearned(it, topicOf(question)) }
                     } catch (e: Exception) {
                         ShellInfo.note("सीखना: " + e.javaClass.simpleName)
                     }
@@ -630,6 +645,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         content.addView(row(action("+ खुद जोड़ें", true) { addNoteDialog() }, action("← होम") { renderHome() }))
         val bk = label("बैकअप: " + MemorySync.status, 12f, MUTED)
         content.addView(bk)
+        if (review.lastList().isNotEmpty()) {
+            val rc = card()
+            rc.addView(label("🔧 ऐप की अपनी सुधार-सूची (" + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(review.lastAt())) + ")", 13f, GOLD, true))
+            rc.addView(label(review.lastList(), 12f))
+            rc.addView(label("'याद:' वाली बातें ऐप ने खुद याद में जोड़ दीं। 'कोड:' वाली सिर्फ़ सुझाव हैं — चैट में 'ऐप बदलो: …' लिखकर लगवाओ (CI हरी होने पर ही लगेगा)।", 11f, MUTED))
+            content.addView(rc)
+        }
         content.addView(action("☁ अभी बैकअप जाँचें/करें") {
             bk.text = "जाँच चल रही है…"
             Thread { val r = try { MemorySync.diagnose(secrets.get("github") ?: "", notebook) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
