@@ -64,12 +64,18 @@ object AiClient {
 
     /** 2.33.0: turn a spoken Hindi drawing request into a short English image prompt (free drawing services do not understand Hindi). */
     fun imagePromptEnglish(nvKey: String, text: String): String {
-        return try {
-            val sys = "Convert the user's request into ONE short English prompt (max 25 words) for an image generator. Describe only the picture asked for. Drop words like 'draw/show/make'. If it asks for a business or visiting card, describe a clean flat graphic design of a business card layout with text areas, no people. Output only the prompt."
-            val r = nvidia(nvKey, listOf(ChatTurn("user", text)), sys, "meta/llama-3.3-70b-instruct")
-            val t = r.text.trim().trim('"').take(300)
-            if (r.error != null || t.length < 5) text else t
-        } catch (e: Exception) { text }
+        val hindi = Regex("[\\u0900-\\u097F]")
+        if (!hindi.containsMatchIn(text)) return text
+        for (m in listOf("meta/llama-3.3-70b-instruct", "nvidia/llama-3.1-nemotron-ultra-253b-v1")) {
+            try {
+                val sys = "Convert the user's request into ONE short English prompt (max 25 words) for an image generator. Describe only the picture asked for. Drop words like 'draw/show/make'. If it asks for a business or visiting card, describe a clean flat graphic design of a business card layout with text areas, no people. Output only the English prompt."
+                val r = nvidia(nvKey, listOf(ChatTurn("user", text)), sys, m)
+                val t = r.text.trim().trim('"').take(300)
+                if (r.error == null && t.length >= 5 && !hindi.containsMatchIn(t)) return t
+            } catch (e: Exception) { }
+        }
+        if (Regex("(कार्ड|card)", RegexOption.IGNORE_CASE).containsMatchIn(text)) return "clean flat vector business card design layout, blue gradient, empty text areas, no people"
+        return ""   // could not translate: do not send Hindi to the free service
     }
 
     /** 2.31.0: keyless free drawing service (Pollinations) as the last fallback. */

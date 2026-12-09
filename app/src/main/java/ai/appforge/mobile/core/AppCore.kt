@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.33.0"
+        const val VERSION = "2.33.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -1089,7 +1089,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 runOnUiThread { stage("मुफ़्त चित्र-सेवा आज़मा रहा") }
                 val enPrompt = if (nvKey.isNotBlank() && Regex("[\\u0900-\\u097F]").containsMatchIn(prompt)) AiClient.imagePromptEnglish(nvKey, prompt) else prompt
                 runOnUiThread { stage("मुफ़्त चित्र-सेवा: " + enPrompt.take(70)) }
-                val r2 = try { AiClient.freeImage(enPrompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+                val r2 = if (enPrompt.isBlank()) Pair<ByteArray?, String>(null, "अंग्रेज़ी में नहीं बदल पाया — अंग्रेज़ी में लिखकर देखें") else try { AiClient.freeImage(enPrompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
                 res = if (r2.first != null) r2 else Pair(null, res.second + " | " + r2.second)
             }
             val (bytes, info) = res
