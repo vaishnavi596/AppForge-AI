@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.9.1"
+        const val VERSION = "2.9.2"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -497,7 +497,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
         var codeRead = false
         val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
-        val ciQ = Regex("गिटहब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रेपो|\\brepo\\b", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val memQ = Regex("मेमोरी|याद|नोटबुक|बैकअप|memory", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        if (memQ) history.add(history.size - 1, ChatTurn("user", "ऐप की अपनी याद (असली, अभी की): नोटबुक में ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी GitHub रेपो ${MemorySync.REPO} में होता है" + (if (review.lastList().isNotEmpty()) " • ऐप की ताज़ा सुधार-सूची:\n" + review.lastList() else "") + "\nइसी के आधार पर जवाब दो; यह मत कहना कि याद/मेमोरी नहीं है।"))
         Thread {
             if (ciQ) {   // 2.9.1: GitHub questions get the REAL CI status + workflow files, so the AI never says "I cannot see GitHub"
                 try {

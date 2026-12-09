@@ -17,9 +17,12 @@ data class AiAnswer(val text: String, val sources: List<Pair<String, String>>, v
  */
 object AiClient {
     const val DEFAULT_MODEL = "gemini-flash-latest"
+    /** 2.9.2: the model must know what the APP can do for it (it kept answering "I have no GitHub / memory access, paste it here"). */
+    const val ABILITIES = " आप एक ऐप के अंदर चल रहे हैं और ऐप के पास ये औज़ार हैं: (1) GitHub से CI की असली स्थिति और रेपो की फ़ाइलें पढ़ना, (2) नोटबुक याद, जिसका बैकअप निजी GitHub रेपो 4g-ai-memory में होता है, (3) BOT KING की निगरानी, (4) चैट में 'ऐप बदलो: …' से ऐप का अपना कोड CI के भरोसे सुधारना। कभी यह न कहें कि 'मेरे पास GitHub या याद का एक्सेस नहीं है' या 'फ़ाइल पेस्ट करो'। जो जानकारी इस संदेश के संदर्भ में नहीं आई, उसके बारे में कहें: 'ऐप ने यह अभी नहीं पढ़ा' और बताएँ कि मालिक कौन-सा सवाल या आदेश दे (जैसे 'CI देखो', 'ऐप बदलो: …')।"
+
     private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
         "जहाँ ताज़ा जानकारी चाहिए वहाँ वेब-सर्च का इस्तेमाल करें और अंदाज़े को तथ्य की तरह न लिखें। " +
-        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।"
+        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
 
     /** Gemini says 503 when it is busy for a moment: wait and try again (twice) before giving up. */
     private fun geminiRetry(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean): AiAnswer {
@@ -169,7 +172,7 @@ object AiClient {
 
     private const val SYSTEM_NV = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
         "आपके पास इंटरनेट नहीं है: ताज़ा जानकारी का भरोसा न दें, पक्का न पता हो तो साफ़ कहें। अंदाज़े को तथ्य की तरह न लिखें। " +
-        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।"
+        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
 
     /** Route A: Hindi straight to Nemotron. */
     fun nvidiaDirect(nvKey: String, history: List<ChatTurn>): AiAnswer = nvidia(nvKey, history, SYSTEM_NV)
