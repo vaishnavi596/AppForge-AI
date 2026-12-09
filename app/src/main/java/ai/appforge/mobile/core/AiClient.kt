@@ -229,6 +229,24 @@ object AiClient {
 
     fun nvidiaDirect(nvKey: String, history: List<ChatTurn>, fast: Boolean = false): AiAnswer = nvidiaChain(nvKey, history, SYSTEM_NV, fast)
 
+    /** Which of our models does this key really see? (GET /v1/models) - the ones missing are skipped from now on. Silent on any problem. */
+    fun nvidiaCheckAvailable(nvKey: String) {
+        val k = cleanKey(nvKey)
+        if (k.length < 20) return
+        val c = URL("https://integrate.api.nvidia.com/v1/models").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000; c.readTimeout = 20000
+            c.setRequestProperty("Authorization", "Bearer $k")
+            if (c.responseCode != 200) return
+            val data = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("data") ?: return
+            if (data.length() < 5) return   // a short or odd list proves nothing
+            val ids = HashSet<String>()
+            for (i in 0 until data.length()) ids.add(data.getJSONObject(i).optString("id"))
+            NV_CHOICES.forEach { if (it in ids) nvGone.remove(it) else nvGone.add(it) }
+        } catch (e: Exception) {
+        } finally { c.disconnect() }
+    }
+
     class NvRun(val model: String, val sec: Double, val answer: AiAnswer)
 
     /** The same question to several models at once (each on its own thread); whatever is back within the limit is returned. */

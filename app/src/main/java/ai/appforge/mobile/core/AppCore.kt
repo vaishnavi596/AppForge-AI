@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.17.2"
+        const val VERSION = "2.18.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -96,6 +96,18 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Voting King V3").apply()
         AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
         AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
+        try {   // 2.18.0: the tool loop waits while the app is in the background
+            act.application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+                override fun onActivityResumed(a: Activity) { Agent.inForeground = true }
+                override fun onActivityPaused(a: Activity) { Agent.inForeground = false }
+                override fun onActivityCreated(a: Activity, s: android.os.Bundle?) {}
+                override fun onActivityStarted(a: Activity) {}
+                override fun onActivityStopped(a: Activity) {}
+                override fun onActivitySaveInstanceState(a: Activity, s: android.os.Bundle) {}
+                override fun onActivityDestroyed(a: Activity) {}
+            })
+        } catch (e: Exception) { }
+        Thread { try { AiClient.nvidiaCheckAvailable(secrets.get("nvidia") ?: "") } catch (e: Exception) { } }.start()
         RepoTools.extra = RepoTools.parseExtra(prefs.getString("extra_repos", "") ?: "")
         try { val j = org.json.JSONObject(prefs.getString("nv_speed", "{}") ?: "{}"); AiClient.nvSpeed = j.keys().asSequence().associateWith { j.getDouble(it) } } catch (e: Exception) { }
         loadChat()

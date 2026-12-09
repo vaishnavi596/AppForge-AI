@@ -52,6 +52,17 @@ object Agent {
         }
     }
 
+    /** Set by the chat screen: false while the app is in the background. The loop waits for the app to come back instead of failing on the cut network. */
+    @Volatile var inForeground: Boolean = true
+
+    private fun awaitForeground(say: (String) -> Unit) {
+        if (inForeground) return
+        say("⏸ ऐप पीछे है — लौटते ही वहीं से जारी रखूँगा (10 मिनट तक रुकूँगा)")
+        var left = 600
+        while (!inForeground && left > 0) { try { Thread.sleep(1000L) } catch (e: Exception) { }; left-- }
+        if (inForeground) { say("▶ ऐप लौट आया — जारी"); try { Thread.sleep(1500L) } catch (e: Exception) { } }   // let the network wake up
+    }
+
     private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी इंजीनियर-सहायक। मालिक के ऐप/रेपो (4G AI, TV, BOT KING, और जोड़े गए) कोड आप टूल्स से ख़ुद पढ़ सकते हैं। " +
         "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
         "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप सिर्फ़ पढ़ सकते हैं; बदलाव का काम 'ऐप बदलो' रास्ते से होता है।"
@@ -62,6 +73,7 @@ object Agent {
         history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
         var nudged = false
         for (round in 1..(maxRounds + 1)) {
+            awaitForeground(say)
             val finalRound = round > maxRounds
             if (finalRound) msgs.put(JSONObject().put("role", "user").put("content", "अब और टूल नहीं चलाने हैं। अब तक जो पढ़ा उसी के आधार पर अंतिम जवाब दीजिए: जो पढ़ा वह फ़ाइल:लाइन के साथ बताइए, और जो नहीं पढ़ा वह साफ़ कहिए (अंदाज़ा पक्की बात बनाकर न कहें)।"))
             val choice = if (finalRound) "none" else "auto"
