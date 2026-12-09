@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.20.0"
+        const val VERSION = "2.21.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -75,7 +75,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private var bkBusy = false
 
     private fun projects(): MutableSet<String> =
-        prefs.getStringSet("projects", setOf("Global TV Hub", "Voting King V3"))!!.toMutableSet()
+        prefs.getStringSet("projects", setOf("Global TV Hub", "BOT KING V3"))!!.toMutableSet()
 
     private fun selectedProject(): String =
         prefs.getString("selected_project", projects().firstOrNull() ?: "Global TV Hub")!!
@@ -92,8 +92,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     override fun start() {
         window.statusBarColor = BG
         window.navigationBarColor = BG
-        if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "Voting King V3"))
-        if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Voting King V3").apply()
+        try {   // 2.21.0: the old mis-named default project becomes BOT KING V3
+            val ps = prefs.getStringSet("projects", null)
+            if (ps != null && ps.contains("Voting King V3")) saveProjects(ps.map { if (it == "Voting King V3") "BOT KING V3" else it }.toSet())
+            if (prefs.getString("selected_project", "") == "Voting King V3") prefs.edit().putString("selected_project", "BOT KING V3").apply()
+        } catch (e: Exception) { }
+        if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "BOT KING V3"))
+        if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "BOT KING V3").apply()
         AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
         AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
         try {   // 2.18.0: the tool loop waits while the app is in the background
@@ -715,10 +720,24 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }.start()
     }
 
-    private fun askAi(question: String) {
+    /** 2.21.0: language correction. Voice-typing / spelling variants of the owner's own names are mapped to the real names BEFORE the question goes anywhere,
+     *  so "वोट किंग / voting king / बोट किंग" means BOT KING V3 (repo volume-king), not some other app. Returns the corrected text. */
+    private fun fixLang(q: String): String {
+        var t = q
+        val rules = listOf(
+            Regex("(वोटिंग|वोटिन|वोट|बोट|बॉट|बाट|bot|vote|voting)\\s*[- ]?(किंग|किन्ग|कींग|king)(\\s*(वर्ज़न|वर्जन|version|v)\\s*[- ]?(3|३|तीन))?", RegexOption.IGNORE_CASE) to "BOT KING V3",
+            Regex("(फोर|4)\\s*जी\\s*(एआई|ए आई|ai)", RegexOption.IGNORE_CASE) to "4G AI",
+            Regex("(टोकन|token)\\s*(रिनुअल|रिन्यूअल|रिन्यू|renewal)", RegexOption.IGNORE_CASE) to "टोकन रिन्यूअल")
+        rules.forEach { (r, to) -> t = r.replace(t, to) }
+        return t
+    }
+
+    private fun askAi(rawQuestion: String) {
         if (busy) return
+        val question = fixLang(rawQuestion)
         val allPre = Regex("^\\s*(चारों से|चारो से|सबसे)\\s*[:：-]?\\s*").find(question)
         if (allPre != null && question.length > allPre.value.length + 3) { askAll(question.substring(allPre.value.length)); return }
+        val langFixed = question != rawQuestion
         val key = secrets.get("gemini") ?: ""
         val nvKey = secrets.get("nvidia") ?: ""
         if (key.isBlank() && nvKey.isBlank()) {
@@ -735,6 +754,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val history = chat.filter { it.role == "user" || it.src == "ai" }
             .map { ChatTurn(if (it.role == "user") "user" else "model", it.text) }.toMutableList()
         if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
+        history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)। जवाब की पहली पंक्ति में 'मैंने समझा: …' लिखकर अपना समझा हुआ मतलब बताएँ" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "; फिर सीधे सही, सुधरी हुई सरल हिंदी में जवाब दें।"))
         if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
             val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
             if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
