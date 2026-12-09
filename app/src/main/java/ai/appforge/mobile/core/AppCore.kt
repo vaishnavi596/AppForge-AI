@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.14.0"
+        const val VERSION = "2.15.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -344,6 +344,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
 
     // ---- 2.10.0/2.11.0: live work status INSIDE the chat (under the question, above the answer): spinner, who is being asked (net / Gemini / NVIDIA + model), seconds per step, stall warning ----
     @Volatile private var gen = 0
+    private var selfResumed = false
     @Volatile private var stageText = ""
     @Volatile private var stageSince = 0L
     @Volatile private var workStart = 0L
@@ -401,6 +402,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         rb.visibility = View.GONE
         val stopBtn = action("⏹ रोकें") {
             gen++   // the running thread's result is ignored from now on
+            SelfEdit.cancel = true
             prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
             busy = false
             if (tickOn) {
@@ -418,6 +420,25 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         col.addView(r); col.addView(st)
         statusRow = col; statusLine = tv; stepsLine = st; statusSpin = sp; statusRetry = rb
         return col
+    }
+
+    private fun runSelfJob(label: String, job: ((String) -> Unit) -> Unit) {
+        if (busy) return
+        busy = true
+        val myGen = ++gen
+        startWork(label)
+        prefs.edit().remove("pending_q").apply()   // a restart resumes through SelfEdit.pending, never by asking again
+        Thread {
+            try {
+                job { m ->
+                    runOnUiThread {
+                        if (myGen != gen) return@runOnUiThread
+                        if (m.startsWith("⏱")) stage(m.removePrefix("⏱").trim()) else add(Msg("model", m, "info"))
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { add(Msg("model", "⚠ गड़बड़ी: " + e.javaClass.simpleName, "info")) } }
+            runOnUiThread { if (myGen == gen) { busy = false; finishWork(true) } }
+        }.start()
     }
 
     private fun startWork(q: String) {
@@ -507,6 +528,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         fitInsets(root)
         setContentView(root)
         if (busy && tickOn) { insertInChat(makeStatusStrip()); ui.post(tick) }   // work still running: show the strip again
+        else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null }) {   // 2.15: app reopened with a change waiting: carry on
+            selfResumed = true
+            runSelfJob("बदलाव जारी") { say -> SelfEdit.resume(secrets.get("github") ?: "", say) }
+        }
         else {   // 2.10.0: an unfinished question (app was closed / killed / net lost) is picked up again, at most twice
             val pq = prefs.getString("pending_q", "") ?: ""
             val pn = prefs.getInt("pending_n", 0)
@@ -552,11 +577,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val selfTarget = selfReq?.groupValues?.get(1)?.lowercase()?.let { k -> if (k.startsWith("बॉट") || k.startsWith("बोट") || k.startsWith("bot")) SelfEdit.BK else if (k.startsWith("टीवी") || k.startsWith("tv")) SelfEdit.TV else SelfEdit.APP } ?: SelfEdit.APP
         val selfCmd = text.trim('।', '.', ' ')
         if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
-            if (selfReq != null) {   // 2.5.1: one request does everything: propose, wait for CI, merge when green, retry when red
-                Thread {
-                    try { SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim(), selfTarget) { m -> runOnUiThread { add(Msg("model", m, "info")) } } }
-                    catch (e: Exception) { runOnUiThread { add(Msg("model", "⚠ गड़बड़ी: " + e.javaClass.simpleName, "info")) } }
-                }.start()
+            if (selfReq != null) {   // 2.15: same status strip, stop button and resume as the normal chat
+                runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim(), selfTarget, say) }
                 return
             }
             busy = true

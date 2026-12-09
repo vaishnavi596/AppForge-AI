@@ -209,15 +209,43 @@ object SelfEdit {
     }
 
     /** Whole job in one go (blocking, run in a thread): propose -> wait for CI -> merge when green; on red retry up to 3 times with the failure in the prompt. */
+    @Volatile var cancel = false
+
+    /** 2.15: after an app restart the waiting change is picked up again: wait for CI, then merge (4G AI) or report. */
+    fun resume(gh: String, say: (String) -> Unit) {
+        val p = pending ?: return
+        cancel = false
+        say("⏱ रुका काम फिर शुरू: CI देख रहा हूँ (${p.branch})")
+        var state = "running"
+        for (i in 1..45) {
+            if (cancel) { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
+            state = ci(gh, p.target, p.branch)
+            if (state != "running" && state != "none") break
+            say("⏱ CI चल रहा है • जाँच $i/45")
+            try { Thread.sleep(20000L) } catch (e: Exception) { }
+        }
+        when (state) {
+            "success" -> say(if (p.target === APP) apply(gh) else check(gh) + "\n(${p.target.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")
+            "running", "none" -> say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें")
+            else -> say("❌ CI लाल। 'रद्द' कहें और अनुरोध दोबारा दें (main सुरक्षित)")
+        }
+    }
+
     fun auto(gh: String, nv: String, request: String, t: Target = APP, say: (String) -> Unit) {
         var req = request
+        cancel = false
         for (attempt in 1..3) {
+            if (cancel) { say("⏹ रोक दिया — main में कुछ नहीं बदला"); return }
+            say("⏱ AI से बदलाव बनवा रहा (कोशिश $attempt/3)")
             val r = propose(gh, nv, req, t)
+            if (cancel) { if (pending != null) discard(gh); say("⏹ रोक दिया — बदलाव हटा दिया, main वैसा ही है"); return }
             if (!r.startsWith("🛠")) { say(r); return }
             val p = pending ?: return
             say("🛠 कोशिश $attempt: ${p.summary}\nफ़ाइलें: ${p.files.joinToString()}\nCI जाँच रहा है, हरा होते ही ख़ुद लग जाएगा।")
             var state = "running"
             for (i in 1..45) {   // up to ~15 min
+                if (cancel) { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
+                say("⏱ CI चल रहा है • जाँच $i/45")
                 try { Thread.sleep(20000L) } catch (e: Exception) { }
                 state = ci(gh, p.target, p.branch)
                 if (state == "success" || (state != "running" && state != "none")) break
