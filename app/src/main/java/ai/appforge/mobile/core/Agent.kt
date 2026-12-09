@@ -44,6 +44,8 @@ object Agent {
                     calls.add(ToolCall(tc.getJSONObject(i).optString("id", "call$i"), f.optString("name"), f.optString("arguments", "{}")))
                 }
                 Turn(msg.optString("content", "").let { if (it == "null") "" else it }.trim(), calls, msg, null)
+            } catch (e: java.net.SocketTimeoutException) {
+                Turn("", emptyList(), null, "टाइमआउट: मॉडल 100 सेकंड में नहीं बोला (धीमा/भारी)")
             } catch (e: Exception) {
                 Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName + " " + (e.message ?: "").take(50))
             } finally {
@@ -67,12 +69,38 @@ object Agent {
         "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
         "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
 
-    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 10): Result {
-        RepoTools.resetCoverage()
-        val msgs = JSONArray()
-        history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
+    /** 2.22.0: the loop's conversation so far, kept so the next model in the lane continues from the same point instead of starting over. */
+    @Volatile private var carry: JSONArray? = null
+    @Volatile private var carryRound = 0
+
+    private fun logErr(what: String) { try { ai.appforge.mobile.ShellInfo.note("⚠ AI: " + what) } catch (t: Throwable) { } }
+
+    /** Old file reads are cut down before each call (only the last two stay full), so a long loop does not get slower and slower. */
+    private fun shrink(msgs: JSONArray) {
+        var seen = 0
+        for (i in msgs.length() - 1 downTo 0) {
+            val m = msgs.optJSONObject(i) ?: continue
+            if (m.optString("role") != "tool") continue
+            seen++
+            val t = m.optString("content")
+            if (seen > 2 && t.length > 1200) m.put("content", t.take(1200) + "\n…(पुराना पढ़ा हुआ हिस्सा छोटा किया)")
+        }
+    }
+
+    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 10, resume: Boolean = false): Result {
+        val msgs: JSONArray
+        var startRound = 1
+        if (resume && carry != null) { msgs = carry!!; startRound = carryRound }
+        else {
+            RepoTools.resetCoverage()
+            msgs = JSONArray()
+            history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
+        }
+        carry = msgs
         var nudged = false
-        for (round in 1..(maxRounds + 1)) {
+        for (round in startRound..(maxRounds + 1)) {
+            carryRound = round
+            shrink(msgs)
             awaitForeground(say)
             val finalRound = round > maxRounds
             if (finalRound) msgs.put(JSONObject().put("role", "user").put("content", "अब और टूल नहीं चलाने हैं। अब तक जो पढ़ा उसी के आधार पर अंतिम जवाब दीजिए: जो पढ़ा वह फ़ाइल:लाइन के साथ बताइए, और जो नहीं पढ़ा वह साफ़ कहिए (अंदाज़ा पक्की बात बनाकर न कहें)।"))
@@ -86,7 +114,7 @@ object Agent {
                 wait++
                 turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
             }
-            if (turn.error != null) return Result("", RepoTools.coverage(), turn.error, p.label)
+            if (turn.error != null) { logErr(p.label + " • चरण " + round + "/" + maxRounds + " • " + turn.error); return Result("", RepoTools.coverage(), turn.error, p.label) }
             if (turn.calls.isEmpty() || finalRound) {
                 if (turn.text.isBlank()) {
                     if (!nudged) { nudged = true; msgs.put(JSONObject().put("role", "user").put("content", "अपना अंतिम जवाब अभी लिखकर दीजिए (टूल नहीं)।")); say("⏱ AI ने ख़ाली जवाब दिया — एक बार फिर माँग रहा"); continue }
@@ -107,13 +135,16 @@ object Agent {
     /** The quality lane: the first model that completes the loop wins; a model that cannot do tool calls simply fails over to the next. */
     fun runLane(nvKey: String, history: List<ChatTurn>, token: String, say: (String) -> Unit): Result {
         var last = Result("", "", "कोई मॉडल उपलब्ध नहीं", "")
+        carry = null
+        var first = true
         for (m in AiClient.nvQualityLane()) {
-            val r = run(NvidiaProvider(nvKey, m), history, token, say)
+            val r = run(NvidiaProvider(nvKey, m), history, token, say, 10, !first)
+            first = false
             if (r.error == null) { AiClient.nvUsed = m; return r }
             last = r
             if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true) AiClient.nvGone.add(m)
             if (r.error.contains("चाबी")) return r
-            say(m.substringAfter('/') + " टूल-रास्ते पर फेल (" + r.error.take(40) + ") → अगला")
+            say(m.substringAfter('/') + " टूल-रास्ते पर फेल (" + r.error.take(40) + ") → अगला मॉडल, पढ़ा हुआ साथ ले जा रहा")
         }
         return last
     }
