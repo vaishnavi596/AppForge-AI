@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.29.0"
+        const val VERSION = "2.30.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -602,8 +602,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         root.addView(scroll)
         val input = field("यहाँ लिखें या 🎤 दबाकर बोलें…")
         input.maxLines = 5
-        input.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        val bottom = row(input, action("📎") { pickImage() }, action("🎤") { startVoice() }, action("➤", true) { send() })
+        input.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        val btns = row(action("📎") { pickImage() }, action("🎤") { startVoice() }, action("➤", true) { send() })
+        for (i in 0 until btns.childCount) btns.getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), 0) }
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(input); addView(btns) }   // 2.30.0: input full width, buttons in one row below
         bottom.setPadding(dp(8), dp(6), dp(8), dp(8))
         bottom.setBackgroundColor(PANEL)
         root.addView(bottom)
@@ -652,8 +654,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             return
         }
         add(Msg("user", text))
-        val gm = Regex("^\\s*(?:एक|मेरे लिए|मुझे)?\\s*(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture)\\s*(बनाओ|बना दो|बना दीजिए|बनाइए|बनाएँ|बनाना|generate|create)\\s*[:：,-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
-        if (gm != null) { runGenJob(gm.groupValues[3].trim()); return }
+        val drawNoun = Regex("(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val drawVerb = Regex("(बनाओ|बना\\s*दो|बना\\s*दीजिए|बनाइए|बनाएँ|बनाना|बनाकर|generate|create|draw)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        if (drawNoun && drawVerb && text.length < 300 && !Regex("(कोड|auto_bot|\\.py|\\.kt)").containsMatchIn(text)) { runGenJob(text.trim().trimEnd('।', '.', '?', ' ')); return }   // 2.30.0: "एक car का चित्र बनाओ तो" works too
         // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
         val t0 = text.trim('।', '.', ' ', '?')
         if (Regex("^(ci देखो|सीआई देखो|वर्कफ़्लो देखो|workflow देखो|ci स्थिति)$", RegexOption.IGNORE_CASE).matches(t0)) {
