@@ -15,16 +15,16 @@ object Agent {
     interface Provider {
         val label: String
         /** msgs are OpenAI-style (user / assistant / tool). tools empty = final answer round. */
-        fun step(system: String, msgs: JSONArray, tools: JSONArray): Turn
+        fun step(system: String, msgs: JSONArray, tools: JSONArray, toolChoice: String): Turn
     }
 
     class NvidiaProvider(private val key: String, private val model: String) : Provider {
         override val label: String get() = model.substringAfter('/')
-        override fun step(system: String, msgs: JSONArray, tools: JSONArray): Turn {
+        override fun step(system: String, msgs: JSONArray, tools: JSONArray, toolChoice: String): Turn {
             val all = JSONArray().put(JSONObject().put("role", "system").put("content", system))
             for (i in 0 until msgs.length()) all.put(msgs.get(i))
             val body = JSONObject().put("model", model).put("messages", all).put("max_tokens", 3500).put("temperature", 0.2)
-            if (tools.length() > 0) body.put("tools", tools).put("tool_choice", "auto")
+            if (tools.length() > 0) body.put("tools", tools).put("tool_choice", toolChoice)
             val k = AiClient.cleanKey(key)
             if (k.length < 20) return Turn("", emptyList(), null, "NVIDIA चाबी ख़ाली या अधूरी (चाबी)")
             val conn = URL(AiClient.NVIDIA_URL).openConnection() as HttpURLConnection
@@ -54,19 +54,32 @@ object Agent {
 
     private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी इंजीनियर-सहायक। मालिक के ऐप/रेपो (4G AI, TV, BOT KING, और जोड़े गए) कोड आप टूल्स से ख़ुद पढ़ सकते हैं। " +
         "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
-        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 8 बार टूल चलाएँ, फिर जवाब दें। (6) आप सिर्फ़ पढ़ सकते हैं; बदलाव का काम 'ऐप बदलो' रास्ते से होता है।"
+        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप सिर्फ़ पढ़ सकते हैं; बदलाव का काम 'ऐप बदलो' रास्ते से होता है।"
 
-    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 8): Result {
+    fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 10): Result {
         RepoTools.resetCoverage()
         val msgs = JSONArray()
         history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
+        var nudged = false
         for (round in 1..(maxRounds + 1)) {
             val finalRound = round > maxRounds
-            var turn = p.step(SYSTEM, msgs, if (finalRound) JSONArray() else RepoTools.schema())
-            if (turn.error?.startsWith("नेटवर्क") == true) { try { Thread.sleep(1500L) } catch (e: Exception) { }; turn = p.step(SYSTEM, msgs, if (finalRound) JSONArray() else RepoTools.schema()) }   // one quiet retry after a dropped connection
+            if (finalRound) msgs.put(JSONObject().put("role", "user").put("content", "अब और टूल नहीं चलाने हैं। अब तक जो पढ़ा उसी के आधार पर अंतिम जवाब दीजिए: जो पढ़ा वह फ़ाइल:लाइन के साथ बताइए, और जो नहीं पढ़ा वह साफ़ कहिए (अंदाज़ा पक्की बात बनाकर न कहें)।"))
+            val choice = if (finalRound) "none" else "auto"
+            var turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
+            var wait = 0
+            while (turn.error?.startsWith("नेटवर्क") == true && wait < 3) {   // the phone's net can drop for 5-15 s: wait and ask again instead of giving up
+                val ms = longArrayOf(3000L, 6000L, 9000L)[wait]
+                say("⏸ नेट टूटा — " + (ms / 1000) + " सेकंड रुककर फिर कोशिश")
+                try { Thread.sleep(ms) } catch (e: Exception) { }
+                wait++
+                turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
+            }
             if (turn.error != null) return Result("", RepoTools.coverage(), turn.error, p.label)
-            if (turn.calls.isEmpty()) {
-                if (turn.text.isBlank()) return Result("", RepoTools.coverage(), "AI ने ख़ाली जवाब दिया", p.label)
+            if (turn.calls.isEmpty() || finalRound) {
+                if (turn.text.isBlank()) {
+                    if (!nudged) { nudged = true; msgs.put(JSONObject().put("role", "user").put("content", "अपना अंतिम जवाब अभी लिखकर दीजिए (टूल नहीं)।")); say("⏱ AI ने ख़ाली जवाब दिया — एक बार फिर माँग रहा"); continue }
+                    return Result("", RepoTools.coverage(), "AI ने ख़ाली जवाब दिया", p.label)
+                }
                 return Result(turn.text, RepoTools.coverage(), null, p.label)
             }
             msgs.put(turn.raw ?: JSONObject().put("role", "assistant").put("content", turn.text))
