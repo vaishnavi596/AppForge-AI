@@ -37,7 +37,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.9.0"
+        const val VERSION = "2.9.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -497,7 +497,19 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
         var codeRead = false
         val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
+        val ciQ = Regex("गिटहब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रेपो|\\brepo\\b", RegexOption.IGNORE_CASE).containsMatchIn(question)
         Thread {
+            if (ciQ) {   // 2.9.1: GitHub questions get the REAL CI status + workflow files, so the AI never says "I cannot see GitHub"
+                try {
+                    val tok = secrets.get("github") ?: ""
+                    val ci = try { CiStatus.report(tok) } catch (e: Exception) { "CI नहीं मिला" }
+                    history.add(history.size - 1, ChatTurn("user", "GitHub की असली जानकारी (ऐप ने अभी GitHub से पढ़ी — इसलिए यह मत कहना कि GitHub नहीं देख सकते; इसी पर जवाब दो):\n" + ci))
+                    val repo = if (Regex("बॉट|बोट|bot|king|किंग|volume|वॉल्यूम|सर्वर", RegexOption.IGNORE_CASE).containsMatchIn(question)) "vaishnavi596/volume-king" else if (tvQ) RepoReader.TV else "vaishnavi596/AppForge-AI"
+                    val wf = RepoReader.read(repo, question + " workflow ci", tok)
+                    if (wf.isNotEmpty()) { history.add(history.size - 1, ChatTurn("user", wf)); codeRead = true }
+                } catch (e: Exception) {
+                }
+            }
             if (tvQ) {   // 2.6.1: the TV hub app's own repo
                 try {
                     val code = RepoReader.read(RepoReader.TV, question, secrets.get("github") ?: "")
@@ -542,7 +554,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
                 if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
             }
-            val serious = codeQ || tvQ
+            val serious = codeQ || tvQ || ciQ
             if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
                 try {
                     val h2 = ArrayList(history)
