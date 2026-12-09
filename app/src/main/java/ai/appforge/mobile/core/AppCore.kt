@@ -25,6 +25,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -37,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.9.2"
+        const val VERSION = "2.10.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -340,6 +341,75 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }.start()
     }
 
+    // ---- 2.10.0: live work-status strip (spinner + stage + seconds + stall warning), pending-question resume, auto retry on lost network ----
+    @Volatile private var gen = 0
+    @Volatile private var stageText = ""
+    @Volatile private var stageSince = 0L
+    @Volatile private var workStart = 0L
+    private var statusRow: LinearLayout? = null
+    private var statusLine: TextView? = null
+    private var statusSpin: ProgressBar? = null
+    private var statusRetry: Button? = null
+    private var tickOn = false
+    private var pendingQuestion = ""
+
+    private fun stage(t: String) { stageText = t; stageSince = System.currentTimeMillis() }
+
+    private fun buildStatusStrip(): LinearLayout {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(dp(10), dp(4), dp(10), dp(4))
+        r.setBackgroundColor(PANEL)
+        val sp = ProgressBar(this)
+        sp.layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+        val tv = label("", 12f, MUTED)
+        tv.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val rb = action("↻ फिर कोशिश") { if (pendingQuestion.isNotEmpty()) { busy = false; askAi(pendingQuestion) } }
+        rb.visibility = View.GONE
+        r.addView(sp); r.addView(tv); r.addView(rb)
+        r.visibility = View.GONE
+        statusRow = r; statusLine = tv; statusSpin = sp; statusRetry = rb
+        return r
+    }
+
+    private fun startWork(q: String) {
+        pendingQuestion = q
+        prefs.edit().putString("pending_q", q).putLong("pending_at", System.currentTimeMillis()).apply()
+        workStart = System.currentTimeMillis(); stage("सवाल भेजा")
+        statusRow?.visibility = View.VISIBLE; statusSpin?.visibility = View.VISIBLE; statusRetry?.visibility = View.GONE
+        if (!tickOn) { tickOn = true; ui.post(tick) }
+    }
+
+    private fun finishWork(ok: Boolean) {
+        prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
+        tickOn = false
+        val sec = (System.currentTimeMillis() - workStart) / 1000
+        statusSpin?.visibility = View.GONE; statusRetry?.visibility = View.GONE
+        statusLine?.setTextColor(if (ok) GREEN else RED)
+        statusLine?.text = (if (ok) "✔ पूरा • " else "⚠ रुका • ") + sec + " सेकंड"
+        statusRow?.visibility = View.VISIBLE
+    }
+
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            if (!tickOn) return
+            val now = System.currentTimeMillis()
+            val total = (now - workStart) / 1000
+            val stuck = (now - stageSince) / 1000
+            val warn = stuck >= 45
+            statusLine?.setTextColor(if (warn) RED else GOLD)
+            statusLine?.text = (if (warn) "⚠ अटका लगता है: " else "⏳ ") + stageText + " • चरण " + stuck + " सेकंड • कुल " + total + " सेकंड"
+            statusRetry?.visibility = if (warn) View.VISIBLE else View.GONE
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun isNetErr(e: String?): Boolean {
+        val m = (e ?: "").lowercase()
+        return listOf("unknownhost", "unable to resolve", "timeout", "timed out", "failed to connect", "network", "connect", "नेट", "ioexception", "socket").any { m.contains(it) }
+    }
+
     private fun renderChat() {
         stopBkTimer()
         prefs.edit().putString("screen", "chat").apply()
@@ -354,6 +424,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 renderChat()
             }))
         root.addView(top)
+        root.addView(buildStatusStrip())
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -376,6 +447,16 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         fitInsets(root)
         setContentView(root)
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        if (busy) { statusRow?.visibility = View.VISIBLE; if (!tickOn) { tickOn = true; ui.post(tick) } }   // work still running: show the strip again
+        else {   // 2.10.0: an unfinished question (app was closed / killed / net lost) is picked up again, at most twice
+            val pq = prefs.getString("pending_q", "") ?: ""
+            val pn = prefs.getInt("pending_n", 0)
+            if (pq.isNotEmpty() && pn < 2) {
+                prefs.edit().putInt("pending_n", pn + 1).apply()
+                add(Msg("model", "↻ पिछला सवाल अधूरा रह गया था — वहीं से फिर शुरू कर रहा हूँ।", "info"))
+                ui.postDelayed({ if (!busy) askAi(pq) }, 800)
+            } else if (pq.isNotEmpty()) prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
+        }
     }
 
     private fun add(m: Msg) {
@@ -476,7 +557,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
         busy = true
         val waiting = label("🤖 AI सोच रहा है…", 12f, MUTED)
-        chatBox?.addView(waiting)
+        startWork(question)
+        val myGen = ++gen
         chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
         val model = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
         val web = prefs.getBoolean("ai_web", true)
@@ -500,6 +582,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val memQ = Regex("मेमोरी|याद|नोटबुक|बैकअप|memory", RegexOption.IGNORE_CASE).containsMatchIn(question)
         if (memQ) history.add(history.size - 1, ChatTurn("user", "ऐप की अपनी याद (असली, अभी की): नोटबुक में ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी GitHub रेपो ${MemorySync.REPO} में होता है" + (if (review.lastList().isNotEmpty()) " • ऐप की ताज़ा सुधार-सूची:\n" + review.lastList() else "") + "\nइसी के आधार पर जवाब दो; यह मत कहना कि याद/मेमोरी नहीं है।"))
+        stage("स्रोत पढ़ रहा (याद / GitHub / कोड)")
         Thread {
             if (ciQ) {   // 2.9.1: GitHub questions get the REAL CI status + workflow files, so the AI never says "I cannot see GitHub"
                 try {
@@ -542,6 +625,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 bump(if (r.error == null) "gemini_ok" else "gemini_err")
                 return r
             }
+            stage("AI जवाब लिख रहा")
+            fun compute(): AiAnswer {
             var ans: AiAnswer
             if (nvPrimary) {
                 // NVIDIA first. Questions that need today's facts try Gemini first (it can search Google), when its key is there.
@@ -556,8 +641,21 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
                 if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
             }
+            return ans
+            }
+            var ans = compute()
+            var tries = 0
+            while (ans.error != null && isNetErr(ans.error) && tries < 5) {   // 2.10.0: net lost -> wait and try again by itself
+                tries++
+                val wait = 5 * tries
+                stage("नेट नहीं मिला — " + wait + " सेकंड में फिर कोशिश (" + tries + "/5)")
+                try { Thread.sleep(wait * 1000L) } catch (e: Exception) { }
+                stage("फिर कोशिश " + tries + "/5")
+                ans = compute()
+            }
             val serious = codeQ || tvQ || ciQ
             if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 30) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
+                stage("कोड से मिलान (दूसरी जाँच)")
                 try {
                     val h2 = ArrayList(history)
                     h2.add(ChatTurn("model", ans.text))
@@ -584,7 +682,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 }.start()
             }
             runOnUiThread {
+                if (myGen != gen) return@runOnUiThread   // a newer 'फिर कोशिश' run owns the screen now
                 busy = false
+                finishWork(ans.error == null)
                 chatBox?.removeView(waiting)
                 if (ans.error != null) {
                     add(Msg("model", "⚠ " + ans.error, "info"))
