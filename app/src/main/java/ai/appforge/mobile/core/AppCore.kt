@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.15.0"
+        const val VERSION = "2.16.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -95,6 +95,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "Voting King V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "Voting King V3").apply()
         AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
+        AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
+        try { val j = org.json.JSONObject(prefs.getString("nv_speed", "{}") ?: "{}"); AiClient.nvSpeed = j.keys().asSequence().associateWith { j.getDouble(it) } } catch (e: Exception) { }
         loadChat()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
             try { val last = prefs.getLong("compact_at", 0L); if (System.currentTimeMillis() - last > 7L * 86400000) { notebook.compactWeekly(); prefs.edit().putLong("compact_at", System.currentTimeMillis()).apply() } } catch (e: Exception) { }
@@ -307,6 +309,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 toast("याद में सेव हुआ")
             })
             if (m.src != "ai") btns.addView(action("🤖 AI से पूछें") { askAi(m.q) })
+            if (m.src != "ai" && m.src != "info") btns.addView(action("🔀 चारों से") { askAll(m.q) })
             box.addView(btns)
         }
         return box
@@ -634,8 +637,45 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }.start()
     }
 
+    /** 2.16.0: the same question to all four NVIDIA models at once, then the strongest one writes ONE result (agreed / doubtful / different + best path). */
+    private fun askAll(question: String) {
+        if (busy) return
+        val nvKey = secrets.get("nvidia") ?: ""
+        if (nvKey.isBlank()) { add(Msg("model", "'चारों से' के लिए ⚙ AI सेटिंग में NVIDIA चाबी चाहिए।", "info")); return }
+        busy = true
+        startWork(question)
+        val myGen = ++gen
+        stage("चारों NVIDIA मॉडल से एक साथ पूछ रहा (अधिकतम 90 सेकंड)")
+        val hist = mutableListOf<ChatTurn>()
+        if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन", RegexOption.IGNORE_CASE).containsMatchIn(question)) { try { val c = botKingContext(); if (c.isNotEmpty()) hist.add(ChatTurn("user", c)) } catch (e: Exception) { } }
+        hist.add(ChatTurn("user", question))
+        Thread {
+            val runs = try { AiClient.nvidiaAll(nvKey, hist, "आप AppForge AI हैं। सरल हिंदी में सीधा और सटीक जवाब दें। जो पता नहीं उसे अनुमान न बताएँ। कोड/कमांड सुझाएँ तो बताएँ वह क्या करेगा।") } catch (e: Exception) { emptyList() }
+            if (myGen != gen) return@Thread
+            val ok = runs.filter { it.answer.error == null }
+            runOnUiThread { if (myGen == gen) stage("जवाब आए: " + ok.size + "/4 — सार बन रहा है") }
+            val judged = if (ok.size >= 2) AiClient.nvidiaJudge(nvKey, question, ok) else null
+            runOnUiThread {
+                if (myGen != gen) return@runOnUiThread
+                busy = false
+                finishWork(ok.isNotEmpty())
+                val sb = StringBuilder("🔀 चारों से पूछा:\n")
+                runs.forEach { r -> sb.append("• ").append(r.model.substringAfter('/')).append(" — ").append(if (r.answer.error == null) String.format("%.1f से ✓", r.sec) else "✗ " + r.answer.error.take(60)).append("\n") }
+                val missing = AiClient.NV_CHOICES.filter { m -> runs.none { it.model == m } }
+                if (missing.isNotEmpty()) sb.append("• समय में नहीं आए: ").append(missing.joinToString { it.substringAfter('/') }).append("\n")
+                add(Msg("model", sb.toString().trim(), "info"))
+                if (ok.isEmpty()) { add(Msg("model", "⚠ किसी मॉडल से जवाब नहीं मिला। चाबी/नेट देखें।", "info")); return@runOnUiThread }
+                if (judged != null && judged.error == null) add(Msg("model", "🧭 सार और सबसे अच्छा रास्ता:\n" + judged.text, "ai", question))
+                else ok.forEach { add(Msg("model", "🔹 " + it.model.substringAfter('/') + ":\n" + it.answer.text.take(3000), "ai", question)) }
+                ok.forEach { add(Msg("model", "▸ " + it.model.substringAfter('/') + " का पूरा जवाब:\n" + it.answer.text.take(3000), "info")) }
+            }
+        }.start()
+    }
+
     private fun askAi(question: String) {
         if (busy) return
+        val allPre = Regex("^\\s*(चारों से|चारो से|सबसे)\\s*[:：-]?\\s*").find(question)
+        if (allPre != null && question.length > allPre.value.length + 3) { askAll(question.substring(allPre.value.length)); return }
         val key = secrets.get("gemini") ?: ""
         val nvKey = secrets.get("nvidia") ?: ""
         if (key.isBlank() && nvKey.isBlank()) {
@@ -706,9 +746,10 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             fun viaNv(): AiAnswer {
                 val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
                 stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
-                val r = if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history, fastOk)
+                AiClient.nvNote = { m -> runOnUiThread { stage(m) } }
+                val r = try { if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history, fastOk) } finally { AiClient.nvNote = null }
                 bump(if (r.error == null) "nv_ok" else "nv_err")
-                if (r.error == null) usedSource = "NVIDIA " + AiClient.nvModel.substringAfter('/')
+                if (r.error == null) usedSource = "NVIDIA " + (AiClient.nvUsed.ifBlank { AiClient.nvModel }).substringAfter('/')
                 return r
             }
             fun viaGem(): AiAnswer {
@@ -951,6 +992,22 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val ghField = field(if (hasGh) "GitHub टोकन सेव है (बदलनी हो तो नया चिपकाएँ)" else "GitHub टोकन (github_pat_...) यहाँ चिपकाएँ")
         ghField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         content.addView(ghField)
+        content.addView(check("nv_fallback", "NVIDIA का एक मॉडल फेल हो तो अगले मॉडल पर अपने-आप जाए (रोज़ के सवाल: तेज़ पहले; कोड/कठिन: बड़ा मॉडल पहले)", true).also { cb -> cb.setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("nv_fallback", v).apply(); AiClient.nvFallbackOn = v } })
+        val speedOut = label(if (AiClient.nvSpeed.isEmpty()) "गति-जाँच अभी नहीं हुई — तेज़ लेन का क्रम: " + AiClient.nvFastLane().joinToString(" → ") { it.substringAfter('/') } else "नापी गति: " + AiClient.nvSpeed.entries.sortedBy { it.value }.joinToString(" • ") { it.key.substringAfter('/') + " " + String.format("%.1f", it.value) + " से" }, 12f, MUTED)
+        content.addView(speedOut)
+        content.addView(action("⚡ चारों मॉडल की गति-जाँच") {
+            val nk = secrets.get("nvidia") ?: ""
+            if (nk.isBlank()) { toast("पहले NVIDIA चाबी सेव करें"); return@action }
+            speedOut.text = "चारों से एक साथ पूछ रहा… (अधिकतम 70 सेकंड)"
+            Thread {
+                val runs = try { AiClient.nvidiaBenchmark(nk) } catch (e: Exception) { emptyList() }
+                val j = org.json.JSONObject(); AiClient.nvSpeed.forEach { (k, v) -> j.put(k, v) }
+                prefs.edit().putString("nv_speed", j.toString()).apply()
+                runOnUiThread {
+                    speedOut.text = runs.joinToString("\n") { (if (it.answer.error == null) "✓ " else "✗ ") + it.model.substringAfter('/') + " — " + String.format("%.1f", it.sec) + " से" + (if (it.answer.error != null) " (" + it.answer.error.take(50) + ")" else "") } + "\nतेज़ लेन अब: " + AiClient.nvFastLane().joinToString(" → ") { it.substringAfter('/') }
+                }
+            }.start()
+        })
         content.addView(check("primary_nv", "NVIDIA मुख्य AI (Gemini सिर्फ़ बैकअप और आज की ताज़ा जानकारी के लिए)", true))
         content.addView(check("learn", "ऐप हमारी बातचीत से सीखकर याद बनाए (हर जवाब के बाद छोटा सीखना)", true))
         content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे; परीक्षण में सीधा रास्ता ही बेहतर निकला)", false))

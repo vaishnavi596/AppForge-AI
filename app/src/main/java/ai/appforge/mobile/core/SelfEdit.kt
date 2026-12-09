@@ -81,7 +81,7 @@ object SelfEdit {
         null
     }
 
-    private fun ask(nv: String, prompt: String): AiAnswer = AiClient.nvidia(nv, listOf(ChatTurn("user", prompt)), SYS)
+    private fun ask(nv: String, prompt: String): AiAnswer = AiClient.nvidiaChain(nv, listOf(ChatTurn("user", prompt)), SYS, false)   // 2.16: quality lane with fallback
 
     private fun excerpt(src: String, words: List<String>): String {
         val lines = src.lines()

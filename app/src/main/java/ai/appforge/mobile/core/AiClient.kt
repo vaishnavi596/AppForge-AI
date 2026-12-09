@@ -177,12 +177,83 @@ object AiClient {
     /** Route A: Hindi straight to Nemotron. */
     /** 2.13.1: quick everyday questions go to a fast model (about 3-6 s); the big 550B model (20-55 s) is kept for code/CI/BOT KING questions. */
     const val NV_FAST = "meta/llama-3.3-70b-instruct"
-    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>, fast: Boolean = false): AiAnswer {
-        if (fast && nvModel == NVIDIA_MODEL) {
-            val r = nvidia(nvKey, history, SYSTEM_NV, NV_FAST)
-            if (r.error == null) return r
+    // ---------- 2.16.0: model ladder (fast lane / quality lane), cool-down of failed models, speed test, ask-all ----------
+    private val nvDown = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile var nvSpeed: Map<String, Double> = emptyMap()      // measured seconds per model (speed test), empty until measured
+    @Volatile var nvFallbackOn = true
+    @Volatile var nvUsed = ""                                    // the model that really answered last
+    @Volatile var nvNote: ((String) -> Unit)? = null             // status-strip reporter (set by the chat while a question runs)
+    const val NV_ULTRA253 = "nvidia/llama-3.1-nemotron-ultra-253b-v1"
+    const val NV_R1 = "deepseek-ai/deepseek-r1"
+    private const val DOWN_MS = 5 * 60 * 1000L
+
+    /** Quality lane (code, CI, hard analysis): the biggest models first; the slow thinking model is left out. */
+    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL, NV_ULTRA253, NV_FAST)
+
+    /** Fast lane (everyday questions): ordered by the measured speed when a speed test exists, else the known order. */
+    fun nvFastLane(): List<String> {
+        val known = listOf(NV_FAST, NVIDIA_MODEL, NV_ULTRA253, NV_R1)
+        val sp = nvSpeed
+        return if (sp.size >= 2) known.sortedBy { sp[it] ?: 9999.0 } else known
+    }
+
+    private fun lane(fast: Boolean): List<String> {
+        val l = if (fast) nvFastLane() else nvQualityLane()
+        return if (nvModel == NVIDIA_MODEL) l else listOf(nvModel) + l.filter { it != nvModel }
+    }
+
+    /** One question through the lane: the first model that answers wins; a failed one rests for 5 minutes. */
+    fun nvidiaChain(nvKey: String, history: List<ChatTurn>, system: String, fast: Boolean): AiAnswer {
+        if (!nvFallbackOn) { val r = nvidia(nvKey, history, system, nvModel); if (r.error == null) nvUsed = nvModel; return r }
+        var last = AiAnswer("", emptyList(), "कोई NVIDIA मॉडल उपलब्ध नहीं")
+        val now = System.currentTimeMillis()
+        var order = lane(fast).filter { (nvDown[it] ?: 0L) + DOWN_MS < now }
+        if (order.isEmpty()) order = lane(fast)   // everything is resting: try them anyway rather than give up
+        for ((i, m) in order.withIndex()) {
+            nvNote?.invoke("NVIDIA • " + m.substringAfter('/') + (if (i > 0) " (अगला मॉडल)" else ""))
+            val t0 = System.currentTimeMillis()
+            val r = nvidia(nvKey, history, system, m)
+            if (r.error == null) { nvUsed = m; nvDown.remove(m); return r }
+            last = r
+            if (r.error?.contains("चाबी") == true) return r          // key problems are the same for every model
+            nvDown[m] = System.currentTimeMillis()
+            nvNote?.invoke(m.substringAfter('/') + " फेल (" + ((System.currentTimeMillis() - t0) / 1000) + " से) → अगला")
         }
-        return nvidia(nvKey, history, SYSTEM_NV)
+        return last
+    }
+
+    fun nvidiaDirect(nvKey: String, history: List<ChatTurn>, fast: Boolean = false): AiAnswer = nvidiaChain(nvKey, history, SYSTEM_NV, fast)
+
+    class NvRun(val model: String, val sec: Double, val answer: AiAnswer)
+
+    /** The same question to several models at once (each on its own thread); whatever is back within the limit is returned. */
+    fun nvidiaAll(nvKey: String, history: List<ChatTurn>, system: String, models: List<String> = NV_CHOICES, limitMs: Long = 90000L): List<NvRun> {
+        val out = java.util.concurrent.CopyOnWriteArrayList<NvRun>()
+        val threads = models.map { m ->
+            Thread {
+                val t0 = System.currentTimeMillis()
+                val r = nvidia(nvKey, history, system, m)
+                out.add(NvRun(m, (System.currentTimeMillis() - t0) / 1000.0, r))
+            }.also { it.start() }
+        }
+        val end = System.currentTimeMillis() + limitMs
+        for (t in threads) { val left = end - System.currentTimeMillis(); if (left > 0) try { t.join(left) } catch (e: Exception) { } }
+        return out.toList().sortedBy { it.sec }
+    }
+
+    /** Speed test: the same short question to every model; the measured seconds order the fast lane from now on. */
+    fun nvidiaBenchmark(nvKey: String): List<NvRun> {
+        val runs = nvidiaAll(nvKey, listOf(ChatTurn("user", "एक छोटे वाक्य में बताइए: शेयर बाज़ार में स्टॉप-लॉस क्या होता है?")), SYSTEM_NV, NV_CHOICES, 70000L)
+        nvSpeed = runs.filter { it.answer.error == null }.associate { it.model to it.sec }
+        return runs
+    }
+
+    /** The strongest model reads every answer and writes ONE result: what all agree on, what only some say, where they differ. */
+    fun nvidiaJudge(nvKey: String, question: String, runs: List<NvRun>): AiAnswer {
+        val sb = StringBuilder("मालिक का सवाल:\n").append(question.take(6000)).append("\n\nनीचे अलग-अलग AI के जवाब हैं:\n")
+        runs.filter { it.answer.error == null }.forEachIndexed { i, r -> sb.append("\n--- AI ").append(i + 1).append(" (").append(r.model.substringAfter('/')).append(") ---\n").append(r.answer.text.take(4500)).append("\n") }
+        sb.append("\nआपका काम: (1) जिन बातों पर सब सहमत हैं वे 'पक्की'; (2) जो सिर्फ़ कुछ ने कहीं वे 'शक वाली'; (3) जहाँ जवाब अलग हैं वहाँ अंतर और कौन सही लगता है, कारण सहित; (4) अंत में सबसे अच्छा एक रास्ता और उसके पहले 2-3 कदम। सरल हिंदी, छोटा। जो पता नहीं उसे अनुमान न बताएँ।")
+        return nvidiaChain(nvKey, listOf(ChatTurn("user", sb.toString())), SYSTEM_NV, false)
     }
 
     /** Learning: up to 2 lasting facts / decisions / preferences from one exchange (empty when there is nothing worth keeping). */
