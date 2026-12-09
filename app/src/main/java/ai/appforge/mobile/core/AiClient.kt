@@ -45,6 +45,46 @@ object AiClient {
         return first
     }
 
+    /** 2.27.0: Gemini looks at a picture (JPEG, base64) and returns what it says / shows. */
+    fun geminiVision(apiKey: String, jpegB64: String, prompt: String): AiAnswer {
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpegB64))))))
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$DEFAULT_MODEL:generateContent").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 120000; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8"); conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) { val msg = try { JSONObject(raw).getJSONObject("error").optString("message") } catch (e: Exception) { raw.take(200) }; return AiAnswer("", emptyList(), explain(code, msg)) }
+            parse(raw)
+        } catch (e: Exception) { AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
+    }
+
+    /** 2.27.0: Gemini draws a picture. Returns (image bytes, extension) or (null, error text). */
+    fun geminiImage(apiKey: String, prompt: String): Pair<ByteArray?, String> {
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT").put("IMAGE")))
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 180000; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8"); conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) { val msg = try { JSONObject(raw).getJSONObject("error").optString("message") } catch (e: Exception) { raw.take(200) }; return Pair(null, explain(code, msg) + " (चित्र बनाने का मॉडल इस चाबी पर चालू न हो तो ऐसा होता है)") }
+            val parts = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            if (parts != null) for (i in 0 until parts.length()) {
+                val p = parts.getJSONObject(i)
+                val d = p.optJSONObject("inlineData") ?: p.optJSONObject("inline_data") ?: continue
+                val b = android.util.Base64.decode(d.optString("data"), android.util.Base64.DEFAULT)
+                return Pair(b, if (d.optString("mimeType", d.optString("mime_type")).contains("jpeg")) "jpg" else "png")
+            }
+            Pair(null, "मॉडल ने चित्र नहीं दिया (शायद सवाल रोका गया): " + raw.take(160))
+        } catch (e: Exception) { Pair(null, "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
+    }
+
     private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()

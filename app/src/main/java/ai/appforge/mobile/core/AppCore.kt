@@ -24,6 +24,7 @@ import android.view.WindowInsets
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -38,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.26.0"
+        const val VERSION = "2.27.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -70,6 +71,8 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private var chatInput: EditText? = null
     private var busy = false
     private val voiceRequest = 41
+    private val imgRequest = 42
+    @Volatile private var pendingImg: String? = null   // 2.27.0: a picked picture (JPEG, base64) waiting for the question
     private val ui = Handler(Looper.getMainLooper())
     private var bkTimer: Runnable? = null
     private var bkBusy = false
@@ -324,6 +327,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         "memory" -> "📒 याद"
         "web" -> "🌐 नेट"
         "ai" -> "🤖 AI"
+        "img" -> "🎨 चित्र"
         else -> "ℹ"
     }
 
@@ -337,6 +341,18 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         lp.setMargins(if (mine) dp(36) else 0, dp(4), if (mine) 0 else dp(24), dp(4))
         box.layoutParams = lp
         if (!mine) box.addView(label(srcLabel(m.src), 11f, GOLD, true))
+        if (m.src == "img") {   // 2.27.0: a drawn picture
+            try {
+                val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                val bmp = android.graphics.BitmapFactory.decodeFile(m.text, o)
+                if (bmp != null) { val iv = ImageView(this); iv.setImageBitmap(bmp); iv.adjustViewBounds = true; iv.maxHeight = dp(380); box.addView(iv) } else box.addView(label("(चित्र की फ़ाइल नहीं मिली — फ़ोन बदलने/ऐप हटाने पर यह जाती है)", 12f, MUTED))
+            } catch (e: Throwable) { box.addView(label("(चित्र खुल नहीं सका)", 12f, MUTED)) }
+            val br = row()
+            br.addView(action("💾 गैलरी में सेव") { saveToGallery(m.text) })
+            if (m.q.isNotEmpty()) br.addView(action("↻ दोबारा बनाओ") { if (!busy) runGenJob(m.q) })
+            box.addView(br)
+            return box
+        }
         box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
         if (!mine) box.addView(action("📋 कॉपी") { copyText("AppForge", m.text) })
         if (!mine && m.q.isNotEmpty()) {
@@ -586,7 +602,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val input = field("यहाँ लिखें या 🎤 दबाकर बोलें…")
         input.maxLines = 5
         input.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        val bottom = row(input, action("🎤") { startVoice() }, action("➤", true) { send() })
+        val bottom = row(input, action("📎") { pickImage() }, action("🎤") { startVoice() }, action("➤", true) { send() })
         bottom.setPadding(dp(8), dp(6), dp(8), dp(8))
         bottom.setBackgroundColor(PANEL)
         root.addView(bottom)
@@ -624,9 +640,19 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private fun send() {
         val input = chatInput ?: return
         val text = input.text.toString().trim()
-        if (text.isEmpty() || busy) return
+        if ((text.isEmpty() && pendingImg == null) || busy) return
         input.setText("")
+        val img = pendingImg
+        if (img != null) {   // 2.27.0: a picture is attached -> Gemini reads it, then the question goes the normal strict way
+            pendingImg = null
+            input.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
+            add(Msg("user", "🖼 (तस्वीर जुड़ी) " + text))
+            runImageJob(text, img)
+            return
+        }
         add(Msg("user", text))
+        val gm = Regex("^\\s*(तस्वीर|चित्र|फोटो|फ़ोटो|image|picture)\\s*(बनाओ|बना दो|बनाइए|बनाएँ|generate)\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
+        if (gm != null) { runGenJob(gm.groupValues[3].trim()); return }
         // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
         val t0 = text.trim('।', '.', ' ', '?')
         if (Regex("^(ci देखो|सीआई देखो|वर्कफ़्लो देखो|workflow देखो|ci स्थिति)$", RegexOption.IGNORE_CASE).matches(t0)) {
@@ -973,7 +999,88 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
     }
 
+    // ---- 2.27.0: pictures. A screenshot is read by Gemini (text, errors, what is shown); that text then goes to the normal strict pipeline (NVIDIA etc.) together with the question. "तस्वीर बनाओ: …" draws with Gemini. ----
+    private fun pickImage() {
+        try {
+            val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(i, "तस्वीर चुनें"), imgRequest)
+        } catch (e: Exception) { toast("तस्वीर चुनने की सुविधा नहीं मिली") }
+    }
+
+    private fun loadPicked(data: Intent?) {
+        val uri = data?.data ?: return
+        Thread {
+            try {
+                val bmp0 = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) } ?: throw RuntimeException("खुली नहीं")
+                val k = 1600f / maxOf(bmp0.width, bmp0.height)
+                val bmp = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp0, (bmp0.width * k).toInt(), (bmp0.height * k).toInt(), true) else bmp0
+                val bo = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, bo)
+                pendingImg = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP)
+                runOnUiThread { chatInput?.hint = "📎 तस्वीर जुड़ी है — सवाल लिखकर ➤ दबाएँ (खाली छोड़ें तो बस पढ़कर बताऊँगा)"; toast("तस्वीर जुड़ गई") }
+            } catch (e: Throwable) { runOnUiThread { toast("तस्वीर पढ़ नहीं सका: " + e.javaClass.simpleName) } }
+        }.start()
+    }
+
+    private fun runImageJob(text: String, img: String) {
+        val key = secrets.get("gemini") ?: ""
+        if (key.isBlank()) { add(Msg("model", "तस्वीर पढ़ने के लिए Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        busy = true
+        startWork("🖼 तस्वीर: " + text.take(60))
+        stage("Gemini तस्वीर पढ़ रहा")
+        val myGen = gen
+        Thread {
+            val r = try { AiClient.geminiVision(key, img, "यह एक स्क्रीनशॉट/तस्वीर है। (1) इसमें जो भी लिखा है (एरर, संदेश, कोड, आँकड़े) ज्यों का त्यों उतारो। (2) फिर 3-4 पंक्तियों में सरल हिंदी में बताओ कि तस्वीर में क्या दिख रहा है और कुछ गड़बड़ दिखे तो क्या।") } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+            runOnUiThread {
+                if (myGen != gen) return@runOnUiThread
+                busy = false
+                if (r.error != null || r.text.isBlank()) { add(Msg("model", "⚠ तस्वीर नहीं पढ़ी जा सकी: " + (r.error ?: "ख़ाली जवाब"), "info")); finishWork(false); return@runOnUiThread }
+                add(Msg("model", "🖼 तस्वीर से पढ़ा:\n" + r.text.trim(), "info"))
+                finishWork(true)
+                if (text.isNotBlank()) askAi(text + "\n\n[ऐप ने तस्वीर/स्क्रीनशॉट से यह पाठ पढ़ा, इसी के आधार पर जवाब दें]\n" + r.text.trim().take(3500))
+            }
+        }.start()
+    }
+
+    private fun runGenJob(prompt: String) {
+        val key = secrets.get("gemini") ?: ""
+        if (key.isBlank()) { add(Msg("model", "चित्र बनाने के लिए Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        busy = true
+        startWork("🎨 चित्र: " + prompt.take(60))
+        stage("Gemini चित्र बना रहा")
+        val myGen = gen
+        Thread {
+            val (bytes, info) = try { AiClient.geminiImage(key, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+            runOnUiThread {
+                if (myGen != gen) return@runOnUiThread
+                busy = false
+                if (bytes == null) { add(Msg("model", "⚠ चित्र नहीं बना: $info", "info")); finishWork(false); return@runOnUiThread }
+                try {
+                    val f = java.io.File(filesDir, "gen_" + System.currentTimeMillis() + "." + info)
+                    f.writeBytes(bytes)
+                    add(Msg("model", f.absolutePath, "img", prompt))
+                    finishWork(true)
+                } catch (e: Exception) { add(Msg("model", "⚠ चित्र सेव नहीं हुआ: " + e.javaClass.simpleName, "info")); finishWork(false) }
+            }
+        }.start()
+    }
+
+    private fun saveToGallery(path: String) {
+        try {
+            val f = java.io.File(path)
+            val cv = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, f.name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, if (f.name.endsWith("jpg")) "image/jpeg" else "image/png")
+                if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AppForgeAI")
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw RuntimeException("जगह नहीं मिली")
+            contentResolver.openOutputStream(uri)!!.use { it.write(f.readBytes()) }
+            toast("गैलरी में सेव हुआ (Pictures/AppForgeAI)")
+        } catch (e: Exception) { toast("सेव नहीं हुआ: " + e.javaClass.simpleName) }
+    }
+
     override fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == imgRequest && resultCode == Activity.RESULT_OK) { loadPicked(data); return }
         if (requestCode == voiceRequest && resultCode == Activity.RESULT_OK) {
             val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
             val f = chatInput ?: return
