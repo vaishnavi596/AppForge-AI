@@ -492,7 +492,6 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         fitInsets(root)
         setContentView(root)
         if (busy && tickOn) { insertInChat(makeStatusStrip()); ui.post(tick) }   // work still running: show the strip again
-        scrollQuestionToTop()
         else {   // 2.10.0: an unfinished question (app was closed / killed / net lost) is picked up again, at most twice
             val pq = prefs.getString("pending_q", "") ?: ""
             val pn = prefs.getInt("pending_n", 0)
@@ -502,6 +501,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 ui.postDelayed({ if (!busy) askAi(pq) }, 800)
             } else if (pq.isNotEmpty()) prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
         }
+        scrollQuestionToTop()
     }
 
     private fun add(m: Msg) {
