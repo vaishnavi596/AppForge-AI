@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.13.1"
+        const val VERSION = "2.14.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -354,6 +354,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private var stepsLine: TextView? = null
     private var statusSpin: ProgressBar? = null
     private var statusRetry: Button? = null
+    private var statusStop: Button? = null
     private var chatSpacer: View? = null
     private var lastUserView: View? = null
     private var tickOn = false
@@ -398,7 +399,21 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         tv.setPadding(dp(8), 0, 0, 0)
         val rb = action("↻ फिर कोशिश") { if (pendingQuestion.isNotEmpty()) { busy = false; askAi(pendingQuestion) } }
         rb.visibility = View.GONE
-        r.addView(sp); r.addView(tv); r.addView(rb)
+        val stopBtn = action("⏹ रोकें") {
+            gen++   // the running thread's result is ignored from now on
+            prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
+            busy = false
+            if (tickOn) {
+                tickOn = false
+                stage("")
+                statusSpin?.visibility = View.GONE; statusRetry?.visibility = View.GONE; statusStop?.visibility = View.GONE
+                statusLine?.setTextColor(RED); statusLine?.setPadding(0, 0, 0, 0)
+                statusLine?.text = "⏹ रोक दिया • " + ((System.currentTimeMillis() - workStart) / 1000) + " सेकंड"
+                stepsLine?.text = stepsText()
+            }
+        }
+        r.addView(sp); r.addView(tv); r.addView(rb); r.addView(stopBtn)
+        statusStop = stopBtn
         val st = label("", 11f, MUTED)
         col.addView(r); col.addView(st)
         statusRow = col; statusLine = tv; stepsLine = st; statusSpin = sp; statusRetry = rb
@@ -424,7 +439,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         stage("")   // closes the last step
         tickOn = false
         val sec = (System.currentTimeMillis() - workStart) / 1000.0
-        statusSpin?.visibility = View.GONE; statusRetry?.visibility = View.GONE
+        statusSpin?.visibility = View.GONE; statusRetry?.visibility = View.GONE; statusStop?.visibility = View.GONE
         statusLine?.setTextColor(if (ok) GREEN else RED)
         statusLine?.setPadding(0, 0, 0, 0)
         statusLine?.text = (if (ok) "✔ पूरा • " else "⚠ रुका • ") + (Math.round(sec * 10) / 10.0) + " सेकंड" + (if (usedSource.isNotEmpty()) " • " + usedSource else "")
@@ -527,17 +542,18 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }
         if (t0 == "मदद पैकेज" || t0 == "मदद-पैकेज") { copyHelpPack(); return }
         if (!text.startsWith("ऐप बदलो") && Regex("(अपने आप|खुद|ख़ुद).{0,20}(सुधार|बदल)").containsMatchIn(text) && text.length < 140) {
-            add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))
+            add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' (4G AI), 'बॉट बदलो:' (BOT KING) या 'टीवी बदलो:' (TV ऐप) लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nबॉट बदलो: स्टॉप की सीमा बदलो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))
             return
         }
         // 0. 2.5 self-edit commands
         val ghTok = secrets.get("github") ?: ""
-        val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो)\\s*[:：-]?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
+        val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो|बॉट बदलो|बोट बदलो|BOT KING बदलो|बॉट किंग बदलो|टीवी बदलो|टीवी ऐप बदलो|TV बदलो)\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
+        val selfTarget = selfReq?.groupValues?.get(1)?.lowercase()?.let { k -> if (k.startsWith("बॉट") || k.startsWith("बोट") || k.startsWith("bot")) SelfEdit.BK else if (k.startsWith("टीवी") || k.startsWith("tv")) SelfEdit.TV else SelfEdit.APP } ?: SelfEdit.APP
         val selfCmd = text.trim('।', '.', ' ')
         if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
             if (selfReq != null) {   // 2.5.1: one request does everything: propose, wait for CI, merge when green, retry when red
                 Thread {
-                    try { SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim()) { m -> runOnUiThread { add(Msg("model", m, "info")) } } }
+                    try { SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim(), selfTarget) { m -> runOnUiThread { add(Msg("model", m, "info")) } } }
                     catch (e: Exception) { runOnUiThread { add(Msg("model", "⚠ गड़बड़ी: " + e.javaClass.simpleName, "info")) } }
                 }.start()
                 return
@@ -908,7 +924,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             })
         }
         val hasGh = secrets.has("github")
-        content.addView(label("ऐप ख़ुद को बदले (चैट में 'ऐप बदलो: …') • GitHub टोकन " + (if (hasGh) "सेव है ✓" else "नहीं है") + " • सिर्फ़ AppForge-AI रेपो का, Contents+Actions पढ़ना/लिखना", 12f, if (hasGh) GREEN else MUTED))
+        content.addView(label("ऐप ख़ुद को बदले (चैट में 'ऐप बदलो: …') • GitHub टोकन " + (if (hasGh) "सेव है ✓" else "नहीं है") + " • 3 रेपो: AppForge-AI, volume-king, tv-app (Contents + Actions पढ़ना/लिखना)", 12f, if (hasGh) GREEN else MUTED))
         val ghField = field(if (hasGh) "GitHub टोकन सेव है (बदलनी हो तो नया चिपकाएँ)" else "GitHub टोकन (github_pat_...) यहाँ चिपकाएँ")
         ghField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         content.addView(ghField)
