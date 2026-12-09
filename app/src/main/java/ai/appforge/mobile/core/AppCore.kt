@@ -38,7 +38,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.10.0"
+        const val VERSION = "2.10.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -98,6 +98,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         loadChat()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
             try { val last = prefs.getLong("compact_at", 0L); if (System.currentTimeMillis() - last > 7L * 86400000) { notebook.compactWeekly(); prefs.edit().putLong("compact_at", System.currentTimeMillis()).apply() } } catch (e: Exception) { }
+            try { notebook.purgeBad() } catch (e: Exception) { }
             try { review.daily(secrets.get("nvidia") ?: "", notebook) } catch (e: Exception) { } }.start()
         renderHome()
     }

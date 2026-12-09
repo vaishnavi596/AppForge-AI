@@ -68,12 +68,21 @@ class Notebook(private val prefs: SharedPreferences) {
         return old.size
     }
 
+    /** 2.10.1: "I have no GitHub / memory access, paste it here" is the model's habit, not a fact. Such lines must never live in the notebook (the app kept feeding them back to the AI). */
+    fun purgeBad(): Int {
+        val bad = all().filter { isDenial(it.q + " " + it.a) }
+        if (bad.isEmpty()) return 0
+        save(all().filter { e -> bad.none { it.q == e.q } })
+        return bad.size
+    }
+
     fun remove(q: String) = save(all().filter { it.q != q })
 
     /** A fact the app learned from a conversation (at most 60 are kept, oldest first to go). */
     fun addLearned(fact: String, topic: String = "") {
         val f = fact.trim().trimStart('-', '•', '*', ' ').take(260)
         if (f.length < 12) return
+        if (isDenial(f)) return   // never learn the model's own "I cannot access X" as a fact
         if (Regex("nvapi|AIza|github_pat|ghp_|[A-Za-z0-9_\\-]{32,}|\\d{10,}").containsMatchIn(f)) return   // never keep anything that looks like a key or a number
         val q = "सीखा: " + f.take(60)
         if (all().any { it.q == q && it.s < 0 }) return
@@ -90,6 +99,9 @@ class Notebook(private val prefs: SharedPreferences) {
     }
 
     companion object {
+        private val DENIAL = Regex("(नहीं|न)\\s*(देख|कर|पढ़|खोल|चला)\\s*(सकता|सकती|पाता)|एक्सेस\\s*(नहीं|नही)|कोई\\s*एक्सेस|यहाँ\\s*पेस्ट|पेस्ट\\s*कर|no access|cannot access|can't access|स्थायी\\s*मेमोरी\\s*नहीं|मेमोरी\\s*बैंक\\s*नहीं", RegexOption.IGNORE_CASE)
+        fun isDenial(t: String) = DENIAL.containsMatchIn(t)
+
         private val stop = setOf("है", "हैं", "का", "की", "के", "को", "में", "से", "पर", "और", "क्या", "कैसे", "यह", "वह", "एक", "भी",
             "तो", "ही", "कि", "the", "a", "is", "to", "of", "in", "and", "what", "how")
 
