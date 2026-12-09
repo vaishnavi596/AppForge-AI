@@ -27,7 +27,29 @@ object SelfEdit {
 
     class Pending(val branch: String, val summary: String, val files: List<String>, val target: Target)
 
-    @Volatile var pending: Pending? = null
+    private var store: android.content.SharedPreferences? = null
+    @Volatile private var pend: Pending? = null
+    var pending: Pending?
+        get() = pend
+        set(v) {
+            pend = v
+            try {
+                store?.edit()?.apply {
+                    if (v == null) remove("selfedit_pending") else putString("selfedit_pending", JSONObject().put("b", v.branch).put("s", v.summary).put("f", org.json.JSONArray(v.files)).put("t", listOf(APP, TV, BK).indexOf(v.target)).toString())
+                }?.apply()
+            } catch (_: Exception) {}
+        }
+
+    /** 2.15: the waiting change survives an app restart (restored from prefs once). */
+    fun restore(p: android.content.SharedPreferences) {
+        store = p
+        if (pend != null) return
+        try {
+            val j = JSONObject(p.getString("selfedit_pending", null) ?: return)
+            val f = j.getJSONArray("f")
+            pend = Pending(j.getString("b"), j.getString("s"), List(f.length()) { f.getString(it) }, listOf(APP, TV, BK).getOrElse(j.getInt("t")) { APP })
+        } catch (_: Exception) {}
+    }
 
     private fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection

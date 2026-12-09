@@ -548,6 +548,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         // 0. 2.5 self-edit commands
         val ghTok = secrets.get("github") ?: ""
         val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो|बॉट बदलो|बोट बदलो|BOT KING बदलो|बॉट किंग बदलो|टीवी बदलो|टीवी ऐप बदलो|TV बदलो)\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
+        SelfEdit.restore(prefs)
         val selfTarget = selfReq?.groupValues?.get(1)?.lowercase()?.let { k -> if (k.startsWith("बॉट") || k.startsWith("बोट") || k.startsWith("bot")) SelfEdit.BK else if (k.startsWith("टीवी") || k.startsWith("tv")) SelfEdit.TV else SelfEdit.APP } ?: SelfEdit.APP
         val selfCmd = text.trim('।', '.', ' ')
         if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
