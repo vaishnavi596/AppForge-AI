@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.36.0"
+        const val VERSION = "2.37.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -120,6 +120,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         RepoTools.extra = RepoTools.parseExtra(prefs.getString("extra_repos", "") ?: "")
         try { val j = org.json.JSONObject(prefs.getString("nv_speed", "{}") ?: "{}"); AiClient.nvSpeed = j.keys().asSequence().associateWith { j.getDouble(it) } } catch (e: Exception) { }
         loadChat()
+        try { Knowledge.init(filesDir); Thread { try { if (Knowledge.refresh()) runOnUiThread { try { renderHome() } catch (e: Exception) { } } } catch (e: Exception) { } }.start() } catch (e: Exception) { }   // 2.37.0: own knowledge packs
         try { seedMemory() } catch (e: Exception) { }
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
             try {   // 2.20.0: empty chat after a reinstall -> bring the backed-up conversation back
@@ -271,7 +272,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             tile("🗨", "AI चैट", "हल-किताब → याद → नेट → AI") { renderChat() },
             tile("📋", "रिपोर्ट जाँच", "BOT KING रिपोर्ट चिपकाएँ") { renderReportCheck() }))
         content.addView(row(
-            tile("📒", "याद (नोटबुक)", "${notebook.all().size} सेव जवाब • ${MemorySync.status}") { renderNotebook() },
+            tile("📒", "याद (नोटबुक)", "${notebook.all().size} सेव जवाब • ${MemorySync.status} • ${Knowledge.status}") { renderNotebook() },
             tile("📁", "प्रोजेक्ट", "${projects().size} प्रोजेक्ट") { renderProjects() }))
         content.addView(row(
             tile("⚙", "AI सेटिंग", "चाबी • मॉडल • नेट") { renderAiSettings() },
@@ -703,6 +704,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             add(Msg("model", rule.first + "\n" + rule.second, "rules", text))
             return
         }
+        // 1b. 2.37.0: the app's own knowledge packs (study / architecture / app-building), offline
+        val kd = try { Knowledge.direct(text) } catch (e: Exception) { null }
+        if (kd != null) { add(Msg("model", kd.first + "\n" + kd.second, "rules", text)); return }
         // 2. own memory
         val saved = notebook.find(text)
         if (saved != null) {
@@ -836,6 +840,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             val mem = notebook.relevant(question, 4)
             if (mem.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", "आपकी याद (पहले की बातों से सीखा), ज़रूरी लगे तो ही काम में लें:\n" + mem.joinToString("\n") { "• " + it.a.take(220) }))
         }
+        try { val kc = Knowledge.contextFor(question); if (kc.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", kc)) } catch (e: Exception) { }   // 2.37.0: the AI is asked last, with the best knowledge entries as context
         val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
         val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
