@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.34.0"
+        const val VERSION = "2.35.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -744,8 +744,24 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val hist = mutableListOf<ChatTurn>()
         if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन", RegexOption.IGNORE_CASE).containsMatchIn(question)) { try { val c = botKingContext(); if (c.isNotEmpty()) hist.add(ChatTurn("user", c)) } catch (e: Exception) { } }
         hist.add(ChatTurn("user", question))
+        val bkQ = Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|रिपोर्ट", RegexOption.IGNORE_CASE).containsMatchIn(question)
+        val ghTok = secrets.get("github") ?: ""
         Thread {
-            val runs = try { AiClient.nvidiaAll(nvKey, hist, "आप AppForge AI हैं। सरल हिंदी में सीधा और सटीक जवाब दें। जो पता नहीं उसे अनुमान न बताएँ। कोड/कमांड सुझाएँ तो बताएँ वह क्या करेगा।") } catch (e: Exception) { emptyList() }
+            // 2.35.0: "सच्चाई-पन्ना" - before the models answer, the two status files of BOT KING are read from GitHub, so system state (simulator off, token renewal, which rules are live)
+            // comes from the files and not from the models' guesses. Without this the four models answered with 0 files read and invented problems.
+            var truthNote = ""
+            if (bkQ && ghTok.isNotBlank()) {
+                val sb = StringBuilder()
+                for (path in listOf("docs/BOT_KING_DECISIONS_20261209.md", "docs/BOT_KING_WORK_LOG.md")) {
+                    val t = try { RepoTools.run("read_file", JSONObject().put("repo", "vaishnavi596/volume-king").put("path", path).put("start", 1).put("end", 300).toString(), ghTok) } catch (e: Exception) { "" }
+                    if (t.isNotBlank() && !t.startsWith("फ़ाइल नहीं")) sb.append(t.take(9000)).append("\n\n")
+                }
+                if (sb.isNotBlank()) {
+                    truthNote = "सच्चाई-पन्ना (GitHub से अभी पढ़ा; सिमुलेटर/टोकन/नियम/सुधारों की स्थिति सिर्फ़ इन्हीं से बताएँ। जो इनमें और रिपोर्ट में नहीं है उसे 'पक्का नहीं' लिखें, अपनी तरफ़ से समस्या न गढ़ें):\n" + sb
+                    hist.add(maxOf(0, hist.size - 1), ChatTurn("user", truthNote))
+                }
+            }
+            val runs = try { AiClient.nvidiaAll(nvKey, hist, "आप AppForge AI हैं। सरल हिंदी में सीधा और सटीक जवाब दें। जो पता नहीं उसे अनुमान न बताएँ। कोड/कमांड सुझाएँ तो बताएँ वह क्या करेगा। BOT KING के बारे में सिमुलेटर, टोकन और लागू नियमों की स्थिति सिर्फ़ दिए गए सच्चाई-पन्ने/रिपोर्ट से लें; जो दी गई सामग्री में नहीं है उसे 'पक्का नहीं' कहें और नई समस्याएँ न गढ़ें।") } catch (e: Exception) { emptyList() }
             if (myGen != gen) return@Thread
             val ok = runs.filter { it.answer.error == null }
             runOnUiThread { if (myGen == gen) stage("जवाब आए: " + ok.size + "/4 — सार बन रहा है") }
