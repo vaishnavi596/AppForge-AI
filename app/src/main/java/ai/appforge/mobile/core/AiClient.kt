@@ -66,7 +66,8 @@ object AiClient {
     fun imagePromptEnglish(nvKey: String, text: String): String {
         val hindi = Regex("[\\u0900-\\u097F]")
         if (!hindi.containsMatchIn(text)) return text
-        for (m in listOf("meta/llama-3.3-70b-instruct", "nvidia/llama-3.1-nemotron-ultra-253b-v1")) {
+        val small = nvAllIds.filter { it !in nvGone && (it.contains("8b-instruct") || it.contains("nano") || it.contains("mistral-7b") || it.contains("llama-3.2-3b") || it.contains("phi-3")) }.take(2)
+        for (m in (small + listOf("meta/llama-3.3-70b-instruct", NVIDIA_MODEL)).distinct().filter { it !in nvGone }) {   // 2.34.0: llama-3.3-70b / 253b are retired (410) on this key
             try {
                 val sys = "Convert the user's request into ONE short English prompt (max 25 words) for an image generator. Describe only the picture asked for. Drop words like 'draw/show/make'. If it asks for a business or visiting card, describe a clean flat graphic design of a business card layout with text areas, no people. Output only the English prompt."
                 val r = nvidia(nvKey, listOf(ChatTurn("user", text)), sys, m)
@@ -177,7 +178,7 @@ object AiClient {
     private fun explain(code: Int, msg: String): String = when (code) {
         400 -> "अनुरोध ग़लत ($msg)"
         401, 403 -> "चाबी नहीं चली: सेटिंग में चाबी जाँचें ($msg)"
-        404 -> "मॉडल नहीं मिला: सेटिंग में मॉडल का नाम $DEFAULT_MODEL रखें ($msg)"
+        404 -> "मॉडल नहीं मिला/आपकी चाबी पर चालू नहीं ($msg)"
         410 -> "मॉडल आपकी चाबी पर बंद/हटा है (410)"
         429 -> "मुफ़्त सीमा पूरी: कुछ मिनट बाद फिर पूछें ($msg)"
         else -> "AI सेवा की गड़बड़ी $code ($msg)"
