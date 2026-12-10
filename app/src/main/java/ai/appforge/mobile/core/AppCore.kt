@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.35.0"
+        const val VERSION = "2.36.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -363,7 +363,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 toast("याद में सेव हुआ")
             })
             if (m.src != "ai") btns.addView(action("🤖 AI से पूछें") { askAi(m.q) })
-            if (m.src != "ai" && m.src != "info") btns.addView(action("🔀 चारों से") { askAll(m.q) })
+            
             box.addView(btns)
         }
         return box

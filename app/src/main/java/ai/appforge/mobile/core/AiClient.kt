@@ -208,7 +208,7 @@ object AiClient {
     const val NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
     const val NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
     @Volatile var nvModel: String = NVIDIA_MODEL   // 2.8.0: chosen in AI सेटिंग
-    val NV_CHOICES = listOf(NVIDIA_MODEL, "nvidia/llama-3.1-nemotron-ultra-253b-v1", "meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1")
+    val NV_CHOICES = listOf(NVIDIA_MODEL)   // 2.36.0: the other three are retired on the owner's key (410/404) - ONE model, no confusion
     private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
         "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
 
@@ -272,7 +272,7 @@ object AiClient {
 
     /** Route A: Hindi straight to Nemotron. */
     /** 2.13.1: quick everyday questions go to a fast model (about 3-6 s); the big 550B model (20-55 s) is kept for code/CI/BOT KING questions. */
-    const val NV_FAST = "meta/llama-3.3-70b-instruct"
+    const val NV_FAST = "nvidia/nemotron-3-ultra-550b-a55b"
     // ---------- 2.16.0: model ladder (fast lane / quality lane), cool-down of failed models, speed test, ask-all ----------
     private val nvDown = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile var nvSpeed: Map<String, Double> = emptyMap()      // measured seconds per model (speed test), empty until measured
@@ -286,11 +286,11 @@ object AiClient {
     val nvGone: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     /** Quality lane (code, CI, hard analysis): the biggest models first; the slow thinking model is left out. */
-    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL, NV_ULTRA253, NV_FAST).filter { it !in nvGone }.ifEmpty { listOf(NVIDIA_MODEL) }
+    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL)
 
     /** Fast lane (everyday questions): ordered by the measured speed when a speed test exists, else the known order. */
     fun nvFastLane(): List<String> {
-        val known = listOf(NV_FAST, NVIDIA_MODEL, NV_ULTRA253, NV_R1)
+        val known = listOf(NVIDIA_MODEL)
         val sp = nvSpeed
         val usable = known.filter { it !in nvGone }.ifEmpty { known }
         return if (sp.size >= 2) usable.sortedBy { sp[it] ?: 9999.0 } else usable
