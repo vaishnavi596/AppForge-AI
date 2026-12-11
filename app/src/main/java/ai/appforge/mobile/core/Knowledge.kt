@@ -86,11 +86,36 @@ object Knowledge {
 
     /** A direct answer when one entry clearly wins, else null (the entries then go to the AI as context). */
     fun direct(question: String): Pair<String, String>? {
+        // 2.42.0: a request for a plan made for the owner, a choice or a comparison goes to the AI (with these pages as context)
+        if (Regex("सुझाइए|सुझाओ|सुझाव दो|बनाइए|बना दो|डिज़ाइन|डिजाइन|मेरे|मेरा|मेरी|हमारे|चुनने|चुनूँ|फ़ैसला|फैसला|तुलना|से पहले|suggest|design|\\bmy\\b|compare", RegexOption.IGNORE_CASE).containsMatchIn(question)) return null
         val h = search(question, 2)
         val top = h.firstOrNull() ?: return null
-        if (top.score < 8.0) return null
+        if (top.score < 8.0 && !definitionHit(question, top)) return null
+        if (!covers(question, top.entry)) return null   // 2.42.0: a page about failed runs is no answer to "cache कैसे लगाएँ"
         if (h.size > 1 && h[1].score > top.score * 0.8) return null   // two close entries: let the AI combine them
         return "📚 " + top.entry.title to top.entry.body + "\n\n(ज्ञान-पन्ना: " + top.entry.pack + " • पक्का न लगे तो किताब/जानकार से मिलाएँ)"
+    }
+
+    /** The page must hold the question's own words: every English term (4+ letters) and most of the rest. */
+    private val askWords = setOf("कैसे", "क्यों", "कब", "कहाँ", "कितना", "कितने", "कितनी", "करते", "करें", "करना", "लगाते", "लगाएँ", "लगाना", "बताओ", "बताइए", "समझाओ", "होती", "होता", "होते", "चाहिए", "सकते", "किसे", "कहते", "रखते", "रखें", "लिखते", "बनाते", "बदलते", "जाते", "देते", "समझाएँ", "समझाएं", "समझाइए", "समझाना", "साथ", "उदाहरण", "बच्चों", "बच्चे", "बच्चा", "what", "how", "why", "when", "does", "should", "with", "example")
+    private fun covers(question: String, e: Entry): Boolean {
+        val all = norm(e.title + " " + e.words.joinToString(" ") + " " + e.body)
+        val content = tokens(question).filter { it !in askWords && it !in defWords && it.length >= 3 }
+        if (content.isEmpty()) return true
+        val hit = content.count { all.contains(it) || all.contains(stem(it)) }
+        val latinMiss = content.any { Regex("^[a-z][a-z0-9]{3,}$").matches(it) && !all.contains(it) }
+        return !latinMiss && hit * 10 >= content.size * 7
+    }
+
+    /** "कोशिका किसे कहते हैं": a short definition question whose every content word is in the entry's title or keywords. */
+    private val defWords = setOf("क्या", "है", "हैं", "होती", "होता", "होते", "किसे", "कहते", "मतलब", "परिभाषा", "बताओ", "बताइए", "समझाओ", "what", "is", "are", "meaning", "define", "kya", "hai", "hota", "hoti", "kise", "kahte", "kehte")
+    private fun definitionHit(question: String, top: Hit): Boolean {
+        if (question.length > 60 || top.score < 5.0) return false
+        if (!Regex("क्या है|क्या होती|क्या होता|किसे कहते|कहते हैं|मतलब|परिभाषा|what is|what are|meaning|define|kya hai|kya hota|kise kahte|kise kehte", RegexOption.IGNORE_CASE).containsMatchIn(question)) return false
+        val content = tokens(question).filter { it !in defWords && it.length >= 2 }
+        if (content.isEmpty()) return false
+        val have = norm(top.entry.title) + " " + top.entry.words.joinToString(" ") { norm(it) }
+        return content.all { have.contains(it) || have.contains(stem(it)) }
     }
 
     fun contextFor(question: String): String {

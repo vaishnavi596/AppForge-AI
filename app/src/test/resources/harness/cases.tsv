@@ -1,0 +1,59 @@
+# group	question	expected path (local = calc/plan-local/rules/knowledge)	answer must contain (| = any of)
+आदेश	Workflows list	command:wf-list	
+आदेश	workflow suchi	command:wf-list	
+आदेश	वर्कफ़्लो सूची	command:wf-list	
+आदेश	bot workflow suchi	command:wf-list	
+आदेश	show workflows	command:wf-list	
+आदेश	workflow chalao android build	command:wf-run	
+आदेश	run workflow code-map	command:wf-run	
+आदेश	ci dobara chalao	command:wf-rerun	
+आदेश	CI दोबारा चलाओ	command:wf-rerun	
+आदेश	rerun failed build	command:wf-rerun	
+आदेश	ci dekho	command:ci	
+आदेश	CI देखो	command:ci	
+आदेश	madad package	command:help	
+आदेश	app badlo: chat ke akshar bade karo	command:self	
+आदेश	ऐप बदलो: बटन छोटे करो	command:self	
+आदेश	ek car ki photo banao	draw	
+आदेश	workflow kaise banate hain	model	
+हिसाब	250 का 18% कितना होगा	calc	45
+हिसाब	450 ka 12 percent	calc	54
+हिसाब	10 फुट कितने मीटर	calc	3.048
+हिसाब	10 feet kitne meter	calc	3.048
+हिसाब	5 kg kitne gram	calc	5000|5,000
+हिसाब	2.5 करोड़ कितने लाख	calc	250
+हिसाब	12 x 15 फुट कमरे का क्षेत्रफल	calc	180
+हिसाब	1 लाख पर 8% सालाना ब्याज 3 साल का कितना	calc	24000|24,000
+हिसाब	(1250+750)*3/4	calc	1500|1,500
+हिसाब	10, 20, 30, 40 का औसत	calc	25
+हिसाब	average of 12 18 24	calc	18
+हिसाब	1 जनवरी 2027 से 15 अगस्त 2027 तक कितने दिन	calc	226
+हिसाब	2000 rupaye ka 5% kitna	calc	100
+हिसाब	50000 par 10% byaj 2 saal ka	calc	10000|10,000
+हिसाब	20 x 12 feet room ka area	calc	240
+हिसाब	1 lakh kitne hazar	calc	100
+हिसाब	15% of 2400	calc	360
+कई-हिस्से	1. 250 का 18% कितना?\n2. 10 फुट कितने मीटर?	plan-local	45|3.048
+कई-हिस्से	1. 450 ka 12 percent\n2. 5 kg kitne gram	plan-local	54
+कई-हिस्से	1. 250 का 18% कितना?\n2. GitHub Actions में cache कैसे लगाते हैं?	model	
+कई-हिस्से	1. 12 x 10 फुट कमरे का क्षेत्रफल कितना?\n2. उसमें टाइल लगाने का सही तरीका क्या है?\n3. 2x2 फुट की कितनी टाइल लगेंगी?	model	
+कई-हिस्से	BOT KING में स्टॉप-लॉस कहाँ सेट होता है? और पेपर ट्रेड में उसे कैसे जाँचें?	model	
+कई-हिस्से	प्रकाश संश्लेषण क्या है? भिन्न को दशमलव में कैसे बदलते हैं?	model	
+ज्ञान	प्रकाश संश्लेषण क्या है	local	
+ज्ञान	आयत का क्षेत्रफल का सूत्र	local	
+ज्ञान	भिन्न क्या होती है	local	
+ज्ञान	कोशिका किसे कहते हैं	local	
+ज्ञान	ईंट की दीवार में सीमेंट कितना लगता है	local	
+ज्ञान	नींव कितनी गहरी होनी चाहिए	model	
+ज्ञान	GitHub Actions में workflow फाइल कहाँ रखते हैं	local	
+ज्ञान	Kotlin में null safety क्या है	model	
+AI-सवाल	मेरे Android ऐप में OTA अपडेट के बाद ऐप क्रैश हो तो पहले क्या जाँचूँ?	model	
+AI-सवाल	BOT KING के लिए सोमवार को straight या inverted चुनने से पहले कौन-से आँकड़े देखने चाहिए?	model	
+AI-सवाल	एक 20x30 फुट प्लॉट पर दो कमरे, रसोई और बाथरूम का सरल नक्शा सुझाइए	model	
+AI-सवाल	Kotlin में coroutine और Thread में क्या फ़र्क है, कब कौन-सा लें?	model	
+ज्ञान	बच्चों को कक्षा 7 में अनुपात और समानुपात कैसे समझाएँ, एक उदाहरण के साथ	local	
+AI-सवाल	मेरे ऐप की चैट धीमी है, जवाब आने में 60 सेकंड लगते हैं; किन तीन चीज़ों से सबसे ज़्यादा फ़र्क पड़ेगा?	model	
+AI-सवाल	1. Gradle build cache क्या है?\n2. GitHub Actions में उसे कैसे चालू करें?\n3. इससे कितना समय बचता है?	model	
+AI-सवाल	paper trading aur live trading me kya fark hai, aur kab live jana chahiye?	model	
+AI-सवाल	Explain in simple Hindi what a REST API is, with one example	model	
+AI-सवाल	मकान की छत ढालने के बाद तराई कितने दिन करनी चाहिए और क्यों?	model	

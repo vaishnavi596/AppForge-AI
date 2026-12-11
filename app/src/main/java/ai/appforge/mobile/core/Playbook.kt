@@ -90,6 +90,10 @@ object Playbook {
     /** Keyword rules for an ordinary question; null when no rule fits. */
     fun answer(question: String): Pair<String, String>? {
         val q = question.lowercase()
-        return rules.firstOrNull { r -> r.words.all { q.contains(it.lowercase()) } }?.let { it.title to it.answer }
+        // 2.42.0: an English keyword must be a whole word ("ota" is not inside "hota"), and a question about a crash or an
+        // error gets a rule only when the rule itself is about that trouble
+        val trouble = Regex("क्रैश|crash|बंद हो|error|एरर|fail|फेल|गड़बड़|bug|बग|exception").containsMatchIn(q)
+        fun has(w: String): Boolean = if (Regex("^[a-z0-9 ]+$").matches(w.lowercase())) Regex("(?<![a-z0-9])" + Regex.escape(w.lowercase()) + "(?![a-z0-9])").containsMatchIn(q) else q.contains(w.lowercase())
+        return rules.firstOrNull { r -> r.words.all { has(it) } && (!trouble || Regex("क्रैश|crash|बंद हो|error|एरर|fail|फेल|गड़बड़|bug|बग|exception|रुका|नहीं लगा|नहीं चल|नहीं खुल", RegexOption.IGNORE_CASE).containsMatchIn(r.title)) }?.let { it.title to it.answer }
     }
 }

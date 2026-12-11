@@ -50,4 +50,5 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // 2.42.0: real JSON for the test bench (android.jar has only stubs)
 }

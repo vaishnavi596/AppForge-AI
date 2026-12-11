@@ -7,16 +7,13 @@ import java.time.LocalDate
 // 3 lists what it could not, 4 packs only that into one clear question, 5 checks the answer (parts, sums, JS run on the phone),
 // plus GitHub workflows (start / re-run) and its own journal (written after each job, read before code answers).
 
-internal fun AppCore.solvers(): List<Pair<String, (String) -> String?>> = listOf(
-    "कैलकुलेटर" to { t: String -> Calc.answer(t, LocalDate.now()) },
-    "हल-किताब" to { t: String -> Playbook.answer(t)?.let { it.first + "\n" + it.second } },
-    "ज्ञान-पन्ना" to { t: String -> Knowledge.direct(t)?.let { it.first + "\n" + it.second } },
-    "पक्की याद" to { t: String -> notebook.find(t)?.takeIf { it.s >= 2 }?.a })
+internal fun AppCore.solvers(): List<Pair<String, (String) -> String?>> = Router.solvers(LocalDate.now()) +
+    ("पक्की याद" to { t: String -> notebook.find(t)?.takeIf { it.s >= 2 }?.a })
 
 /** Before rules, memory, web or AI. true = answered here, nothing else to do. */
 internal fun AppCore.thinkFirst(text: String): Boolean {
     brainPlan = null
-    val c = try { Calc.answer(text, LocalDate.now()) } catch (e: Exception) { null }
+    val c = try { if (Brain.split(text).size < 2) Calc.answer(text, LocalDate.now()) else null } catch (e: Exception) { null }   // 2.42.0: a question in parts is split first
     if (c != null) { add(Msg("model", c, "calc", text)); return true }
     if (text.length > LongRead.LONG) return false
     val plan = try { Brain.plan(text, solvers()) } catch (e: Exception) { return false }

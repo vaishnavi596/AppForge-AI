@@ -12,6 +12,14 @@ object Calc {
     private val MC = MathContext(34, RoundingMode.HALF_EVEN)
 
     /** Hindi/Devanagari digits and words turned into plain arithmetic text. */
+    private val ROMAN = listOf(
+        "ka" to "का", "ki" to "की", "ke" to "के", "se" to "से", "ko" to "को", "me|mein|mai" to "में",
+        "kitna|kitana" to "कितना", "kitne|kitane" to "कितने", "kitni|kitani" to "कितनी", "hoga|hogi|honge" to "होगा", "kya" to "क्या", "hai|he" to "है",
+        "percent|pratishat|pratisat|parsent|per cent" to "%", "lakh|lac|lakhs" to "लाख", "hazar|hajar|hazaar|thousand" to "हज़ार", "crore|karod|karor" to "करोड़",
+        "byaj|byaaj|biyaj|interest" to "ब्याज", "saal|sal|varsh|years?|yrs?" to "साल", "salana|saalana|yearly|annual|per year|p\\.a\\." to "सालाना",
+        "chakravriddhi|chakravridhi|compound" to "चक्रवृद्धि", "par|on" to "पर", "kshetrafal|chhetrafal|area" to "क्षेत्रफल",
+        "jod|jodo|jodna|total|sum" to "योग", "ausat|average|avg" to "औसत")
+
     fun normalize(s0: String): String {
         var s = s0
         val dev = "०१२३४५६७८९"
@@ -24,6 +32,9 @@ object Calc {
             "गुणा" to "*", "गुणे" to "*", "times" to "*", "into" to "*",
             "भाग" to "/", "बटा" to "/", "divided by" to "/", "÷" to "/", "×" to "*", "−" to "-", "–" to "-")
         for ((w, o) in words) s = s.replace(w, " $o ")
+        // 2.42.0: Hindi written in English letters, and money words between a number and its phrase
+        s = s.replace(Regex("(?<=\\d)\\s*(?:rupaye|rupaya|rupees|rupee|rs\\.?|रुपये|रुपए|रुपया|रु\\.)(?![\\p{L}])", RegexOption.IGNORE_CASE), " ")
+        for ((w, h) in ROMAN) s = s.replace(Regex("(?<![\\p{L}])(?:$w)(?![\\p{L}])", RegexOption.IGNORE_CASE), h)
         s = s.replace(Regex("(?<=\\d)\\s*[xX]\\s*(?=[\\d(])"), " * ")
         return s
     }
@@ -393,11 +404,55 @@ object Calc {
         .filter { Regex("p&l|pnl|p/l|लाभ|हानि|नुकसान|मुनाफ़ा|मुनाफा|profit|loss", RegexOption.IGNORE_CASE).containsMatchIn(it) }
         .flatMap { l -> Regex("(?:₹|rs\\.?|inr)?\\s*([+-]\\s?\\d[\\d,]*(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).findAll(l).mapNotNull { it.groupValues[1].replace(" ", "").replace(",", "").toBigDecimalOrNull() }.toList() }
 
+    // ---------------- 2.42.0: interest and room area ----------------
+    private fun amount(n: String, u: String?): BigDecimal {
+        val v = BigDecimal(n)
+        return when {
+            u == null -> v
+            u.startsWith("लाख") -> v.multiply(BigDecimal(100000))
+            u.startsWith("करोड़") || u.startsWith("करोड") -> v.multiply(BigDecimal(10000000))
+            u.startsWith("हज़ार") || u.startsWith("हजार") -> v.multiply(BigDecimal(1000))
+            else -> v
+        }
+    }
+    private val interestRe = Regex("([\\d.]+)\\s*(लाख|करोड़|करोड|हज़ार|हजार)?\\s*(?:पर|का|की|के)?\\s*([\\d.]+)\\s*%\\s*(?:सालाना|प्रति साल|वार्षिक)?\\s*(चक्रवृद्धि)?\\s*(?:साधारण)?\\s*ब्याज.{0,25}?([\\d.]+)\\s*(साल|वर्ष|महीने|महीना|माह)")
+
+    fun interest(text: String): String? {
+        val t = normalize(text)
+        if (!t.contains("ब्याज")) return null
+        val m = interestRe.find(t) ?: return null
+        val p = amount(m.groupValues[1], m.groupValues[2].ifEmpty { null })
+        val r = BigDecimal(m.groupValues[3])
+        var y = BigDecimal(m.groupValues[5])
+        if (m.groupValues[6].startsWith("मही") || m.groupValues[6] == "माह") y = y.divide(BigDecimal(12), MC)
+        val si = p.multiply(r, MC).multiply(y, MC).divide(BigDecimal(100), MC)
+        val years = y.toDouble()
+        val ci = if (years == Math.floor(years) && years <= 100) p.multiply(BigDecimal.ONE.add(r.divide(BigDecimal(100), MC)).pow(years.toInt(), MC), MC).subtract(p) else null
+        val compound = m.groupValues[4].isNotEmpty() || t.contains("चक्रवृद्धि")
+        val siLine = "साधारण ब्याज = " + indian(p) + " × " + fmt(r) + "% × " + fmt(y, 2) + " साल = " + indian(si) + " (कुल " + indian(p.add(si)) + ")"
+        val ciLine = ci?.let { "चक्रवृद्धि (सालाना) ब्याज = " + indian(it) + " (कुल " + indian(p.add(it)) + ")" }
+        return if (compound && ciLine != null) ciLine + "\n" + siLine else siLine + (ciLine?.let { "\n" + it } ?: "")
+    }
+
+    private val areaRe = Regex("([\\d.]+)\\s*(?:फुट|फीट|feet|ft|मीटर|meter|metre|m)?\\s*\\*\\s*([\\d.]+)\\s*(फुट|फीट|feet|ft|foot|मीटर|meter|metre|m)?(?![\\p{L}\\d]).{0,30}?क्षेत्रफल", RegexOption.IGNORE_CASE)
+
+    fun area(text: String): String? {
+        val t = normalize(text)
+        val m = areaRe.find(t) ?: return null
+        val a = BigDecimal(m.groupValues[1]); val b = BigDecimal(m.groupValues[2])
+        val v = a.multiply(b, MC)
+        val metres = m.groupValues[3].let { it.startsWith("मी") || it.startsWith("met") || it == "m" }
+        return if (metres) fmt(a) + " × " + fmt(b) + " मीटर का क्षेत्रफल = " + fmt(v, 2) + " वर्ग मीटर (" + fmt(v.multiply(BigDecimal("10.7639104"), MC), 1) + " वर्ग फुट)"
+        else fmt(a) + " × " + fmt(b) + " फुट का क्षेत्रफल = " + fmt(v, 2) + " वर्ग फुट (" + fmt(v.multiply(BigDecimal("0.09290304"), MC), 2) + " वर्ग मीटर)"
+    }
+
     // ---------------- one entry point ----------------
     /** The app's own exact answer, or null when the text is not a calculation it knows. */
     fun answer(text: String, today: LocalDate = LocalDate.now()): String? {
         if (text.length > 400) return null
         try { material(text)?.let { return "🧮 $it" } } catch (e: Exception) { }
+        try { interest(text)?.let { return "🧮 $it" } } catch (e: Exception) { }
+        try { area(text)?.let { return "🧮 $it" } } catch (e: Exception) { }
         try { dateMath(text, today)?.let { return "🧮 $it" } } catch (e: Exception) { }
         try { convert(text)?.let { return "🧮 $it" } } catch (e: Exception) { }
         try { percent(text)?.let { return "🧮 $it" } } catch (e: Exception) { }
