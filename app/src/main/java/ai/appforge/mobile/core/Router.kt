@@ -38,15 +38,16 @@ object Router {
         return Route("model", null, Brain.plan(text, all))
     }
 
-    /** How complete the question to the AI is, 0..5: the question, the parts to answer, the checks, the answer shape, and the app's own sure parts / no part lost. */
+    /** How complete the question to the AI is, 0..6: the question, the parts to answer, the checks, the answer shape, the real command list, and no part lost. */
     fun packetScore(plan: Brain.Plan, packet: String): Pair<Int, List<String>> {
         val miss = ArrayList<String>()
         if (!packet.contains("मालिक का सवाल")) miss.add("सवाल नहीं")
         if (!packet.contains("आपको क्या बताना है")) miss.add("क्या बताना है नहीं")
         if (!packet.contains("क्या जाँचना है")) miss.add("जाँच-सूची नहीं")
         if (!packet.contains("जवाब का ढाँचा")) miss.add("ढाँचा नहीं")
+        if (!packet.contains(Brain.COMMANDS)) miss.add("असली कमांड-सूची नहीं")
         val lost = plan.open.filter { !packet.contains(it.text.take(40)) } + plan.solved.filter { !packet.contains("हिस्सा " + it.n) }
         if (lost.isNotEmpty()) miss.add("हिस्से छूटे: " + lost.joinToString(",") { it.n.toString() })
-        return (5 - miss.size).coerceAtLeast(0) to miss
+        return (6 - miss.size).coerceAtLeast(0) to miss
     }
 }

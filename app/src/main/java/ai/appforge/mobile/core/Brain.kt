@@ -87,8 +87,9 @@ object Brain {
         else open.forEach { sb.append(it.n).append(". ").append(it.text.take(600)).append("\n") }
         sb.append("\nक्या जाँचना है:\n")
         (CHECKS[plan.kind] ?: emptyList()).forEach { sb.append("• ").append(it).append("\n") }
+        sb.append("• मालिक को कोई कमांड बतानी हो तो सिर्फ़ ऐप की असली कमांड: ").append(COMMANDS).append("। कोई नई कमांड न गढ़ें\n")
         sb.append("• हिसाब ख़ुद अंदाज़े से न करें: लंबा हिसाब हो तो ```js कोड-ब्लॉक दें जो console.log से नतीजा छापे; ऐप उसे फ़ोन पर चलाकर असली नतीजा जोड़ेगा\n")
-        sb.append("\nजवाब का ढाँचा: हर हिस्से का जवाब उसी नंबर से (1., 2., …) शुरू करें; हर हिस्से के अंत में एक शब्द: पक्का / अंदाज़ा / नहीं पता। सरल हिंदी, छोटा।")
+        sb.append("\nजवाब का ढाँचा: हर हिस्से का जवाब उसी नंबर से (1., 2., …) शुरू करें; हर हिस्से के अंत में एक शब्द: पक्का / अंदाज़ा / नहीं पता। सरल हिंदी, छोटा। सूत्र सादे अक्षरों में लिखें (LaTeX जैसे \\frac या \\[ \\] नहीं, फ़ोन पर नहीं दिखते)।")
         return sb.toString()
     }
 
@@ -105,6 +106,50 @@ object Brain {
         val open = plan.open
         if (open.size < 2) return emptyList()
         return open.filter { p -> !Regex("(?m)^\\s*(\\*\\*)?(हिस्सा\\s*)?" + p.n + "\\s*[.):]").containsMatchIn(answer) }
+    }
+
+    /** 2.43.1: the app's real typed commands, given to the AI so it never makes one up. */
+    const val COMMANDS = "CI देखो, workflow सूची, workflow चलाओ <नाम>, CI दोबारा चलाओ, ऐप बदलो: <बदलाव>, बॉट बदलो: <बदलाव>, टीवी बदलो: <बदलाव>, मदद पैकेज, चारों से: <सवाल>"
+
+    /** Is this short text one of the app's own commands (any of the three ways of writing)? */
+    fun isAppCommand(s0: String): Boolean {
+        val s = s0.trim().trim('`', '*', '\'', '"', '“', '”', '‘', '’', ' ').replace(Regex("<[^>]*>|…|\\.\\.\\."), "x").trim()
+        if (s.isEmpty()) return false
+        return Cmd.wf(s) != null || Cmd.ciView(s) || Cmd.helpPack(s) || Cmd.selfEdit(s + " xyz") != null ||
+            Cmd.askAllPrefix(s + " abcd abcd") > 0 || Cmd.selfFollow(s) != null || Cmd.yes(s)
+    }
+
+    /** Commands the AI told the owner to type that the app does not have. */
+    fun fakeCommands(answer: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val tell = Regex("कहें|कहिए|लिखें|लिखिए|बोलें|टाइप कर|आदेश द|कमांड|type|say", RegexOption.IGNORE_CASE)
+        val quoted = Regex("`([^`\n]{2,60})`|\\*\\*([^*\n]{2,60})\\*\\*|'([^'\n]{2,60})'|\"([^\"\n]{2,60})\"|“([^”\n]{2,60})”")
+        for (sent in answer.split(Regex("[।\n]|\\. "))) {
+            if (!tell.containsMatchIn(sent)) continue
+            for (m in quoted.findAll(sent)) {
+                val q = m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: continue
+                if (q.trim().split(Regex("\\s+")).size > 7 || q.contains("/") || q.contains("(")) continue
+                if (!Regex("[\\p{L}]").containsMatchIn(q)) continue
+                val after = sent.substring(m.range.last + 1).trimStart()
+                val before = sent.substring(0, m.range.first)
+                val isCmdSpot = Regex("^(?:\\*\\*)?\\s*(?:या|or|और|,)?\\s*(?:[`*'\"“][^`*'\"”]{2,60}[`*'\"”]\\s*)?(?:कहें|कहिए|लिखें|लिखिए|बोलें|टाइप)", RegexOption.IGNORE_CASE).containsMatchIn(after) ||
+                    Regex("(?:आदेश|कमांड|command)\\s*(?:दें|लिखें)?\\s*[:：]?\\s*$", RegexOption.IGNORE_CASE).containsMatchIn(before.trimEnd())
+                if (isCmdSpot && !isAppCommand(q)) out.add(q.trim())
+            }
+        }
+        return out.toList()
+    }
+
+    /** LaTeX that a phone chat cannot show, turned into plain text. */
+    fun plainMath(text: String): String {
+        if (!Regex("\\\\(?:frac|text|times|div|\\[|\\]|\\(|\\)|cdot|sqrt|le|ge|approx)").containsMatchIn(text) && !text.contains("$$")) return text
+        var t = text
+        repeat(3) { t = t.replace(Regex("\\\\frac\\s*\\{([^{}]*)\\}\\s*\\{([^{}]*)\\}"), "($1)/($2)") }
+        t = t.replace(Regex("\\\\sqrt\\s*\\{([^{}]*)\\}"), "√($1)")
+        t = t.replace(Regex("\\\\(?:text|mathrm|mathbf)\\s*\\{([^{}]*)\\}"), "$1")
+        t = t.replace("\\times", "×").replace("\\div", "÷").replace("\\cdot", "·").replace("\\approx", "≈").replace("\\le", "≤").replace("\\ge", "≥")
+        t = t.replace("\\[", "").replace("\\]", "").replace("\\(", "").replace("\\)", "").replace("$$", "")
+        return t.replace(Regex("[ \\t]{2,}"), " ")
     }
 
     /** ```js blocks the model wrote for the app to run. */

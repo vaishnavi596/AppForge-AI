@@ -40,7 +40,7 @@ internal fun AppCore.packHistory(history: List<ChatTurn>, chatCount: Int): List<
 
 /** Step 5: the answer is checked by the app. ask = the same model again (for parts it skipped). */
 internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, ask: (List<ChatTurn>) -> AiAnswer): String {
-    var text = answer
+    var text = Brain.plainMath(answer)   // 2.43.1: no LaTeX on the phone
     val q = history.lastOrNull()?.text ?: ""
     val plan = brainPlan ?: try { Brain.plan(q, solvers()) } catch (e: Exception) { null }
     if (plan != null) {
@@ -58,6 +58,8 @@ internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, ask: (
     }
     val wrong = try { Calc.checkText(text) } catch (e: Exception) { emptyList() }
     if (wrong.isNotEmpty()) text += "\n\n🧮 ऐप की हिसाब-जाँच (AI की ग़लती):\n" + wrong.joinToString("\n") { "• " + it }
+    val fake = try { Brain.fakeCommands(text) } catch (e: Exception) { emptyList() }
+    if (fake.isNotEmpty()) text += "\n\n⚠ ऐप में यह कमांड नहीं है: " + fake.joinToString(", ") + "\nअसली कमांड: " + Brain.COMMANDS
     return text
 }
 

@@ -88,9 +88,12 @@ class ChatHarnessTest {
                     val sums = try { Calc.checkText(a.text) } catch (e: Exception) { emptyList() }
                     val shape = Regex("पक्का|अंदाज़ा|अंदाजा|नहीं पता").containsMatchIn(a.text)
                     val enough = a.text.length >= 120
-                    val pts = listOf(miss.isEmpty(), sums.isEmpty(), shape, enough).count { it }
-                    synchronized(this) { liveDone++; if (pts == 4) liveGood++ }
-                    (if (pts == 4) "✓ " else "△ ") + r.c.q.lines().first().take(60) + " — " + pts + "/4, " + sec + "s" +
+                    val latex = Brain.plainMath(a.text) != a.text
+                    val fake = Brain.fakeCommands(a.text)
+                    val pts = listOf(miss.isEmpty(), sums.isEmpty(), shape, enough, !latex, fake.isEmpty()).count { it }
+                    synchronized(this) { liveDone++; if (pts == 6) liveGood++ }
+                    (if (pts == 6) "✓ " else "△ ") + r.c.q.lines().first().take(60) + " — " + pts + "/6, " + sec + "s" +
+                        (if (latex) ", LaTeX लिखा (ऐप सादा कर देता है)" else "") + (if (fake.isNotEmpty()) ", गढ़ी कमांड: " + fake.joinToString(" / ") else "") +
                         (if (miss.isNotEmpty()) ", छूटे हिस्से " + miss.joinToString(",") { it.n.toString() } else "") +
                         (if (sums.isNotEmpty()) ", हिसाब ग़लत: " + sums.first().take(60) else "") +
                         (if (!shape) ", पक्का/अंदाज़ा नहीं लिखा" else "") + (if (!enough) ", बहुत छोटा" else "") +
@@ -134,8 +137,8 @@ class ChatHarnessTest {
         }
         sb.append("\n## AI को जाने वाले सवाल-पैकेट की पूर्णता\n")
         if (packets.isEmpty()) sb.append("कोई नहीं\n") else {
-            sb.append("औसत ").append(String.format("%.1f", packets.map { it.third.first }.average())).append("/5\n")
-            packets.filter { it.third.first < 5 }.forEach { sb.append("- ").append(it.first.c.q.lines().first().take(60)).append(": ").append(it.third.second.joinToString(", ")).append("\n") }
+            sb.append("औसत ").append(String.format("%.1f", packets.map { it.third.first }.average())).append("/6\n")
+            packets.filter { it.third.first < 6 }.forEach { sb.append("- ").append(it.first.c.q.lines().first().take(60)).append(": ").append(it.third.second.joinToString(", ")).append("\n") }
         }
         sb.append("\n## असली AI से जवाब\n")
         if (!wantLive) sb.append("इस बार नहीं चलाया (सिर्फ़ जाँच-बेंच वाले workflow में चलता है)\n")

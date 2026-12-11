@@ -1,6 +1,7 @@
 package ai.appforge.mobile.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +43,22 @@ class BrainTest {
         val (sum, keep) = Brain.oldTalk(turns)
         assertEquals(4, keep.size)
         assertTrue(sum.contains("बात 1"))
+    }
+
+    @Test fun madeUpCommandsAreCaught() {
+        val a = "1. ऐप ने यह अभी नहीं पढ़ा — मालिक **CI देखो** या **नोटबुक पढ़ो: BOT_KING_Monday_Stats** कहें ताकि आँकड़े मिलें। नहीं पता"
+        assertEquals(listOf("नोटबुक पढ़ो: BOT_KING_Monday_Stats"), Brain.fakeCommands(a))
+        assertTrue(Brain.fakeCommands("चैट में `workflow suchi` लिखें, फिर `ci dobara chalao` लिखें।").isEmpty())
+        assertTrue(Brain.fakeCommands("आदेश दें: 'ऐप बदलो: बटन छोटे करो'").isEmpty())
+        assertTrue(Brain.fakeCommands("**Coroutines** हल्के होते हैं, यह मेरी राय है।").isEmpty())
+        assertTrue(Brain.isAppCommand("ऐप बदलो: …"))
+        assertTrue(Brain.isAppCommand("चारों से: <सवाल>"))
+    }
+
+    @Test fun latexBecomesPlain() {
+        val t = Brain.plainMath("\\[ \\text{दशमलव} = \\frac{3}{4} \\times 100 \\]")
+        assertFalse(t.contains("\\"))
+        assertTrue(t.contains("(3)/(4)") && t.contains("×") && t.contains("दशमलव"))
+        assertEquals("सादा 3/4", Brain.plainMath("सादा 3/4"))
     }
 }
