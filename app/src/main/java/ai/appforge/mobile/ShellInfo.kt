@@ -8,7 +8,7 @@ import java.util.Locale
 
 /** What the shell tells the app inside (and the doctor page): which code is running, and the error log. */
 object ShellInfo {
-    const val SHELL_API = 1
+    const val SHELL_API = 2   // 2: "Share → 4G AI" (core method onIntent, called by name)
     @Volatile var source: String = "APK में बंद कोड"
     @Volatile var build: Int = 0
     @Volatile var checking: String = ""

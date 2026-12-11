@@ -173,3 +173,6 @@ internal fun AppCore.fitInsets(root: View) {
     }
     root.requestApplyInsets()
 }
+
+/** The real shell version (a const would be fixed into this code when it was built, not the installed shell's). */
+internal fun AppCore.shellApi(): Int = try { ai.appforge.mobile.ShellInfo::class.java.getField("SHELL_API").getInt(null) } catch (t: Throwable) { 1 }

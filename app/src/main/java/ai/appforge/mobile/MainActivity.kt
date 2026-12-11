@@ -30,8 +30,25 @@ class MainActivity : Activity() {
             c.start()
         }
         core = c
+        deliver(intent)
         Handler(Looper.getMainLooper()).postDelayed({ Shell.confirm(this) }, 6000)
         Shell.check(this, false)
+    }
+
+    /** shell v2: a shared text / file reaches the app inside. The core method is looked up by name, so an older core
+     *  without it simply ignores the share (no crash), and a newer core needs no new APK to handle it better. */
+    private fun deliver(i: Intent?) {
+        if (i == null || i.action != Intent.ACTION_SEND) return
+        val c = core ?: return
+        try { c.javaClass.getMethod("onIntent", Intent::class.java).invoke(c, i) }
+        catch (e: NoSuchMethodException) { ShellInfo.note("ℹ शेयर आया, पर यह कोड अभी उसे नहीं लेता") }
+        catch (t: Throwable) { ShellInfo.note("⚠ शेयर: " + (t.cause ?: t).javaClass.simpleName) }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        deliver(intent)
     }
 
     @Deprecated("plain Activity back handling")

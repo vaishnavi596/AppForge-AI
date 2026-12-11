@@ -440,7 +440,7 @@ internal fun AppCore.showReport() {
 internal fun AppCore.renderDoctor() {
     base("डॉक्टर", "कौन-सा कोड चल रहा है • GitHub से नया कोड • एरर का लॉग", "doctor")
     val c = card(GOLD)
-    c.addView(label("ऐप " + VERSION + " • खोल v" + ShellInfo.SHELL_API, 14f, GOLD, true))
+    c.addView(label("ऐप " + VERSION + " • खोल v" + shellApi(), 14f, GOLD, true))
     c.addView(label("चल रहा कोड: " + ShellInfo.source, 13f))
     c.addView(label("नया कोड देखना: " + (if (ShellInfo.checking.isEmpty()) "अभी नहीं देखा" else ShellInfo.checking), 12f, MUTED))
     c.addView(label("📝 " + examTileText() + " • 📗 सीखे सुधार " + FixBook.count(prefs) + (if (Guard.pendingText(prefs).isNotEmpty()) " • 🛡 " + Guard.pendingText(prefs) else ""), 12f, MUTED))

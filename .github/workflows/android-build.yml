@@ -29,8 +29,27 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Fixed signing key (repo secret APPFORGE_KEYSTORE_B64; without it the normal debug key is used)
+        env:
+          KS_B64: ${{ secrets.APPFORGE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "${KS_B64:-}" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/appforge.jks"
+            echo "APPFORGE_KEYSTORE=$RUNNER_TEMP/appforge.jks" >> "$GITHUB_ENV"
+            echo "fixed signing key: yes"
+          else
+            echo "fixed signing key: no (debug key)"
+          fi
+
       - name: Build and test
+        env:
+          APPFORGE_KS_PASS: ${{ secrets.APPFORGE_KS_PASS }}
         run: gradle :app:testDebugUnitTest :app:assembleDebug
+
+      - name: APK signature (SHA-256 of the signing certificate)
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i "SHA-256" || true
 
       - name: Build OTA core jar (the app inside the shell)
         run: |

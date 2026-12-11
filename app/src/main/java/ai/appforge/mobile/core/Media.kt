@@ -478,3 +478,30 @@ internal fun AppCore.runPdfJob(text: String, pages: List<String>) {
         }
     }.start()
 }
+
+// ---------------- 2.41.0 + shell v2: "Share → 4G AI" from any app ----------------
+internal fun AppCore.handleShare(i: Intent) {
+    val text = i.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+    val subject = i.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+    @Suppress("DEPRECATION")
+    val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableExtra(Intent.EXTRA_STREAM)
+    renderChat()
+    if (uri != null) {
+        val data = Intent().setDataAndType(uri, i.type)
+        if (!loadDoc(data)) loadPicked(data)
+        if (text.isNotEmpty()) chatInput?.setText(text)
+        toast("शेयर की गई फ़ाइल जुड़ रही है — सवाल लिखकर ➤ दबाएँ")
+        return
+    }
+    if (text.isEmpty()) return
+    val full = (if (subject.isNotEmpty() && !text.startsWith(subject)) subject + "\n\n" else "") + text
+    if (full.length > 1500) {   // long forwarded text: attached like a file, so the box stays usable for the question
+        pendingDoc = Pair("शेयर किया पाठ", full)
+        chatInput?.hint = "📎 शेयर किया पाठ जुड़ा (" + full.length + " अक्षर) — सवाल लिखकर ➤ दबाएँ (ख़ाली छोड़ें तो सार बताऊँगा)"
+        toast("शेयर किया पाठ जुड़ गया")
+    } else {
+        chatInput?.setText(full)
+        chatInput?.setSelection(full.length)
+        toast("शेयर किया पाठ लिख दिया — चाहें तो सवाल जोड़कर ➤ दबाएँ")
+    }
+}
