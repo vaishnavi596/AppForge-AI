@@ -1,0 +1,112 @@
+package ai.appforge.mobile.core
+
+/**
+ * 2.42.0: one place that recognises the app's typed commands, in Hindi (देवनागरी),
+ * Roman Hindi (suchi, chalao, dobara…) and plain English, with plural and small spelling
+ * variants. Pure Kotlin so unit tests can check every variant; no model is ever asked.
+ */
+object Cmd {
+    private val O = setOf(RegexOption.IGNORE_CASE)
+    private fun r(p: String) = Regex(p, O)
+
+    /** lower case, end punctuation off, spaces squeezed, nukta forms folded. */
+    fun norm(s: String): String = s.trim().trim('।', '.', '?', '!', ' ', ',').lowercase()
+        .replace("\u093C", "")   // drop nukta so फ़/फ, ज़/ज match alike
+        .replace(Regex("\\s+"), " ").trim()
+
+    // word groups ------------------------------------------------------------------
+    private const val WF = "(?:वर्क ?फ्लो(?:ज|स|ओं)?|workflows?|work ?flows?|वर्कफलो)"
+    private const val CI = "(?:ci|सीआई|सी आई|सी\\.आई\\.|builds?|बिल्ड|बिल्ड्स)"
+    private const val LIST = "(?:सूची|सूचि|सुची|सुचि|लिस्ट|लिस्टिंग|lists?|listing|suchi|suchee|soochi|suchii|sachi|दिखाओ|दिखा दो|दिखाइए|दिखाएँ|dikhao|dikha do|dikhaiye|dikhaye|बताओ|बता दो|बताइए|batao|bata do|bataiye|\\bshow\\b|कौन कौन|कौन-कौन|kaun kaun|kon kon|कितने|kitne|सारे|saare|sare|\\ball\\b)"
+    private const val RUN = "(?:चलाओ|चला दो|चलाइए|चलाएँ|चलाएं|चलाना|chalao|chala do|chalaiye|chalaye|chalana|chalado|run|start|trigger|dispatch|शुरू करो|shuru karo|चालू करो|chalu karo|chaalu karo)"
+    private const val AGAIN = "(?:दोबारा|दुबारा|फिर से|फिरसे|रीरन|री-रन|री रन|rerun|re-run|re run|dobara|dobaara|dubara|dubaara|phir se|fir se|phirse|firse|retry|again)"
+    private const val VIEW = "(?:देखो|देखें|देखिए|dekho|dekhe|dekhiye|status|स्टेटस|स्थिति|sthiti|हाल|haal|हालत|halat|check|चेक|जाँचो|जांचो|jancho|jaancho)"
+    private const val ASK = "(?:कैसे|kaise|kese|\\bhow\\b|क्यों|kyon|kyun|kyu|\\bwhy\\b|\\bwhat\\b|क्या होता|kya hota|क्या है|kya hai|kya hota hai|मतलब|matlab|\\bmeaning\\b|\\bexplain\\b|समझाओ|samjhao|बनाना है|banana hai|सिखाओ|sikhao)"
+
+    private fun short(t: String, n: Int = 80) = t.length <= n && !r(ASK).containsMatchIn(t)
+
+    /** "CI देखो", "ci dekho", "check ci", "build status", "workflow dekho". */
+    fun ciView(text: String): Boolean {
+        val t = norm(text)
+        if (t.length > 32) return false
+        return r("^(?:$CI|$WF)\\s*(?:का|की|ka|ki|ke)?\\s*$VIEW$").matches(t) || r("^$VIEW\\s*(?:$CI)$").matches(t) || t == "ci स्थिति"
+    }
+
+    /** "मदद पैकेज", "madad package", "help pack". */
+    fun helpPack(text: String): Boolean =
+        r("^(?:मदद|madad|madat|help)[ -]?(?:पैकेज|पैक|package|pack|paket|pakej|packet)$").matches(norm(text))
+
+    /** workflow commands: "list", "run" or "rerun"; null when it isn't one. */
+    fun wf(text: String): String? {
+        val t = norm(text)
+        if (!short(t)) return null
+        val hasWf = r(WF).containsMatchIn(t)
+        val hasCi = r("(?:^|\\s)$CI(?:\\s|$)").containsMatchIn(t)
+        return when {
+            (hasWf || hasCi) && r(AGAIN).containsMatchIn(t) -> "rerun"
+            hasWf && r(LIST).containsMatchIn(t) && !r(RUN).containsMatchIn(t) -> "list"
+            hasWf && r(RUN).containsMatchIn(t) -> "run"
+            else -> null
+        }
+    }
+
+    /** the command words taken out, so only the workflow's own name is left. */
+    fun stripWf(text: String): String = norm(text).replace(r("$WF|$RUN|$AGAIN|$LIST"), " ").replace(Regex("\\s+"), " ").trim()
+
+    /** "हाँ चलाओ", "haan chalao", "yes", "ok", "ओके", "run". */
+    fun yes(text: String): Boolean {
+        val t = norm(text)
+        if (t.isEmpty()) return false
+        return r("^(?:(?:हाँ|हां|हा|हाँजी|हां जी|haan|haa|han|ha|haanji|haan ji|yes|y|ok|okay|ओके|ठीक है|theek hai|thik hai|ji|जी)\\s*)?(?:$RUN)?\\s*(?:करो|karo|kar do|कर दो)?$").matches(t)
+    }
+
+    /** after a self-edit is ready: "check", "apply" or "discard"; null otherwise. */
+    fun selfFollow(text: String): String? {
+        val t = norm(text)
+        return when {
+            r("^(?:जाँचो|जांचो|जाचो|जांच करो|जाँच करो|jancho|jaancho|janch karo|jaanch karo|check|check karo|test|test karo)$").matches(t) -> "check"
+            r("^(?:लगाओ|लगा दो|lagao|laga do|lagado|apply|apply karo|merge|merge karo|मर्ज करो|मर्ज)$").matches(t) -> "apply"
+            r("^(?:रद्द|रद्द करो|radd|rad|radd karo|cancel|cancel karo|hatao|हटाओ|discard|chhodo|छोड़ो|छोडो)$").matches(t) -> "discard"
+            else -> null
+        }
+    }
+
+    // self-edit prefixes: target words and verbs in all three ways of writing ---------------
+    private const val T_BK = "(?:बॉट किंग|बोट किंग|बॉट|बोट|bot king|bot|बीके)"
+    private const val T_TV = "(?:टीवी ऐप|टीवी एप|टीवी|tv app|tv)"
+    private const val T_APP = "(?:ऐप|एप|app|apna code|अपना कोड|खुद को|ख़ुद को|khud ko|apne aap ko|अपने आप को)"
+    private const val V_HI = "(?:बदलो|बदल दो|बदलिए|सुधारो|सुधार दो|सुधारिए|badlo|badal do|badaldo|badliye|sudharo|sudhar do|sudhaar do|sudhariye|thik karo|theek karo|ठीक करो)"
+    private const val V_EN = "(?:change|fix|edit|improve|update)"
+    private val selfRe = Regex("^\\s*(?:($T_BK|$T_TV|$T_APP)\\s*(?:को|ko)?\\s*$V_HI|$V_HI\\s+($T_BK|$T_TV|$T_APP)|($T_BK|$T_TV|$T_APP)\\s*$V_EN\\s*[:：-]|$V_EN\\s+(?:the\\s+|my\\s+)?($T_BK|$T_TV|$T_APP)\\s*[:：-])\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /** "ऐप बदलो: …", "app badlo …", "bot sudharo …", "fix app: …" → (APP|BK|TV, the request). */
+    fun selfEdit(text: String): Pair<String, String>? {
+        val m = selfRe.find(text) ?: return null
+        val target = (1..4).map { m.groupValues[it] }.firstOrNull { it.isNotEmpty() }?.lowercase() ?: return null
+        val body = m.groupValues[5].trim()
+        if (body.length < 3) return null
+        val kind = when {
+            r("^$T_BK$").matches(target) -> "BK"
+            r("^$T_TV$").matches(target) -> "TV"
+            else -> "APP"
+        }
+        return kind to body
+    }
+
+    /** a loose "change yourself" sentence that should get the how-to hint. */
+    fun selfHint(text: String): Boolean = text.length < 140 &&
+        r("(?:अपने आप|खुद|ख़ुद|apne aap|apne ap|khud|khud se|yourself|by itself).{0,20}(?:सुधार|बदल|sudhar|badal|improve|change|fix)").containsMatchIn(text)
+
+    /** "चारों से: …", "charon se …", "sabhi se …", "ask all: …" → length of the prefix, or 0. */
+    fun askAllPrefix(text: String): Int {
+        val m = r("^\\s*(?:(?:चारों से|चारो से|सबसे|सभी से|charon se|charo se|chaaron se|sabhi se)\\s*[:：-]?|(?:sabse|sab se|all|ask all)\\s*[:：-])\\s*").find(text) ?: return 0
+        return if (text.length > m.value.length + 3) m.value.length else 0
+    }
+
+    /** picture-making words, for "एक car का चित्र बनाओ" / "ek photo banao" / "draw a cat". */
+    fun drawAsk(text: String): Boolean {
+        val noun = r("(?:तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture|pic|photo|foto|tasveer|tasvir|chitra|chitr|कार्ड|card|लोगो|logo|पोस्टर|poster|वॉलपेपर|wallpaper|drawing|painting)").containsMatchIn(text)
+        val verb = r("(?:बनाओ|बना\\s*दो|बना\\s*दीजिए|बनाइए|बनाएँ|बनाना|बनाकर|दिखाओ|दिखा\\s*दो|दिखाइए|banao|bana do|banado|banaiye|banaye|bana ke|dikhao|dikha do|generate|create|draw|make|show)").containsMatchIn(text)
+        return noun && verb && text.length < 300 && !r("(?:कोड|code|auto_bot|\\.py|\\.kt)").containsMatchIn(text)
+    }
+}

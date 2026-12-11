@@ -68,11 +68,22 @@ internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, ask: (
 internal fun AppCore.workflowCommand(text: String): Boolean {
     val t = text.trim().trimEnd('।', '.', '?', '!')
     val wait = pendingWf
-    if (wait != null && t in listOf("हाँ चलाओ", "हां चलाओ", "हाँ", "हां", "चलाओ")) { pendingWf = null; runWorkflow(wait.first, wait.second, true); return true }
+    if (wait != null && Cmd.yes(t)) { pendingWf = null; runWorkflow(wait.first, wait.second, true); return true }
     val kind = Actions.command(t) ?: return false
     pendingWf = null
     runWorkflow(kind, t, false)
     return true
+}
+
+/** 2.42.0: one repo's workflows as chat lines; a long list shows the runnable ones and a count. */
+internal fun wfBlock(name: String, repo: String, tok: String, full: Boolean): String {
+    val l = Actions.workflows(repo, tok)
+    if (l.isEmpty()) return "⚠ " + name + " के workflow नहीं मिले (चाबी/नेट देखें)"
+    val line = { w: Actions.Wf -> "• " + w.name + " (" + w.file + ")" + (if (w.dispatch) " ▶" else "") }
+    if (full || l.size <= 12) return "⚙ " + name + " (" + l.size + "):\n" + l.joinToString("\n") { line(it) } + "\n▶ = आप चला सकते हैं"
+    val run = l.filter { it.dispatch }
+    return "⚙ " + name + ": कुल " + l.size + " workflow, इनमें " + run.size + " आप चला सकते हैं ▶:\n" + run.take(25).joinToString("\n") { line(it) } +
+        (if (run.size > 25) "\n… और " + (run.size - 25) else "") + "\nपूरी सूची: '" + (if (name == "BOT KING") "bot" else name.lowercase()) + " workflow सूची'"
 }
 
 internal fun AppCore.runWorkflow(kind: String, words: String, confirmed: Boolean) {
@@ -90,11 +101,13 @@ internal fun AppCore.runWorkflow(kind: String, words: String, confirmed: Boolean
     Thread {
         val out = try {
             when (kind) {
-                "list" -> {
-                    val l = Actions.workflows(repo, tok)
-                    if (l.isEmpty()) "⚠ " + name + " के workflow नहीं मिले (चाबी/नेट देखें)" else
-                        "⚙ " + name + " के workflow:\n" + l.joinToString("\n") { "• " + it.name + " (" + it.file + ")" + (if (it.dispatch) " — ▶ चला सकते हैं" else " — सिर्फ़ अपने-आप चलता है") } +
-                            "\n\nचलाने के लिए: 'workflow चलाओ <नाम>'  •  फेल हिस्से दोबारा: 'CI दोबारा चलाओ'"
+                "list" -> {   // 2.42.0: straight from GitHub, no model; no repo named = all three
+                    val which = Actions.named(words)?.let { listOf(it) } ?: Actions.REPOS.keys.toList()
+                    val full = which.size == 1
+                    val parts = java.util.concurrent.ConcurrentHashMap<String, String>()
+                    which.map { n -> Thread { parts[n] = wfBlock(n, Actions.REPOS[n]!!, tok, full) }.also { it.start() } }.forEach { it.join(15000) }
+                    which.joinToString("\n\n") { parts[it] ?: ("⚠ " + it + ": पढ़ नहीं पाया") } +
+                        "\n\nचलाने के लिए: 'workflow चलाओ <नाम>' / 'workflow chalao <naam>'  •  फेल हिस्से दोबारा: 'CI दोबारा चलाओ' / 'ci dobara chalao'"
                 }
                 "rerun" -> {
                     val r = Actions.lastFailed(repo, tok)
@@ -102,7 +115,7 @@ internal fun AppCore.runWorkflow(kind: String, words: String, confirmed: Boolean
                 }
                 else -> {
                     val l = Actions.workflows(repo, tok)
-                    val w = Actions.pick(l, words.replace(Regex("वर्कफ़्लो|वर्कफ्लो|workflow|चलाओ|चला दो|run", RegexOption.IGNORE_CASE), " "))
+                    val w = Actions.pick(l, Cmd.stripWf(words))
                     if (w == null) "कौन-सा workflow? " + name + " में ये हैं:\n" + l.joinToString("\n") { "• " + it.name } + "\nफिर लिखें: 'workflow चलाओ <नाम>'"
                     else Actions.dispatch(repo, w, Actions.defaultBranch(repo, tok), tok).also { if (it.startsWith("▶")) journalNote("workflow चलाया: " + name + " • " + w.name) }
                 }

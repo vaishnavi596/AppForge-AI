@@ -96,13 +96,13 @@ object Actions {
     }
 
     /** Owner command text -> what kind: "list", "run", "rerun" or null. */
-    fun command(t: String): String? {
-        val s = t.trim().trimEnd('।', '.', '?', '!')
-        return when {
-            Regex("^(वर्कफ़्लो|वर्कफ्लो|workflow)\\s*(सूची|लिस्ट|list|दिखाओ)", RegexOption.IGNORE_CASE).containsMatchIn(s) -> "list"
-            Regex("(ci|सीआई|बिल्ड|build|वर्कफ़्लो|वर्कफ्लो|workflow).{0,30}(दोबारा|फिर से|रीरन|rerun|re-run)\\s*(चलाओ|चला दो|करो)", RegexOption.IGNORE_CASE).containsMatchIn(s) -> "rerun"
-            Regex("^(वर्कफ़्लो|वर्कफ्लो|workflow)\\s*(चलाओ|चला दो|run)", RegexOption.IGNORE_CASE).containsMatchIn(s) || Regex("(वर्कफ़्लो|वर्कफ्लो|workflow)\\s*(चलाओ|चला दो)$", RegexOption.IGNORE_CASE).containsMatchIn(s) -> "run"
-            else -> null
-        }
+    fun command(t: String): String? = Cmd.wf(t)   // 2.42.0: Hindi, Roman Hindi and English
+
+    /** The repo the words name, or null when they name none. */
+    fun named(text: String): String? = when {
+        Regex("बॉट|बोट|\\bbot\\b|किंग|king|volume", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "BOT KING"
+        Regex("टीवी|\\btv\\b|tivi", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "TV"
+        Regex("4g|फोर जी|appforge|ऐपफोर्ज|\\bapp\\b|ऐप", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "4G AI"
+        else -> null
     }
 }

@@ -69,42 +69,40 @@ internal fun AppCore.send() {
         return
     }
     add(Msg("user", text))
-    val drawNoun = Regex("(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture|कार्ड|card|लोगो|logo|पोस्टर|poster|वॉलपेपर|wallpaper)", RegexOption.IGNORE_CASE).containsMatchIn(text)
-    val drawVerb = Regex("(बनाओ|बना\\s*दो|बना\\s*दीजिए|बनाइए|बनाएँ|बनाना|बनाकर|दिखाओ|दिखा\\s*दो|दिखाइए|generate|create|draw|show)", RegexOption.IGNORE_CASE).containsMatchIn(text)
-    if (drawNoun && drawVerb && text.length < 300 && !Regex("(कोड|auto_bot|\\.py|\\.kt)").containsMatchIn(text)) { runGenJob(text.trim().trimEnd('।', '.', '?', ' ')); return }   // 2.30.0: "एक car का चित्र बनाओ तो" works too
+    if (Cmd.wf(text) == null && Cmd.drawAsk(text)) { runGenJob(text.trim().trimEnd('।', '.', '?', ' ')); return }   // 2.30.0: "एक car का चित्र बनाओ तो" works too
     // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
     val t0 = text.trim('।', '.', ' ', '?')
-    if (Regex("^(ci देखो|सीआई देखो|वर्कफ़्लो देखो|workflow देखो|ci स्थिति)$", RegexOption.IGNORE_CASE).matches(t0)) {
+    if (Cmd.ciView(t0)) {
         Thread { val r = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
         return
     }
-    if (t0 == "मदद पैकेज" || t0 == "मदद-पैकेज") { copyHelpPack(); return }
+    if (Cmd.helpPack(t0)) { copyHelpPack(); return }
     if (workflowCommand(text)) return   // 2.41.0: start / re-run GitHub workflows
-    if (!text.startsWith("ऐप बदलो") && Regex("(अपने आप|खुद|ख़ुद).{0,20}(सुधार|बदल)").containsMatchIn(text) && text.length < 140) {
+    if (Cmd.selfEdit(text) == null && Cmd.selfHint(text)) {
         add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' (4G AI), 'बॉट बदलो:' (BOT KING) या 'टीवी बदलो:' (TV ऐप) लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nबॉट बदलो: स्टॉप की सीमा बदलो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))
         return
     }
     // 0. 2.5 self-edit commands
     val ghTok = secrets.get("github") ?: ""
-    val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो|बॉट बदलो|बोट बदलो|BOT KING बदलो|बॉट किंग बदलो|टीवी बदलो|टीवी ऐप बदलो|TV बदलो)\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
+    val selfReq = Cmd.selfEdit(text)   // 2.42.0: "ऐप बदलो: …", "app badlo …", "fix app: …"
     SelfEdit.restore(prefs)
-    val selfTarget = selfReq?.groupValues?.get(1)?.lowercase()?.let { k -> if (k.startsWith("बॉट") || k.startsWith("बोट") || k.startsWith("bot")) SelfEdit.BK else if (k.startsWith("टीवी") || k.startsWith("tv")) SelfEdit.TV else SelfEdit.APP } ?: SelfEdit.APP
-    val selfCmd = text.trim('।', '.', ' ')
-    if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
+    val selfTarget = when (selfReq?.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
+    val selfCmd = if (SelfEdit.pending != null) Cmd.selfFollow(text) else null
+    if (selfReq != null || selfCmd != null) {
         if (selfReq != null) {   // 2.15: same status strip, stop button and resume as the normal chat
-            runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim(), selfTarget) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
+            runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.second, selfTarget) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
             return
         }
         busy = true
         Thread {
             val r = try {
                 when {
-                    selfCmd == "जाँचो" -> SelfEdit.check(ghTok)
-                    selfCmd == "लगाओ" -> SelfEdit.apply(ghTok)
+                    selfCmd == "check" -> SelfEdit.check(ghTok)
+                    selfCmd == "apply" -> SelfEdit.apply(ghTok)
                     else -> SelfEdit.discard(ghTok)
                 }
             } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }
-            if (selfCmd == "लगाओ" && !r.startsWith("⚠")) journalNote("अपना बदलाव लगाया: " + r.lines().firstOrNull().orEmpty().take(160))
+            if (selfCmd == "apply" && !r.startsWith("⚠")) journalNote("अपना बदलाव लगाया: " + r.lines().firstOrNull().orEmpty().take(160))
             runOnUiThread { busy = false; add(Msg("model", r, "info")) }
         }.start()
         return
@@ -231,8 +229,8 @@ internal fun AppCore.unverifiedNames(answer: String, history: List<ChatTurn>): L
 internal fun AppCore.askAi(rawQuestion: String) {
     if (busy) return
     val question = fixLang(rawQuestion)
-    val allPre = Regex("^\\s*(चारों से|चारो से|सबसे)\\s*[:：-]?\\s*").find(question)
-    if (allPre != null && question.length > allPre.value.length + 3) { askAll(question.substring(allPre.value.length)); return }
+    val allPre = Cmd.askAllPrefix(question)   // 2.42.0: "चारों से", "charon se", "ask all:"
+    if (allPre > 0) { askAll(question.substring(allPre)); return }
     val langFixed = question != rawQuestion
     val key = secrets.get("gemini") ?: ""
     val nvKey = secrets.get("nvidia") ?: ""
