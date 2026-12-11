@@ -67,7 +67,19 @@ object Agent {
 
     private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी इंजीनियर-सहायक। मालिक के ऐप/रेपो (4G AI, TV, BOT KING, और जोड़े गए) कोड आप टूल्स से ख़ुद पढ़ सकते हैं। " +
         "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
-        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (B) BOT KING के सवाल पर: पहले repo volume-king की docs/BOT_KING_DECISIONS_20261209.md और docs/BOT_KING_WORK_LOG.md पढ़ें (जो तय हो चुका उसे दोहराएँ नहीं); रिपोर्ट का समय देखें: बाज़ार बंद (15:30 के बाद या 9:15 से पहले) में स्कैनर/पूल-चक्र का रुकना या पुराना होना सामान्य है, रात में पूल इंजन रात-मोड में चलता है, यह ख़राबी नहीं है; सिमुलेटर और लाइव ऑर्डर बंद हैं, सब पेपर-ट्रेडिंग है; नुकसान हो रहा हो तो संकेत-सीमा (थ्रेशोल्ड) ढीली करने का सुझाव कभी न दें; हर सुझाव के साथ ये चार बातें दें: (क) रिपोर्ट की कौन-सी पंक्ति/आँकड़ा सबूत है, (ख) कोड में कौन-सी फ़ाइल:लाइन बदलेगी, (ग) उल्टा असर क्या हो सकता है, (घ) पहले शैडो/पेपर में कैसे जाँचें। सबूत न हो तो सुझाव न दें, 'डेटा चाहिए' लिखें। (0) काम का क्रम: पहले 'योजना' लिखें (सवाल का मतलब, कौन-सी फ़ाइलें/रिपोर्ट चाहिए), फिर फ़ाइलें पूरी, टुकड़ा-टुकड़ा पढ़ें, और हर फ़ाइल के बाद 'नोट:' में 2 पंक्तियाँ लिखें। जवाब सिर्फ़ पढ़े हुए पाठ और सर्वर-रिपोर्ट पर बने; जो फ़ंक्शन/फ़ाइल पढ़े पाठ में नहीं दिखा उसका नाम न लिखें। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
+        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (B) BOT KING के सवाल पर: पहले repo volume-king की docs/BOT_KING_DECISIONS_20261209.md और docs/BOT_KING_WORK_LOG.md पढ़ें (जो तय हो चुका उसे दोहराएँ नहीं); रिपोर्ट का समय देखें: बाज़ार बंद (15:30 के बाद या 9:15 से पहले) में स्कैनर/पूल-चक्र का रुकना या पुराना होना सामान्य है, रात में पूल इंजन रात-मोड में चलता है, यह ख़राबी नहीं है; सिमुलेटर और लाइव ऑर्डर बंद हैं, सब पेपर-ट्रेडिंग है; नुकसान हो रहा हो तो संकेत-सीमा (थ्रेशोल्ड) ढीली करने का सुझाव कभी न दें; हर सुझाव के साथ ये चार बातें दें: (क) रिपोर्ट की कौन-सी पंक्ति/आँकड़ा सबूत है, (ख) कोड में कौन-सी फ़ाइल:लाइन बदलेगी, (ग) उल्टा असर क्या हो सकता है, (घ) पहले शैडो/पेपर में कैसे जाँचें। सबूत न हो तो सुझाव न दें, 'डेटा चाहिए' लिखें। (0) काम का क्रम: पहले 'योजना' लिखें (सवाल का मतलब, कौन-सी फ़ाइलें/रिपोर्ट चाहिए), फिर फ़ाइलें पूरी, टुकड़ा-टुकड़ा पढ़ें, और हर फ़ाइल के बाद 'नोट:' में 2 पंक्तियाँ लिखें। जवाब सिर्फ़ पढ़े हुए पाठ और सर्वर-रिपोर्ट पर बने; जो फ़ंक्शन/फ़ाइल पढ़े पाठ में नहीं दिखा उसका नाम न लिखें। (8) रिपोर्ट में त्रुटि-पंक्ति (जैसे desk_server_shadow: ValueError, BK-… कोड, फ़ाइल:लाइन) हो तो उसका नाम/पाठ कोड में grep करके raise की जगह पढ़ें (ऐप में desk_<नाम> = clone_v2_gateway की <नाम> विधि, और वह _paper_call से गुज़रती है); बिना कोड पढ़े कभी न कहें कि कोड-बदलाव की ज़रूरत नहीं। बाज़ार खुलने से पहले ज़्यादातर नाम का "0 ठीक / अनप्रयासित / NOT LIVE" सामान्य है, उसे ख़राबी न गिनें। सर्वर की systemctl सेवा का नाम रिपोर्ट/docs में पढ़कर ही लिखें, अंदाज़े से नहीं। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
+
+
+    /** 2.38.0: error names found in the owner's pasted report (function:Error lines, BK- codes, file:line) - used to force the AI to search the code for them. */
+    fun errorTokens(history: List<ChatTurn>): List<String> {
+        val text = history.takeLast(6).joinToString("\n") { it.text }
+        val out = LinkedHashSet<String>()
+        Regex("\\b(desk_[a-z0-9_]+)\\s*:\\s*\\w+").findAll(text).forEach { out.add(it.groupValues[1]) }
+        Regex("\\b(BK-[A-Z0-9-]{4,})").findAll(text).forEach { out.add(it.groupValues[1]) }
+        Regex("\\b([a-z_][a-z0-9_]+\\.py):\\d+").findAll(text).forEach { out.add(it.groupValues[1]) }
+        Regex("\\b(ValueError|KeyError|TypeError|AttributeError|ServerOnlyError|TimeoutError)\\b").findAll(text).forEach { out.add(it.groupValues[1]) }
+        return out.take(6).toList()
+    }
 
     /** 2.22.0: the loop's conversation so far, kept so the next model in the lane continues from the same point instead of starting over. */
     @Volatile private var carry: JSONArray? = null
@@ -107,6 +119,7 @@ object Agent {
             }
         }
         var nudged = false
+        var gateNudges = 0
         for (round in startRound..(maxRounds + 1)) {
             carryRound = round
             shrink(msgs)
@@ -124,6 +137,14 @@ object Agent {
                 turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
             }
             if (turn.error != null) { logErr(p.label + " • चरण " + round + "/" + maxRounds + " • " + turn.error); return Result("", RepoTools.coverage(), turn.error, p.label) }
+            if (turn.calls.isEmpty() && !finalRound && RepoTools.readCount() == 0 && gateNudges < 2 && round <= 3) {   // 2.38.0: an answer without reading a single file is not accepted for a code/report question
+                gateNudges++
+                val toks = errorTokens(history)
+                say("🚧 AI ने अभी कोई फ़ाइल नहीं पढ़ी — पहले कोड पढ़वा रहा" + (if (toks.isEmpty()) "" else " (खोज: " + toks.joinToString(", ") + ")"))
+                msgs.put(turn.raw ?: JSONObject().put("role", "assistant").put("content", turn.text))
+                msgs.put(JSONObject().put("role", "user").put("content", "आपने अभी कोई फ़ाइल नहीं पढ़ी, इसलिए यह जवाब मंज़ूर नहीं। पहले टूल से पढ़िए: " + (if (toks.isEmpty()) "सवाल से जुड़ी फ़ाइलें (tree, फिर grep/read_file)।" else "इन नामों को कोड में grep कीजिए और raise/जहाँ बनता है वह जगह पढ़िए: " + toks.joinToString(", ") + "।") + " उसके बाद ही जवाब दीजिए।"))
+                continue
+            }
             if (turn.calls.isEmpty() || finalRound) {
                 if (turn.text.isBlank()) {
                     if (!nudged) { nudged = true; msgs.put(JSONObject().put("role", "user").put("content", "अपना अंतिम जवाब अभी लिखकर दीजिए (टूल नहीं)।")); say("⏱ AI ने ख़ाली जवाब दिया — एक बार फिर माँग रहा"); continue }
@@ -135,6 +156,7 @@ object Agent {
                     val ns = LinkedHashSet<String>()
                     Regex("`([A-Za-z_][A-Za-z0-9_]{3,})\\(\\)`").findAll(t).forEach { ns.add(it.groupValues[1]) }
                     Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,}\\.py)\\b").findAll(t).forEach { ns.add(it.groupValues[1]) }
+                    Regex("systemctl\\s+(?:status|restart|start|stop|is-active|is-enabled)\\s+(?:-\\S+\\s+)*([A-Za-z0-9_.@-]{4,})").findAll(t).forEach { ns.add(it.groupValues[1]) }   // 2.38.0: a made-up service name
                     return ns.filter { !ev.contains(it) }.take(8)
                 }
                 val miss1 = missing(finalText)
@@ -147,6 +169,7 @@ object Agent {
                     val miss2 = missing(finalText)
                     if (miss2.isNotEmpty()) finalText += "\n\n⚠ अनजाँचे नाम (पढ़े पाठ में नहीं मिले): " + miss2.joinToString(", ")
                 }
+                if (RepoTools.readCount() == 0 && !finalText.contains("भरोसा: कम")) finalText += "\n\nभरोसा: कम — इस जवाब के लिए AI ने कोई फ़ाइल ख़ुद नहीं पढ़ी (सिर्फ़ रिपोर्ट/बातचीत के पाठ पर)"
                 return Result(finalText, RepoTools.coverage(), null, p.label)
             }
             msgs.put(turn.raw ?: JSONObject().put("role", "assistant").put("content", turn.text))

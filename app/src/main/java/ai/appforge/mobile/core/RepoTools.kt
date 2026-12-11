@@ -40,6 +40,7 @@ object RepoTools {
     private val fileSet = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     /** 2.24.0: everything the tools really returned (capped) - the answer's names are checked against it. */
     private val evidence = StringBuilder()
+    fun readCount(): Int = readSet.size   // 2.38.0: how many pieces the tools really returned (0 = the AI answered without reading)
     fun evidenceText(): String = synchronized(evidence) { evidence.toString() }
     fun resetCoverage() { readSet.clear(); fileSet.clear(); synchronized(evidence) { evidence.setLength(0) } }
     fun coverage(): String =
