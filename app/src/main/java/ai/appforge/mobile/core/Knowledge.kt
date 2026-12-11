@@ -28,6 +28,13 @@ object Knowledge {
     private fun norm(s: String): String = s.lowercase().replace('ँ', 'ं').replace("़", "")
     private fun tokens(q: String): List<String> = Regex("[\\p{L}\\p{M}\\p{N}]+").findAll(norm(q)).map { it.value }.filter { it.length >= 2 && it !in stop }.toList()
 
+    // 2.40.0: Hindi word endings ("भिन्नों", "जोड़ते", "बनाते") - the stem is matched too, so an inflected word still finds its entry
+    private val endings = listOf("ियों", "ाओं", "ाएँ", "ाएं", "ाते", "ाती", "ाता", "ाना", "ाने", "ों", "ें", "ते", "ती", "ता", "ना", "ने", "कर", "ी", "े")
+    fun stem(t: String): String {
+        for (e in endings) if (t.endsWith(e) && t.length - e.length >= 3) return t.substring(0, t.length - e.length)
+        return t
+    }
+
     fun load() {
         val d = dir ?: return
         val out = ArrayList<Entry>()
@@ -66,9 +73,11 @@ object Knowledge {
             var s = 0.0; var kwHit = 0
             val tn = norm(e.title)
             for (k in e.words) if (qn.contains(k)) { s += 3.0 + k.length / 6.0; kwHit++ }
+            val bn = norm(e.body)
             for (t in qt) {
-                if (tn.contains(t)) s += 2.0
-                else if (t.length >= 3 && e.body.let { norm(it) }.contains(t)) s += 0.5
+                val st = stem(t)
+                if (tn.contains(t) || (st != t && tn.contains(st))) s += 2.0
+                else if (t.length >= 3 && (bn.contains(t) || (st != t && bn.contains(st)))) s += 0.5
             }
             if (kwHit >= 1 && s >= 4.0 || s >= 7.0) hits.add(Hit(e, s))
         }
@@ -92,6 +101,9 @@ object Knowledge {
     }
 
     fun count(): Int = entries.size
+
+    /** 2.40.0: entries given directly (unit tests / exam without the phone's files). */
+    fun use(list: List<Entry>) { entries = list }
 
     /** Downloads kb/index.json and every pack whose hash changed. Silent on any problem; returns true when something new arrived. */
     fun refresh(): Boolean {

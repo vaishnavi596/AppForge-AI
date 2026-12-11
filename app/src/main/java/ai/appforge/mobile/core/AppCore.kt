@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.39.0"
+        const val VERSION = "2.40.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -72,6 +72,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     private var busy = false
     private val voiceRequest = 41
     private val imgRequest = 42
+    private val camRequest = 43   // 2.40.0: photo from the phone's own camera app
+    private val vidRequest = 44   // 2.40.0: video from the phone's own camera app
+    @Volatile private var examLast: Exam.Result? = null
     @Volatile private var pendingImgSmall: String = ""   // 2.28.0: the same picture, small enough for NVIDIA's inline limit
     @Volatile private var pendingImg: String? = null   // 2.27.0: a picked picture (JPEG, base64) waiting for the question
     private val ui = Handler(Looper.getMainLooper())
@@ -122,6 +125,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         loadChat()
         try { Knowledge.init(filesDir); Thread { try { if (Knowledge.refresh()) runOnUiThread { try { renderHome() } catch (e: Exception) { } } } catch (e: Exception) { } }.start() } catch (e: Exception) { }   // 2.37.0: own knowledge packs
         try { seedMemory() } catch (e: Exception) { }
+        Thread {   // 2.40.0: a self-made change is examined once its new code runs; marks lower -> it is undone
+            try {
+                var n = 0
+                while (Knowledge.count() == 0 && n < 30) { Thread.sleep(2000L); n++ }
+                Guard.checkAfterUpdate(prefs, secrets.get("github") ?: "", VERSION)
+            } catch (e: Throwable) { }
+        }.start()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
             try {   // 2.20.0: empty chat after a reinstall -> bring the backed-up conversation back
                 if (chat.isEmpty()) { val js = MemorySync.chatRestore(secrets.get("github") ?: ""); if (js.length > 2) runOnUiThread { try { prefs.edit().putString("chat_v2", js).apply(); loadChat(); renderHome() } catch (e: Exception) { } } }
@@ -286,6 +296,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         content.addView(row(
             tile("🔧", "CI स्थिति", "दोनों रेपो के वर्कफ़्लो • फेल स्टेप • मदद-पैकेज") { renderCi() },
             tile("🆘", "मदद-पैकेज", "अटके काम की जानकारी कॉपी करें") { copyHelpPack() }))
+        content.addView(row(
+            tile("📝", "परीक्षा", examTileText()) { renderExam() },
+            tile("📷", "कैमरा से पढ़ो", "फ़ोटो • वीडियो → पढ़कर याद में") { renderChat(); capturePhoto() }))
         content.addView(label("सुरक्षा: कोड बदलना, सर्वर कमांड, डेटा हटाना और deploy बिना मालिक की मंज़ूरी के नहीं होते।", 11f, MUTED))
     }
 
@@ -330,6 +343,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         "web" -> "🌐 नेट"
         "ai" -> "🤖 AI"
         "img" -> "🎨 चित्र"
+        "cam" -> "📷 कैमरा"
         else -> "ℹ"
     }
 
@@ -343,15 +357,16 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         lp.setMargins(if (mine) dp(36) else 0, dp(4), if (mine) 0 else dp(24), dp(4))
         box.layoutParams = lp
         if (!mine) box.addView(label(srcLabel(m.src), 11f, GOLD, true))
-        if (m.src == "img") {   // 2.27.0: a drawn picture
+        if (m.src == "img" || m.src == "cam") {   // 2.27.0: a drawn picture; 2.40.0: a camera photo / video frame
             try {
                 val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
                 val bmp = android.graphics.BitmapFactory.decodeFile(m.text, o)
                 if (bmp != null) { val iv = ImageView(this); iv.setImageBitmap(bmp); iv.adjustViewBounds = true; iv.maxHeight = dp(380); box.addView(iv) } else box.addView(label("(चित्र की फ़ाइल नहीं मिली — फ़ोन बदलने/ऐप हटाने पर यह जाती है)", 12f, MUTED))
             } catch (e: Throwable) { box.addView(label("(चित्र खुल नहीं सका)", 12f, MUTED)) }
             val br = row()
-            br.addView(action("💾 गैलरी में सेव") { saveToGallery(m.text) })
-            if (m.q.isNotEmpty()) br.addView(action("↻ दोबारा बनाओ") { if (!busy) runGenJob(m.q) })
+            if (m.src == "img") br.addView(action("💾 गैलरी में सेव") { saveToGallery(m.text) })
+            if (m.src == "img" && m.q.isNotEmpty()) br.addView(action("↻ दोबारा बनाओ") { if (!busy) runGenJob(m.q) })
+            if (m.src == "cam" && m.q.isNotEmpty()) br.addView(label(m.q, 11f, MUTED))
             box.addView(br)
             return box
         }
@@ -604,7 +619,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         val input = field("यहाँ लिखें या 🎤 दबाकर बोलें…")
         input.maxLines = 5
         input.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        val btns = row(action("📎") { pickImage() }, action("🎤") { startVoice() }, action("➤", true) { send() })
+        val btns = row(action("📎") { pickImage() }, action("📷") { capturePhoto() }, action("🎥") { captureVideo() }, action("🎤") { startVoice() }, action("➤", true) { send() })
         for (i in 0 until btns.childCount) btns.getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), 0) }
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(input); addView(btns) }   // 2.30.0: input full width, buttons in one row below
         bottom.setPadding(dp(8), dp(6), dp(8), dp(8))
@@ -1091,6 +1106,273 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         }.start()
     }
 
+    // ---------------- 2.40.0: camera (the phone's own camera app: no new permission, so it comes by OTA) ----------------
+    private fun stamp(): String = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+
+    /** A new gallery entry for the camera app to write into (Android 10+; older phones get null). */
+    private fun newMediaUri(video: Boolean): Uri? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return try {
+            val cv = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "4gai_" + stamp() + if (video) ".mp4" else ".jpg")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/jpeg")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, if (video) Camera.VIDEO_DIR else Camera.PHOTO_DIR)
+            }
+            contentResolver.insert(if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+        } catch (e: Exception) { null }
+    }
+
+    private fun dropUri(u: String?) { if (!u.isNullOrBlank()) try { contentResolver.delete(Uri.parse(u), null, null) } catch (e: Exception) { } }
+
+    private fun capturePhoto() = startCapture(false)
+    private fun captureVideo() = startCapture(true)
+
+    private fun startCapture(video: Boolean) {
+        if (busy) { toast("पहले चल रहा काम पूरा होने दें"); return }
+        val uri = newMediaUri(video)
+        val i = Intent(if (video) android.provider.MediaStore.ACTION_VIDEO_CAPTURE else android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+        if (uri != null) {
+            i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+            i.clipData = ClipData.newRawUri("", uri)
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (video) i.putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 60)
+        prefs.edit().putString("cam_uri", uri?.toString() ?: "").apply()   // survives the screen being rebuilt while the camera is open
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, if (video) vidRequest else camRequest)
+        } catch (e: Exception) {
+            dropUri(uri?.toString())
+            toast("इस फ़ोन में कैमरा-ऐप नहीं खुला: " + e.javaClass.simpleName)
+        }
+    }
+
+    /** Opens a picture from the gallery entry without loading all its pixels (a 12 MP photo would not fit in memory). */
+    private fun decodeSampled(uri: Uri, maxSide: Int): android.graphics.Bitmap? {
+        val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, b) }
+        if (b.outWidth <= 0) return null
+        var ss = 1
+        while (maxOf(b.outWidth, b.outHeight) / (ss * 2) >= maxSide) ss *= 2
+        val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }
+        return contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+    }
+
+    private fun scaled(bmp: android.graphics.Bitmap, side: Float): android.graphics.Bitmap {
+        val k = side / maxOf(bmp.width, bmp.height)
+        return if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * k).toInt()), maxOf(1, (bmp.height * k).toInt()), true) else bmp
+    }
+
+    private fun jpegB64(bmp: android.graphics.Bitmap, q: Int): String {
+        val o = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, o)
+        return android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    /** Small enough for NVIDIA's inline picture limit (~180 KB of text). */
+    private fun nvSmall(bmp: android.graphics.Bitmap, start: Float = 1500f): String {
+        var side = start; var q = 60; var small = ""
+        for (tries in 0 until 7) {
+            small = jpegB64(scaled(bmp, side), q)
+            if (small.length < 175000) return small
+            side *= 0.8f; q = maxOf(40, q - 5)
+        }
+        return if (small.length < 180000) small else ""
+    }
+
+    private fun keepThumb(bmp: android.graphics.Bitmap, caption: String) {
+        try {
+            val f = java.io.File(filesDir, "cam_" + System.currentTimeMillis() + ".jpg")
+            java.io.FileOutputStream(f).use { scaled(bmp, 1024f).compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+            add(Msg("model", f.absolutePath, "cam", caption))
+        } catch (e: Exception) { }
+    }
+
+    private fun gallName(u: Uri?): String = try {
+        if (u == null) "" else contentResolver.query(u, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" } ?: ""
+    } catch (e: Exception) { "" }
+
+    private fun onCaptured(video: Boolean, resultCode: Int, data: Intent?) {
+        val saved = prefs.getString("cam_uri", "") ?: ""
+        prefs.edit().remove("cam_uri").apply()
+        if (resultCode != Activity.RESULT_OK) { dropUri(saved); toast(if (video) "वीडियो नहीं लिया" else "फ़ोटो नहीं ली"); return }
+        if (prefs.getString("screen", "") != "chat") renderChat()
+        if (video) {
+            // some camera apps ignore the given place and return their own; an empty given entry is then removed
+            val back = data?.data
+            val use = if (back != null && back.toString() != saved) { try { val sz = if (saved.isNotBlank()) contentResolver.openFileDescriptor(Uri.parse(saved), "r")?.use { it.statSize } ?: 0L else 0L; if (sz <= 0L) dropUri(saved) } catch (e: Exception) { dropUri(saved) }; back } else if (saved.isNotBlank()) Uri.parse(saved) else back
+            if (use == null) { toast("वीडियो की फ़ाइल नहीं मिली"); return }
+            runVideoRead(use)
+            return
+        }
+        Thread {
+            try {
+                var bmp: android.graphics.Bitmap? = null
+                var name = ""
+                if (saved.isNotBlank()) { val u = Uri.parse(saved); bmp = decodeSampled(u, 1600); name = gallName(u) }
+                if (bmp == null) {   // older Android: the camera app returns only a small picture
+                    @Suppress("DEPRECATION")
+                    bmp = data?.extras?.get("data") as? android.graphics.Bitmap
+                    data?.data?.let { u -> if (bmp == null) { bmp = decodeSampled(u, 1600); name = gallName(u) } }
+                }
+                val b = bmp ?: throw RuntimeException("फ़ोटो खुली नहीं")
+                val big = jpegB64(scaled(b, 1600f), 82)
+                val small = nvSmall(b)
+                runOnUiThread {
+                    keepThumb(b, if (name.isNotEmpty()) "गैलरी: " + Camera.PHOTO_DIR + "/" + name else "गैलरी में सेव नहीं (पुराना Android)")
+                    runPhotoRead(big, small, name)
+                }
+            } catch (e: Throwable) { runOnUiThread { toast("फ़ोटो पढ़ नहीं सका: " + e.javaClass.simpleName) } }
+        }.start()
+    }
+
+    private fun whenText(): String = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date())
+
+    private fun runPhotoRead(big: String, small: String, name: String) {
+        val key = secrets.get("gemini") ?: ""
+        val nvKey = secrets.get("nvidia") ?: ""
+        if (key.isBlank() && nvKey.isBlank()) { add(Msg("model", "फ़ोटो गैलरी में सेव है। पढ़ने के लिए NVIDIA या Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        busy = true
+        startWork("📷 फ़ोटो पढ़ना")
+        val myGen = gen
+        Thread {
+            var txt: String? = null; var who = ""; var err = ""
+            if (nvKey.isNotBlank() && small.isNotBlank()) {
+                runOnUiThread { stage("NVIDIA फ़ोटो पढ़ रहा") }
+                val (t, m) = try { AiClient.nvidiaVision(nvKey, small, Camera.PHOTO_PROMPT) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+                if (t != null) { txt = t; who = "NVIDIA " + m } else err = "NVIDIA: " + m
+            }
+            if (txt == null && key.isNotBlank()) {
+                runOnUiThread { stage("Gemini फ़ोटो पढ़ रहा" + (if (err.isNotEmpty()) " (" + err.take(50) + ")" else "")) }
+                val r = try { AiClient.geminiVision(key, big, Camera.PHOTO_PROMPT) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                if (r.error == null && r.text.isNotBlank()) { txt = r.text; who = "Gemini" } else err += " • Gemini: " + (r.error ?: "ख़ाली")
+            }
+            val out = txt; val by = who; val why = err
+            runOnUiThread {
+                if (myGen != gen) return@runOnUiThread
+                busy = false
+                if (out == null) { add(Msg("model", "⚠ फ़ोटो गैलरी में है, पर पढ़ी नहीं जा सकी: $why", "info")); finishWork(false); return@runOnUiThread }
+                usedSource = "कैमरा फ़ोटो: $by"
+                val title = Camera.noteTitle(false, whenText(), name)
+                try { notebook.add(title, out.trim()) } catch (e: Exception) { }
+                add(Msg("model", "📷 फ़ोटो से पढ़ा ($by) • याद में सेव:\n" + out.trim(), "info"))
+                finishWork(true)
+            }
+        }.start()
+    }
+
+    private fun runVideoRead(uri: Uri) {
+        val key = secrets.get("gemini") ?: ""
+        val nvKey = secrets.get("nvidia") ?: ""
+        if (key.isBlank() && nvKey.isBlank()) { add(Msg("model", "वीडियो गैलरी में सेव है। पढ़ने के लिए NVIDIA या Gemini चाबी चाहिए (AI सेटिंग में डालें)।", "info")); return }
+        busy = true
+        startWork("🎥 वीडियो पढ़ना")
+        val myGen = gen
+        Thread {
+            val frames = ArrayList<String>()
+            var who = ""; var err = ""; var name = ""
+            try {
+                name = gallName(uri)
+                runOnUiThread { stage("🎥 वीडियो से फ़्रेम निकाल रहा") }
+                val mr = android.media.MediaMetadataRetriever()
+                val pics = ArrayList<Pair<Long, android.graphics.Bitmap>>()
+                try {
+                    mr.setDataSource(act, uri)
+                    val dur = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    for (t in Camera.frameTimesMs(dur)) {
+                        val bmp = if (Build.VERSION.SDK_INT >= 27) mr.getScaledFrameAtTime(t * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 960, 960)
+                            else mr.getFrameAtTime(t * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (bmp != null) pics.add(Pair(t, scaled(bmp, 960f)))
+                    }
+                } finally { try { mr.release() } catch (e: Exception) { } }
+                if (pics.isEmpty()) throw RuntimeException("कोई फ़्रेम नहीं निकला")
+                runOnUiThread { keepThumb(pics[0].second, (if (name.isNotEmpty()) "गैलरी: " + Camera.VIDEO_DIR + "/" + name + " • " else "") + pics.size + " फ़्रेम पढ़े जा रहे") }
+                pics.forEachIndexed { i, (t, bmp) ->
+                    if (myGen != gen) return@Thread
+                    runOnUiThread { stage("🎥 फ़्रेम " + (i + 1) + "/" + pics.size + " पढ़ रहा") }
+                    val prompt = Camera.framePrompt(i, pics.size, t / 1000.0)
+                    var got: String? = null
+                    if (nvKey.isNotBlank()) {
+                        val small = nvSmall(bmp, 960f)
+                        val (tx, m) = try { AiClient.nvidiaVision(nvKey, small, prompt) } catch (e: Throwable) { Pair(null, e.javaClass.simpleName) }
+                        if (tx != null) { got = tx; who = "NVIDIA " + m } else err = "NVIDIA: " + m
+                    }
+                    if (got == null && key.isNotBlank()) {
+                        val r = try { AiClient.geminiVision(key, jpegB64(bmp, 80), prompt) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                        if (r.error == null && r.text.isNotBlank()) { got = r.text; who = "Gemini" } else err = "Gemini: " + (r.error ?: "ख़ाली")
+                    }
+                    frames.add(got?.trim() ?: "(यह फ़्रेम पढ़ा नहीं गया)")
+                }
+            } catch (e: Throwable) { err = (if (err.isNotEmpty()) "$err • " else "") + (e.message ?: e.javaClass.simpleName) }
+            var summary = ""
+            if (frames.any { !it.startsWith("(यह फ़्रेम") } && nvKey.isNotBlank()) {
+                runOnUiThread { stage("🎥 पूरे वीडियो का सार लिख रहा") }
+                val r = try { AiClient.nvidiaChain(nvKey, listOf(ChatTurn("user", Camera.summaryPrompt(frames))), Camera.SUM_SYS, false) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                if (r.error == null) summary = r.text.trim()
+            }
+            val ok = frames.any { !it.startsWith("(यह फ़्रेम") }
+            val body = (if (summary.isNotEmpty()) summary + "\n\n" else "") + "फ़्रेम-दर-फ़्रेम:\n" + frames.mapIndexed { i, f -> (i + 1).toString() + ". " + f }.joinToString("\n")
+            val by = who; val why = err; val nm = name
+            runOnUiThread {
+                if (myGen != gen) return@runOnUiThread
+                busy = false
+                if (!ok) { add(Msg("model", "⚠ वीडियो गैलरी में है, पर पढ़ा नहीं जा सका: $why", "info")); finishWork(false); return@runOnUiThread }
+                usedSource = "कैमरा वीडियो: $by"
+                try { notebook.add(Camera.noteTitle(true, whenText(), nm), body) } catch (e: Exception) { }
+                add(Msg("model", "🎥 वीडियो से पढ़ा ($by, आवाज़ नहीं पढ़ी) • याद में सेव:\n" + body, "info"))
+                finishWork(true)
+            }
+        }.start()
+    }
+
+    // ---------------- 2.40.0: exam (the app's own understanding, without AI) ----------------
+    private fun examTileText(): String {
+        val h = try { Exam.history(prefs).lastOrNull() } catch (e: Exception) { null }
+        return if (h == null) "पढ़ाई • बिल्डिंग • कोड, x/10" else "पढ़ाई ${h[1]}/10 • बिल्डिंग ${h[2]}/10 • कोड ${h[3]}/10"
+    }
+
+    private fun renderExam() {
+        base("परीक्षा", "ऐप की अपनी समझ, बिना AI: हर हिस्से के 10 सवाल (ज्ञान-पन्ना + CI ग़लती पढ़ना + पक्का सुधार)", "exam")
+        val status = label(Knowledge.status, 12f, MUTED)
+        content.addView(row(action("▶ परीक्षा चलाओ", true) {
+            status.text = "⏳ चल रही है…"
+            Thread {
+                val r = try { Exam.run() } catch (e: Throwable) { null }
+                runOnUiThread {
+                    if (r == null) { status.text = "⚠ परीक्षा नहीं चली" } else { examLast = r; Exam.save(prefs, r, VERSION); renderExam() }
+                }
+            }.start()
+        }, action("← होम") { renderHome() }))
+        content.addView(status)
+        if (Knowledge.count() == 0) content.addView(label("⚠ ज्ञान-पन्ना अभी नहीं उतरा: पढ़ाई/बिल्डिंग के नंबर 0 आएँगे। नेट चालू करके ऐप दोबारा खोलें।", 12f, RED))
+        val r = examLast
+        val c = card(GOLD)
+        if (r != null) {
+            Exam.SECTIONS.forEach { sct -> val sc = r.score(sct); c.addView(label(Exam.NAMES[sct] + "  " + sc + "/10", 15f, if (sc >= 8) GREEN else if (sc >= 5) GOLD else RED, true)) }
+            c.addView(label("कुल " + r.total() + "/30", 12f, MUTED))
+        } else c.addView(label("अभी इस बार नहीं चली। '▶ परीक्षा चलाओ' दबाएँ।", 13f, MUTED))
+        content.addView(c)
+        if (r != null) {
+            val bad = r.marks.filter { !it.pass }
+            val f = card()
+            f.addView(label(if (bad.isEmpty()) "✅ सब सवाल पास" else "✗ फेल सवाल (" + bad.size + ")", 13f, if (bad.isEmpty()) GREEN else RED, true))
+            bad.take(12).forEach { m -> f.addView(label("• [" + Exam.NAMES[m.q.section] + "] " + m.q.q.take(90) + "\n   चाहिए: " + m.q.expect.joinToString(", "), 11f)) }
+            content.addView(f)
+        }
+        val g = card()
+        g.addView(label("🛡 अपने-आप वापसी", 13f, GOLD, true))
+        val pend = Guard.pendingText(prefs)
+        g.addView(label(if (pend.isNotEmpty()) pend else if (Guard.lastLine.isNotEmpty()) Guard.lastLine else "ऐप अपना बदलाव लगाने से पहले नंबर लिखता है; नया कोड आने पर नंबर गिरे तो बदलाव वापस।", 11f))
+        g.addView(label("📗 पक्की किताब: 2 तय नियम (छूटा import, एक-अक्षर की वर्तनी) + सीखे सुधार " + FixBook.count(prefs), 11f))
+        content.addView(g)
+        val hist = Exam.history(prefs)
+        if (hist.isNotEmpty()) {
+            val hc = card()
+            hc.addView(label("पिछली परीक्षाएँ", 13f, GOLD, true))
+            hist.reversed().forEach { h -> hc.addView(label(java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(h[0].toLongOrNull() ?: 0L)) + " • " + h[1] + " | " + h[2] + " | " + h[3] + (if (h.size > 4) " • " + h[4] else ""), 11f)) }
+            content.addView(hc)
+        }
+    }
+
     private fun runGenJob(prompt: String) {
         val key = secrets.get("gemini") ?: ""
         val nvKey = secrets.get("nvidia") ?: ""
@@ -1144,6 +1426,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
 
     override fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == imgRequest && resultCode == Activity.RESULT_OK) { loadPicked(data); return }
+        if (requestCode == camRequest || requestCode == vidRequest) { onCaptured(requestCode == vidRequest, resultCode, data); return }
         if (requestCode == voiceRequest && resultCode == Activity.RESULT_OK) {
             val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
             val f = chatInput ?: return
@@ -1502,6 +1785,7 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
         c.addView(label("ऐप " + VERSION + " • खोल v" + ShellInfo.SHELL_API, 14f, GOLD, true))
         c.addView(label("चल रहा कोड: " + ShellInfo.source, 13f))
         c.addView(label("नया कोड देखना: " + (if (ShellInfo.checking.isEmpty()) "अभी नहीं देखा" else ShellInfo.checking), 12f, MUTED))
+        c.addView(label("📝 " + examTileText() + " • 📗 सीखे सुधार " + FixBook.count(prefs) + (if (Guard.pendingText(prefs).isNotEmpty()) " • 🛡 " + Guard.pendingText(prefs) else ""), 12f, MUTED))
         content.addView(c)
         val u = card()
         u.addView(label("AI का इस्तेमाल (मुफ़्त सीमा का हिसाब)", 14f, GOLD, true))

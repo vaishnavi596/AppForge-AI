@@ -51,7 +51,7 @@ object SelfEdit {
         } catch (_: Exception) {}
     }
 
-    private fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
+    internal fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
             c.requestMethod = method
@@ -231,9 +231,49 @@ object SelfEdit {
         }
     }
 
+    /** Waits for CI on the pending branch: "success" / "failure" / "running" / "none" / "cancel". */
+    private fun waitCi(gh: String, p: Pending, say: (String) -> Unit): String {
+        var state = "running"
+        for (i in 1..45) {   // up to ~15 min
+            if (cancel) return "cancel"
+            say("⏱ CI चल रहा है • जाँच $i/45")
+            try { Thread.sleep(20000L) } catch (e: Exception) { }
+            state = ci(gh, p.target, p.branch)
+            if (state == "success" || (state != "running" && state != "none")) break
+        }
+        return state
+    }
+
+    /** 2.40.0: sure fixes from the book, written onto the SAME branch (no AI). Returns what was fixed, or "" when the book knows none. */
+    private fun bookFix(gh: String, p: Pending, errs: List<CiErrors.CiError>): String {
+        val done = ArrayList<String>()
+        val byFile = errs.filter { e -> p.target.prefixes.any { e.file.startsWith(it) } }.groupBy { it.file }
+        for ((f, list) in byFile.entries.take(3)) {
+            val enc = f.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8") }
+            val ref = "?ref=" + p.branch.replace("/", "%2F")
+            val (c1, src0) = call("GET", "https://api.github.com/repos/${p.target.repo}/contents/$enc$ref", gh, accept = "application/vnd.github.raw")
+            val (c2, meta) = call("GET", "https://api.github.com/repos/${p.target.repo}/contents/$enc$ref", gh)
+            if (c1 != 200 || c2 != 200) continue
+            var src = src0
+            val why = ArrayList<String>()
+            for (e in list.sortedByDescending { it.line }) {   // bottom-up: an added import line does not shift the lines still to fix
+                val ed = FixBook.tryFix(e, src) ?: continue
+                if (src.split(ed.old).size - 1 != 1) continue
+                src = src.replace(ed.old, ed.new); why.add(ed.why)
+            }
+            if (why.isEmpty()) continue
+            val body = JSONObject().put("message", "fixbook: " + why.joinToString("; ").take(90)).put("branch", p.branch)
+                .put("sha", JSONObject(meta).optString("sha")).put("content", Base64.encodeToString(src.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            val (pc, _) = call("PUT", "https://api.github.com/repos/${p.target.repo}/contents/$enc", gh, body.toString())
+            if (pc in 200..201) done.add(f.substringAfterLast('/') + ": " + why.distinct().joinToString("; "))
+        }
+        return done.joinToString("\n")
+    }
+
     fun auto(gh: String, nv: String, request: String, t: Target = APP, say: (String) -> Unit) {
         var req = request
         cancel = false
+        var lastErrs: List<CiErrors.CiError> = emptyList()   // errors of the previous failed try: learned when a later try turns green
         for (attempt in 1..3) {
             if (cancel) { say("⏹ रोक दिया — main में कुछ नहीं बदला"); return }
             say("⏱ AI से बदलाव बनवा रहा (कोशिश $attempt/3)")
@@ -242,21 +282,35 @@ object SelfEdit {
             if (!r.startsWith("🛠")) { say(r); return }
             val p = pending ?: return
             say("🛠 कोशिश $attempt: ${p.summary}\nफ़ाइलें: ${p.files.joinToString()}\nCI जाँच रहा है, हरा होते ही ख़ुद लग जाएगा।")
-            var state = "running"
-            for (i in 1..45) {   // up to ~15 min
-                if (cancel) { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
-                say("⏱ CI चल रहा है • जाँच $i/45")
-                try { Thread.sleep(20000L) } catch (e: Exception) { }
-                state = ci(gh, p.target, p.branch)
-                if (state == "success" || (state != "running" && state != "none")) break
+            var state = waitCi(gh, p, say)
+            var errs: List<CiErrors.CiError> = emptyList()
+            if (state == "failure") {   // 2.40.0: read the REAL errors; the sure-fix book tries first (no AI)
+                errs = try { CiErrors.fetch(gh, p.target.repo, p.branch) } catch (e: Exception) { emptyList() }
+                if (errs.isNotEmpty()) say("📖 CI की असली ग़लती:\n" + CiErrors.brief(errs, 5))
+                val fixed = if (errs.isEmpty()) "" else try { bookFix(gh, p, errs) } catch (e: Exception) { "" }
+                if (fixed.isNotEmpty()) {
+                    say("📗 पक्की किताब से सुधार (बिना AI):\n$fixed\nCI फिर जाँच रहा है…")
+                    state = waitCi(gh, p, say)
+                    if (state == "success") ai.appforge.mobile.ShellInfo.note("📗 पक्की किताब ने CI ठीक किया: " + fixed.take(120))
+                }
             }
-            if (state == "success") { say(if (t === APP) apply(gh) else check(gh) + "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)"); return }
+            if (state == "cancel") { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
+            if (state == "success") {
+                if (lastErrs.isNotEmpty()) FixBook.learn(store, lastErrs, p.summary)   // this try fixed what the last one broke: remember how
+                say(if (t === APP) apply(gh) else check(gh) + "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)"); return
+            }
             if (state == "running" || state == "none") { say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें"); return }
             val steps = failedSteps(gh, p.target, p.branch)
             discard(gh)
-            if (attempt == 3) { say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)। main सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
+            val errText = CiErrors.brief(errs, 8)
+            val hint = FixBook.hints(store, errs)
+            if (errs.isNotEmpty()) lastErrs = errs
+            if (attempt == 3) { say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)" + (if (errText.isNotEmpty()) "\n$errText" else "") + "\nmain सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
             say("❌ CI लाल (फेल: $steps)। बदलाव हटाकर दूसरा तरीका आज़मा रहा हूँ…")
-            req = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}. इस बार कम और सुरक्षित बदलाव करो, कम्पाइल पक्का करो।)"
+            req = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}." +
+                (if (errText.isNotEmpty()) "\nCI की असली ग़लतियाँ (फ़ाइल:लाइन — संदेश):\n$errText" else "") +
+                (if (hint.isNotEmpty()) "\nपहले के सफल सुधार से सीख:\n$hint" else "") +
+                "\nइस बार इन्हीं ग़लतियों को ठीक करो, कम और सुरक्षित बदलाव करो, कम्पाइल पक्का करो।)"
         }
     }
 
@@ -272,10 +326,15 @@ object SelfEdit {
     fun apply(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         if (ci(gh, p.target, p.branch) != "success") return check(gh) + "\n(CI हरा होने तक नहीं लगाऊँगा)"
+        val prev = try { val (rc, rt) = call("GET", "https://api.github.com/repos/${p.target.repo}/git/ref/heads/" + p.target.base, gh); if (rc == 200) JSONObject(rt).getJSONObject("object").getString("sha") else "" } catch (e: Exception) { "" }
         val (c, t) = call("POST", "https://api.github.com/repos/${p.target.repo}/merges", gh, JSONObject().put("base", p.target.base).put("head", p.branch).put("commit_message", "self-edit: " + p.summary.take(80)).toString())
         if (c != 201 && c != 204) return "⚠ main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है"
         call("DELETE", "https://api.github.com/repos/${p.target.repo}/git/refs/heads/${p.branch}", gh)
         pending = null
+        if (p.target === APP && prev.isNotEmpty()) {   // 2.40.0: marks before; the new code is examined again and undone if they drop
+            val mergeSha = try { JSONObject(t).optString("sha") } catch (e: Exception) { "" }
+            if (mergeSha.isNotEmpty()) try { Guard.record(store, p.target.repo, prev, mergeSha, p.summary) } catch (e: Throwable) { }
+        }
         return "✅ ${p.target.key}: ${p.target.base} में गया। CI फिर चलेगा; हरा होने पर आगे का काम अपने आप होगा (4G AI: ~5 मिनट बाद ऐप दोबारा खोलें; BOT KING: सर्वर ख़ुद अपडेट लेगा)"
     }
 
