@@ -442,7 +442,9 @@ object AiClient {
         val lane = nvVisionLane()
         if (lane.isEmpty()) return Pair(null, "इस चाबी पर तस्वीर पढ़ने वाला कोई NVIDIA मॉडल नहीं मिला")
         var lastErr = ""
+        val errs = ArrayList<String>()   // 2.44.1: every model's reason, not only the last one
         for (m in lane) {
+            if (lastErr.isNotEmpty() && (errs.isEmpty() || errs.last() != lastErr)) errs.add(lastErr)
             val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
                 .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$smallB64")))
             val body = JSONObject().put("model", m).put("max_tokens", 1500).put("temperature", 0.1).put("stream", false)
@@ -460,7 +462,8 @@ object AiClient {
                 lastErr = m.substringAfter('/') + ": ख़ाली जवाब"
             } catch (e: Exception) { lastErr = m.substringAfter('/') + ": " + e.javaClass.simpleName } finally { conn.disconnect() }
         }
-        return Pair(null, lastErr)
+        if (lastErr.isNotEmpty() && (errs.isEmpty() || errs.last() != lastErr)) errs.add(lastErr)
+        return Pair(null, errs.joinToString(" • ").ifEmpty { lastErr })
     }
 
     class NvRun(val model: String, val sec: Double, val answer: AiAnswer)

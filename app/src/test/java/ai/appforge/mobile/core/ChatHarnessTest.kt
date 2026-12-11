@@ -107,6 +107,7 @@ class ChatHarnessTest {
             val prompt = "इस बिल में दुकान का नाम और कुल रकम (TOTAL) क्या है? छोटा जवाब।"
             val t0 = System.nanoTime()
             // same order as the app (Media.kt): NVIDIA first, Gemini only when NVIDIA cannot
+            try { AiClient.nvidiaCheckAvailable(nv) } catch (e: Throwable) { }   // as the app does at start: only models this key can see
             var who = "NVIDIA"; var why = ""
             var img: String? = try { AiClient.nvidiaVision(nv, b64, prompt).let { if (it.first == null) why = "NVIDIA: " + it.second; it.first } } catch (e: Throwable) { why = "NVIDIA: " + e.javaClass.simpleName; null }
             if (img == null && gem.isNotEmpty()) {
@@ -116,7 +117,7 @@ class ChatHarnessTest {
             val text = img ?: ("ग़लती: " + why)
             val sec = (System.nanoTime() - t0) / 1_000_000_000
             val read = text.contains("11700") || text.contains("11,700")
-            live.add((if (read) "✓ " else "✗ ") + "बिल की फ़ोटो पढ़ना (" + who + ", " + sec + "s): " + text.replace("\n", " ").take(120))
+            live.add((if (read) "✓ " else "✗ ") + "बिल की फ़ोटो पढ़ना (" + who + ", " + sec + "s): " + text.replace("\n", " ").take(400))
             liveDone++; if (read) liveGood++
         }
 
