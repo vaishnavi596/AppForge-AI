@@ -430,7 +430,7 @@ object AiClient {
 
     fun nvVisionLane(): List<String> {
         val ids = nvAllIds
-        val found = ids.filter { Regex("vision|[-_]vl[-_]|[-_]vl$|vlm|pixtral|llava|neva|paligemma", RegexOption.IGNORE_CASE).containsMatchIn(it) && !it.contains("guard", true) && it !in VISION_KNOWN }
+        val found = ids.filter { Regex("vision|[-_]vl[-_]|[-_]vl$|vlm|pixtral|llava|neva|paligemma", RegexOption.IGNORE_CASE).containsMatchIn(it) && !it.contains("guard", true) && !Regex("embed|retriever|rerank|parse|ocdr", RegexOption.IGNORE_CASE).containsMatchIn(it) && it !in VISION_KNOWN }   // 2.44.2: search/embedding models cannot answer
         val known = if (ids.isEmpty()) VISION_KNOWN else VISION_KNOWN.filter { it in ids }
         return (known + found).filter { it !in nvGone }.take(5)
     }
@@ -443,8 +443,14 @@ object AiClient {
         if (lane.isEmpty()) return Pair(null, "इस चाबी पर तस्वीर पढ़ने वाला कोई NVIDIA मॉडल नहीं मिला")
         var lastErr = ""
         val errs = ArrayList<String>()   // 2.44.1: every model's reason, not only the last one
-        for (m in lane) {
+        for ((i, m) in (lane + lane.take(1)).withIndex()) {   // 2.44.2: a busy (503) first model gets one more try at the end
             if (lastErr.isNotEmpty() && (errs.isEmpty() || errs.last() != lastErr)) errs.add(lastErr)
+            if (m in nvGone) continue
+            if (i == lane.size) {
+                if (errs.none { it == m.substringAfter('/') + ": HTTP 503" }) break
+                try { Thread.sleep(4000L) } catch (e: InterruptedException) { }
+                lastErr = ""
+            }
             val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
                 .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$smallB64")))
             val body = JSONObject().put("model", m).put("max_tokens", 1500).put("temperature", 0.1).put("stream", false)
