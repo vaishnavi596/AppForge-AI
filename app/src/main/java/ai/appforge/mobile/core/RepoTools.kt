@@ -12,7 +12,7 @@ object RepoTools {
     class Repo(val name: String, val repo: String, val branch: String)
 
     @Volatile var extra: List<Repo> = emptyList()
-    private const val OUT_MAX = 12000
+    private const val OUT_MAX = 20000
     private val TEXT = listOf(".py", ".kt", ".java", ".yml", ".yaml", ".toml", ".md", ".gradle", ".kts", ".xml", ".sh", ".json", ".txt", ".html", ".js", ".ts", ".css")
 
     fun repos(): List<Repo> = listOf(
@@ -87,6 +87,7 @@ object RepoTools {
             .put(tool("grep", "Find lines matching a text in ONE file (case-insensitive). Returns line numbers so you can read_file around them.", JSONObject().put("repo", s("repo name")).put("path", s("file path")).put("pattern", s("text to find")), listOf("repo", "path", "pattern")))
             .put(tool("search", "Search code across a repo (GitHub code search; only the default branch is indexed, so prefer tree+grep for non-default branches).", JSONObject().put("repo", s("repo name")).put("query", s("words to search")), listOf("repo", "query")))
             .put(tool("ci", "Latest GitHub Actions status of the owner's repos.", JSONObject(), emptyList()))
+            .put(tool("calc", "Exact calculator on the phone (no guessing): + - * / ^ % sqrt and brackets, e.g. (1200-450)*12/100. Use it for every number you state.", JSONObject().put("expr", s("arithmetic expression")), listOf("expr")))
     }
 
     fun describe(name: String, args: JSONObject): String = when (name) {
@@ -95,6 +96,7 @@ object RepoTools {
         "tree" -> "फ़ाइल-सूची: " + args.optString("repo") + " " + args.optString("prefix")
         "search" -> "कोड-खोज: " + args.optString("query").take(30)
         "ci" -> "CI स्थिति"
+        "calc" -> "हिसाब: " + args.optString("expr").take(30)
         else -> name
     }
 
@@ -104,6 +106,7 @@ object RepoTools {
             when (name) {
                 "list_repos" -> repos().joinToString("\n") { it.name + " = " + it.repo + " @" + it.branch }
                 "ci" -> CiStatus.report(token)
+                "calc" -> Calc.tool(JSONObject(argsJson.ifBlank { "{}" }).optString("expr"))
                 else -> {
                     val r = find(a.optString("repo")) ?: return "ऐसा repo नहीं मिला: " + a.optString("repo") + " (list_repos देखें)"
                     when (name) {

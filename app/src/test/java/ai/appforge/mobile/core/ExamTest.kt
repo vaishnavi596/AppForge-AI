@@ -23,6 +23,7 @@ class ExamTest {
         assertTrue("पढ़ाई " + r.score("study") + "/10\n" + failed, r.score("study") >= 8)
         assertTrue("बिल्डिंग " + r.score("build") + "/10\n" + failed, r.score("build") >= 8)
         assertTrue("कोड " + r.score("code") + "/10\n" + failed, r.score("code") >= 9)
+        assertEquals("हिसाब-समझ\n" + failed, 10, r.score("brain"))
     }
 
     @Test fun noKnowledgeMeansLowMarksNotCrash() {

@@ -1,0 +1,462 @@
+package ai.appforge.mobile.core
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ContextWrapper
+import ai.appforge.mobile.CoreApi
+import ai.appforge.mobile.ShellInfo
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognizerIntent
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import ai.appforge.mobile.core.AppCore.Msg
+import ai.appforge.mobile.core.AppCore.Companion.VERSION
+import ai.appforge.mobile.core.AppCore.Companion.BG
+import ai.appforge.mobile.core.AppCore.Companion.PANEL
+import ai.appforge.mobile.core.AppCore.Companion.PANEL2
+import ai.appforge.mobile.core.AppCore.Companion.GOLD
+import ai.appforge.mobile.core.AppCore.Companion.TEXT
+import ai.appforge.mobile.core.AppCore.Companion.MUTED
+import ai.appforge.mobile.core.AppCore.Companion.GREEN
+import ai.appforge.mobile.core.AppCore.Companion.RED
+
+// 2.41.0: part of AppCore, moved into its own file so each file stays small enough for the app to read and change itself.
+
+internal fun AppCore.send() {
+    val input = chatInput ?: return
+    val text = input.text.toString().trim()
+    if ((text.isEmpty() && pendingImg == null && pendingDoc == null && pendingPdf == null) || busy) return
+    input.setText("")
+    val doc = pendingDoc
+    if (doc != null) {   // 2.41.0: a text / code / CSV file is attached: its text goes with the question (long files are read in pieces)
+        pendingDoc = null
+        input.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
+        add(Msg("user", "📎 " + doc.first + (if (text.isNotEmpty()) "\n" + text else "")))
+        askAi((text.ifBlank { "इस फ़ाइल को पढ़कर बताइए: यह क्या है, मुख्य बातें, आँकड़े, और कोई ग़लती या ज़रूरी काम" }) + "\n\n[फ़ाइल: " + doc.first + "]\n" + doc.second)
+        return
+    }
+    val pdf = pendingPdf
+    if (pdf != null) { pendingPdf = null; input.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"; add(Msg("user", "📄 PDF (" + pdf.size + " पन्ने) " + text)); runPdfJob(text, pdf); return }
+    val img = pendingImg
+    if (img != null) {   // 2.27.0: a picture is attached -> Gemini reads it, then the question goes the normal strict way
+        pendingImg = null
+        input.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
+        add(Msg("user", "🖼 (तस्वीर जुड़ी) " + text))
+        runImageJob(text, img)
+        return
+    }
+    add(Msg("user", text))
+    val drawNoun = Regex("(तस्वीर|तसवीर|चित्र|फोटो|फ़ोटो|इमेज|image|picture|कार्ड|card|लोगो|logo|पोस्टर|poster|वॉलपेपर|wallpaper)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+    val drawVerb = Regex("(बनाओ|बना\\s*दो|बना\\s*दीजिए|बनाइए|बनाएँ|बनाना|बनाकर|दिखाओ|दिखा\\s*दो|दिखाइए|generate|create|draw|show)", RegexOption.IGNORE_CASE).containsMatchIn(text)
+    if (drawNoun && drawVerb && text.length < 300 && !Regex("(कोड|auto_bot|\\.py|\\.kt)").containsMatchIn(text)) { runGenJob(text.trim().trimEnd('।', '.', '?', ' ')); return }   // 2.30.0: "एक car का चित्र बनाओ तो" works too
+    // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
+    val t0 = text.trim('।', '.', ' ', '?')
+    if (Regex("^(ci देखो|सीआई देखो|वर्कफ़्लो देखो|workflow देखो|ci स्थिति)$", RegexOption.IGNORE_CASE).matches(t0)) {
+        Thread { val r = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
+        return
+    }
+    if (t0 == "मदद पैकेज" || t0 == "मदद-पैकेज") { copyHelpPack(); return }
+    if (workflowCommand(text)) return   // 2.41.0: start / re-run GitHub workflows
+    if (!text.startsWith("ऐप बदलो") && Regex("(अपने आप|खुद|ख़ुद).{0,20}(सुधार|बदल)").containsMatchIn(text) && text.length < 140) {
+        add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' (4G AI), 'बॉट बदलो:' (BOT KING) या 'टीवी बदलो:' (TV ऐप) लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nबॉट बदलो: स्टॉप की सीमा बदलो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))
+        return
+    }
+    // 0. 2.5 self-edit commands
+    val ghTok = secrets.get("github") ?: ""
+    val selfReq = Regex("^(ऐप बदलो|ऐप सुधारो|खुद को बदलो|अपना कोड बदलो|बॉट बदलो|बोट बदलो|BOT KING बदलो|बॉट किंग बदलो|टीवी बदलो|टीवी ऐप बदलो|TV बदलो)\\s*[:：-]?\\s*(.+)$", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(text)
+    SelfEdit.restore(prefs)
+    val selfTarget = selfReq?.groupValues?.get(1)?.lowercase()?.let { k -> if (k.startsWith("बॉट") || k.startsWith("बोट") || k.startsWith("bot")) SelfEdit.BK else if (k.startsWith("टीवी") || k.startsWith("tv")) SelfEdit.TV else SelfEdit.APP } ?: SelfEdit.APP
+    val selfCmd = text.trim('।', '.', ' ')
+    if (selfReq != null || (SelfEdit.pending != null && selfCmd in listOf("जाँचो", "लगाओ", "रद्द"))) {
+        if (selfReq != null) {   // 2.15: same status strip, stop button and resume as the normal chat
+            runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.groupValues[2].trim(), selfTarget) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
+            return
+        }
+        busy = true
+        Thread {
+            val r = try {
+                when {
+                    selfCmd == "जाँचो" -> SelfEdit.check(ghTok)
+                    selfCmd == "लगाओ" -> SelfEdit.apply(ghTok)
+                    else -> SelfEdit.discard(ghTok)
+                }
+            } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }
+            if (selfCmd == "लगाओ" && !r.startsWith("⚠")) journalNote("अपना बदलाव लगाया: " + r.lines().firstOrNull().orEmpty().take(160))
+            runOnUiThread { busy = false; add(Msg("model", r, "info")) }
+        }.start()
+        return
+    }
+    // 1. own rules: a pasted BOT KING report, or a known question
+    if (Playbook.isBotKingReport(text)) {
+        val f = Playbook.readReport(text)
+        add(Msg("model", f.joinToString("\n\n") { "${it.level} ${it.title}\n→ ${it.fix}" }, "rules", "BOT KING रिपोर्ट की जाँच"))
+        return
+    }
+    // 1a. 2.41.0: the app calculates and splits the question itself before anything else
+    if (thinkFirst(text)) return
+    val rule = Playbook.answer(text)
+    if (rule != null) {
+        add(Msg("model", rule.first + "\n" + rule.second, "rules", text))
+        return
+    }
+    // 1b. 2.37.0: the app's own knowledge packs (study / architecture / app-building), offline
+    val kd = try { Knowledge.direct(text) } catch (e: Exception) { null }
+    if (kd != null) { add(Msg("model", kd.first + "\n" + kd.second, "rules", text)); return }
+    // 2. own memory
+    val saved = notebook.find(text)
+    if (saved != null) {
+        add(Msg("model", saved.a + "\n\n(याद में सेव सवाल: " + saved.q + ")", "memory", text))
+        return
+    }
+    // 3. free web look-up, then 4. AI. 2.41.0: no web look-up for code / BOT KING / long / multi-part questions (it only cost time there)
+    val noWeb = brainPlan != null || text.length > 600 || Brain.kind(text) == Brain.CODE || Brain.kind(text) == Brain.BOTKING
+    if (noWeb && prefs.getBoolean("auto_ai", true)) { askAi(text); return }
+    busy = true
+    startWork(text)
+    stage("मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)")
+    val useWeb = prefs.getBoolean("free_web", true)
+    Thread {
+        val hit = if (useWeb) WebLookup.lookup(text) else null
+        runOnUiThread {
+            busy = false
+            if (hit != null) {
+                usedSource = "नेट: " + hit.title.take(30); finishWork(true)
+                val src = if (hit.url.isNotEmpty()) "\n\nस्रोत: " + hit.title + " — " + hit.url else ""
+                add(Msg("model", hit.text + src, "web", text))
+            } else if (prefs.getBoolean("auto_ai", true)) {
+                askAi(text)
+            } else {
+                finishWork(false)
+                add(Msg("model", "हल-किताब, याद और नेट में सीधा जवाब नहीं मिला।", "info", text))
+            }
+        }
+    }.start()
+}
+
+/** 2.16.0: the same question to all four NVIDIA models at once, then the strongest one writes ONE result (agreed / doubtful / different + best path). */
+internal fun AppCore.askAll(question: String) {
+    if (busy) return
+    val nvKey = secrets.get("nvidia") ?: ""
+    if (nvKey.isBlank()) { add(Msg("model", "'चारों से' के लिए ⚙ AI सेटिंग में NVIDIA चाबी चाहिए।", "info")); return }
+    busy = true
+    startWork(question)
+    val myGen = ++gen
+    stage("चारों NVIDIA मॉडल से एक साथ पूछ रहा (अधिकतम 90 सेकंड)")
+    val hist = mutableListOf<ChatTurn>()
+    if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन", RegexOption.IGNORE_CASE).containsMatchIn(question)) { try { val c = botKingContext(); if (c.isNotEmpty()) hist.add(ChatTurn("user", c)) } catch (e: Exception) { } }
+    hist.add(ChatTurn("user", question))
+    val bkQ = Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|रिपोर्ट", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    val ghTok = secrets.get("github") ?: ""
+    Thread {
+        // 2.35.0: "सच्चाई-पन्ना" - before the models answer, the two status files of BOT KING are read from GitHub, so system state (simulator off, token renewal, which rules are live)
+        // comes from the files and not from the models' guesses. Without this the four models answered with 0 files read and invented problems.
+        var truthNote = ""
+        if (bkQ && ghTok.isNotBlank()) {
+            val sb = StringBuilder()
+            for (path in listOf("docs/BOT_KING_DECISIONS_20261209.md", "docs/BOT_KING_WORK_LOG.md")) {
+                val t = try { RepoTools.run("read_file", JSONObject().put("repo", "vaishnavi596/volume-king").put("path", path).put("start", 1).put("end", 300).toString(), ghTok) } catch (e: Exception) { "" }
+                if (t.isNotBlank() && !t.startsWith("फ़ाइल नहीं")) sb.append(t.take(9000)).append("\n\n")
+            }
+            if (sb.isNotBlank()) {
+                truthNote = "सच्चाई-पन्ना (GitHub से अभी पढ़ा; सिमुलेटर/टोकन/नियम/सुधारों की स्थिति सिर्फ़ इन्हीं से बताएँ। जो इनमें और रिपोर्ट में नहीं है उसे 'पक्का नहीं' लिखें, अपनी तरफ़ से समस्या न गढ़ें):\n" + sb
+                hist.add(maxOf(0, hist.size - 1), ChatTurn("user", truthNote))
+            }
+        }
+        val runs = try { AiClient.nvidiaAll(nvKey, hist, "आप AppForge AI हैं। सरल हिंदी में सीधा और सटीक जवाब दें। जो पता नहीं उसे अनुमान न बताएँ। कोड/कमांड सुझाएँ तो बताएँ वह क्या करेगा। BOT KING के बारे में सिमुलेटर, टोकन और लागू नियमों की स्थिति सिर्फ़ दिए गए सच्चाई-पन्ने/रिपोर्ट से लें; जो दी गई सामग्री में नहीं है उसे 'पक्का नहीं' कहें और नई समस्याएँ न गढ़ें।") } catch (e: Exception) { emptyList() }
+        if (myGen != gen) return@Thread
+        val ok = runs.filter { it.answer.error == null }
+        runOnUiThread { if (myGen == gen) stage("जवाब आए: " + ok.size + "/4 — सार बन रहा है") }
+        val judged = if (ok.size >= 2) AiClient.nvidiaJudge(nvKey, question, ok) else null
+        runOnUiThread {
+            if (myGen != gen) return@runOnUiThread
+            busy = false
+            finishWork(ok.isNotEmpty())
+            val sb = StringBuilder("🔀 चारों से पूछा:\n")
+            runs.forEach { r -> sb.append("• ").append(r.model.substringAfter('/')).append(" — ").append(if (r.answer.error == null) String.format("%.1f से ✓", r.sec) else "✗ " + r.answer.error.take(60)).append("\n") }
+            val missing = AiClient.NV_CHOICES.filter { m -> runs.none { it.model == m } }
+            if (missing.isNotEmpty()) sb.append("• समय में नहीं आए: ").append(missing.joinToString { it.substringAfter('/') }).append("\n")
+            add(Msg("model", sb.toString().trim(), "info"))
+            if (ok.isEmpty()) { add(Msg("model", "⚠ किसी मॉडल से जवाब नहीं मिला। चाबी/नेट देखें।", "info")); return@runOnUiThread }
+            if (judged != null && judged.error == null) add(Msg("model", "🧭 सार और सबसे अच्छा रास्ता:\n" + judged.text, "ai", question))
+            else ok.forEach { add(Msg("model", "🔹 " + it.model.substringAfter('/') + ":\n" + it.answer.text.take(3000), "ai", question)) }
+            ok.forEach { add(Msg("model", "▸ " + it.model.substringAfter('/') + " का पूरा जवाब:\n" + it.answer.text.take(3000), "info")) }
+        }
+    }.start()
+}
+
+/** 2.21.0: language correction. Voice-typing / spelling variants of the owner's own names are mapped to the real names BEFORE the question goes anywhere,
+ *  so "वोट किंग / voting king / बोट किंग" means BOT KING V3 (repo volume-king), not some other app. Returns the corrected text. */
+internal fun AppCore.fixLang(q: String): String {
+    var t = q
+    val rules = listOf(
+        Regex("(वोटिंग|वोटिन|वोट|बोट|बॉट|बाट|bot|vote|voting)\\s*[- ]?(किंग|किन्ग|कींग|king)(\\s*(वर्ज़न|वर्जन|version|v)\\s*[- ]?(3|३|तीन))?", RegexOption.IGNORE_CASE) to "BOT KING V3",
+        Regex("(फोर|4)\\s*जी\\s*(एआई|ए आई|ai)", RegexOption.IGNORE_CASE) to "4G AI",
+        Regex("(टोकन|token)\\s*(रिनुअल|रिन्यूअल|रिन्यू|renewal)", RegexOption.IGNORE_CASE) to "टोकन रिन्यूअल")
+    rules.forEach { (r, to) -> t = r.replace(t, to) }
+    return t
+}
+
+/** 2.23.0: names the answer uses (`func()` or file.py) that appear in NONE of the code/context given to the AI = probably invented. */
+internal fun AppCore.unverifiedNames(answer: String, history: List<ChatTurn>): List<String> {
+    val ctx = history.joinToString("\n") { it.text }
+    val names = LinkedHashSet<String>()
+    Regex("`([A-Za-z_][A-Za-z0-9_]{3,})\\(\\)`").findAll(answer).forEach { names.add(it.groupValues[1]) }
+    Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,}\\.py)\\b").findAll(answer).forEach { names.add(it.groupValues[1]) }
+    return names.filter { !ctx.contains(it) }.take(8)
+}
+
+internal fun AppCore.askAi(rawQuestion: String) {
+    if (busy) return
+    val question = fixLang(rawQuestion)
+    val allPre = Regex("^\\s*(चारों से|चारो से|सबसे)\\s*[:：-]?\\s*").find(question)
+    if (allPre != null && question.length > allPre.value.length + 3) { askAll(question.substring(allPre.value.length)); return }
+    val langFixed = question != rawQuestion
+    val key = secrets.get("gemini") ?: ""
+    val nvKey = secrets.get("nvidia") ?: ""
+    if (key.isBlank() && nvKey.isBlank()) {
+        add(Msg("model", "AI के लिए पहले ⚙ AI सेटिंग में Gemini या NVIDIA चाबी सेव करें।", "info"))
+        return
+    }
+    busy = true
+    val waiting = View(this)
+    startWork(question)
+    val myGen = ++gen
+    chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
+    val model = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
+    val web = prefs.getBoolean("ai_web", true)
+    val history = chat.filter { it.role == "user" || it.src == "ai" }
+        .map { ChatTurn(if (it.role == "user") "user" else "model", it.text) }.toMutableList()
+    if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
+    val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
+    history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)। जवाब की पहली पंक्ति में 'मैंने समझा: …' लिखकर अपना समझा हुआ मतलब बताएँ" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "; फिर सीधे सही, सुधरी हुई सरल हिंदी में जवाब दें।"))
+    if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
+        val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
+        if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
+    }
+    val learnOn = prefs.getBoolean("learn", true)
+    if (learnOn) {   // 2.2: what the app learned earlier goes with the question
+        val mem = notebook.relevant(question, 4)
+        if (mem.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", "आपकी याद (पहले की बातों से सीखा), ज़रूरी लगे तो ही काम में लें:\n" + mem.joinToString("\n") { "• " + it.a.take(220) }))
+    }
+    try { val kc = Knowledge.contextFor(question); if (kc.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", kc)) } catch (e: Exception) { }   // 2.37.0: the AI is asked last, with the best knowledge entries as context
+    val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
+    val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    var codeRead = false
+    val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
+    val ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल|एरर|\\berror\\b|फेल|\\bfail|बिल्ड|\\bbuild\\b|ऐप बदलो|सुधार|कमी|दिक्कत", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    val memQ = Regex("मेमोरी|याद|नोटबुक|बैकअप|memory", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    if (memQ) history.add(history.size - 1, ChatTurn("user", "ऐप की अपनी याद (असली, अभी की): नोटबुक में ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी GitHub रेपो ${MemorySync.REPO} में होता है" + (if (review.lastList().isNotEmpty()) " • ऐप की ताज़ा सुधार-सूची:\n" + review.lastList() else "") + "\nइसी के आधार पर जवाब दो; यह मत कहना कि याद/मेमोरी नहीं है।"))
+    stage("स्रोत पढ़ रहा (याद / GitHub / कोड)")
+    val journalQ = ciQ || codeQ || Regex("जर्नल|journal|लॉग|काम-लॉग", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    val clKey = secrets.get("claude") ?: ""
+    val clPrimary = clKey.isNotBlank() && prefs.getBoolean("primary_claude", false)
+    Thread {
+        if (question.length > LongRead.LONG && nvKey.isNotBlank()) {   // 2.41.0: long text in pieces, nothing cut silently
+            try {
+                val ask = LongRead.ask(question)
+                val ev = LongRead.read(nvKey, question, ask) { m -> runOnUiThread { stage(m) } }
+                synchronized(history) { history[history.size - 1] = ChatTurn("user", ask); history.add(history.size - 1, ChatTurn("user", ev)) }
+            } catch (e: Exception) { }
+        }
+        if (journalQ) { try { val jc = journalContext(); if (jc.isNotBlank()) synchronized(history) { history.add(history.size - 1, ChatTurn("user", jc)) } } catch (e: Exception) { } }
+        val readers = ArrayList<Thread>()   // 2.41.0: GitHub, TV and BOT KING code are read at the same time
+        if (ciQ) readers.add(Thread {   // 2.9.1: GitHub questions get the REAL CI status + workflow files, so the AI never says "I cannot see GitHub"
+            try {
+                val tok = secrets.get("github") ?: ""
+                stage("GitHub से CI और फ़ाइलें पढ़ रहा")
+                val ci = try { CiStatus.report(tok) } catch (e: Exception) { "CI नहीं मिला" }
+                synchronized(history) { history.add(history.size - 1, ChatTurn("user", "GitHub की असली जानकारी (ऐप ने अभी GitHub से पढ़ी — इसलिए यह मत कहना कि GitHub नहीं देख सकते; इसी पर जवाब दो):\n" + ci)) }
+                val repo = if (Regex("बॉट|बोट|bot|king|किंग|volume|वॉल्यूम|सर्वर", RegexOption.IGNORE_CASE).containsMatchIn(question)) "vaishnavi596/volume-king" else if (tvQ) RepoReader.TV else "vaishnavi596/AppForge-AI"
+                val wf = RepoReader.read(repo, question + " workflow ci", tok)
+                if (wf.isNotEmpty()) { synchronized(history) { history.add(history.size - 1, ChatTurn("user", wf)) }; codeRead = true }
+            } catch (e: Exception) {
+            }
+        })
+        if (tvQ) readers.add(Thread {   stage("TV ऐप का कोड (GitHub) पढ़ रहा")   // 2.6.1: the TV hub app's own repo
+            try {
+                val code = RepoReader.read(RepoReader.TV, question, secrets.get("github") ?: "")
+                if (code.isNotEmpty()) { synchronized(history) { history.add(history.size - 1, ChatTurn("user", code)) }; codeRead = true }
+                val st = RepoReader.status
+                if (st.isNotEmpty()) runOnUiThread { add(Msg("model", st, "info")) }
+            } catch (e: Exception) {
+            }
+        })
+        if (codeQ) readers.add(Thread {   CodeReader.token = secrets.get("github") ?: ""; stage("BOT KING का कोड (GitHub) पढ़ रहा")   // 2.3: read the real BOT KING code that the question is about
+            try {
+                val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
+                if (code.isNotEmpty()) { synchronized(history) { history.add(history.size - 1, ChatTurn("user", code)) }; codeRead = true }
+                val rat = prefs.getLong("bk_report_at", 0L)
+                if (rat > 0) synchronized(history) { history.add(history.size - 1, ChatTurn("user", "ध्यान: जो BOT KING रिपोर्ट ऐप में सेव है वह " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(rat)) + " की है। उसके आँकड़ों को 'उस समय के' कहें, 'अभी के' नहीं।")) }
+                val st = CodeReader.status
+                if (st.isNotEmpty()) runOnUiThread { add(Msg("model", st, "info")) }
+            } catch (e: Exception) {
+            }
+        })
+        readers.forEach { it.start() }
+        readers.forEach { try { it.join(120_000L) } catch (e: Exception) { } }
+        fun packed(): List<ChatTurn> = synchronized(history) { packHistory(ArrayList(history), chatCount) }
+        fun viaClaude(): AiAnswer {
+            stage("Claude से पूछ रहा")
+            val ghTok = secrets.get("github") ?: ""
+            if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && prefs.getBoolean("agent_on", true)) {
+                val ar = Agent.runClaude(clKey, packed(), ghTok) { m -> runOnUiThread { stage(m) } }
+                if (ar.error == null) { usedSource = "Claude (टूल)"; return AiAnswer(ar.text + "\n\n📚 " + ar.coverage, emptyList()) }
+            }
+            val r = AiClient.claude(clKey, packed())
+            if (r.error == null) usedSource = "Claude " + AiClient.claudeModelId
+            return r
+        }
+        fun viaNv(): AiAnswer {
+            val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
+            stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
+            val ghTok = secrets.get("github") ?: ""
+            if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
+                stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
+                val rep = (prefs.getString("bk_report", "") ?: "")
+                val histA = ArrayList(packed())
+                if (rep.length > 200 && codeQ) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
+                val ar = Agent.runLane(nvKey, histA, ghTok) { m -> runOnUiThread { stage(m) } }
+                if (ar.error == null) {
+                    bump("nv_ok"); usedSource = "NVIDIA " + ar.model.substringAfter('/') + " (टूल)"
+                    return AiAnswer(ar.text + "\n\n📚 " + ar.coverage, emptyList())
+                }
+                stage("टूल-रास्ता नहीं चला (" + ar.error.take(40) + ") — पुराना रास्ता")
+            }
+            AiClient.nvNote = { m -> runOnUiThread { stage(m) } }
+            if (prefs.getBoolean("stream_on", true)) AiClient.nvStream = { sofar -> runOnUiThread { if (myGen == gen) stage("✍ " + sofar.replace("\n", " ").takeLast(150)) } }
+            val r = try { if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, packed()) else AiClient.nvidiaDirect(nvKey, packed(), fastOk) } finally { AiClient.nvNote = null; AiClient.nvStream = null }
+            bump(if (r.error == null) "nv_ok" else "nv_err")
+            if (r.error == null) usedSource = "NVIDIA " + (AiClient.nvUsed.ifBlank { AiClient.nvModel }).substringAfter('/')
+            return r
+        }
+        fun viaGem(): AiAnswer {
+            stage("Gemini • " + model + (if (web) " + Google खोज" else "") + " से पूछ रहा")
+            val r = AiClient.ask(key, model, packed(), web)
+            bump(if (r.error == null) "gemini_ok" else "gemini_err")
+            if (r.error == null) usedSource = "Gemini " + model
+            return r
+        }
+        val agentEligible = (codeQ || tvQ || ciQ) && (secrets.get("github") ?: "").isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)   // 2.25.0: code/CI questions always go the strict NVIDIA reading way, even when they mention "today"
+        fun compute(): AiAnswer {
+        var ans: AiAnswer
+        if (nvPrimary) {
+            // NVIDIA first. Questions that need today's facts try Gemini first (it can search Google), when its key is there.
+            if (fresh && key.isNotBlank() && !agentEligible) {
+                ans = viaGem()
+                if (ans.error != null) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+            } else {
+                ans = viaNv()
+                if (ans.error != null && key.isNotBlank()) { val r = viaGem(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(NVIDIA रुका था: जवाब Gemini से)", r.sources) }
+            }
+        } else {
+            ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
+            if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+        }
+        return ans
+        }
+        var ans = if (clPrimary) viaClaude().let { c -> if (c.error == null) c else compute().let { r -> if (r.error == null) AiAnswer(r.text + "\n\n(Claude रुका था: " + c.error.take(60) + ")", r.sources) else r } } else compute()
+        var tries = 0
+        while (ans.error != null && isNetErr(ans.error) && tries < 5) {   // 2.10.0: net lost -> wait and try again by itself
+            tries++
+            val wait = 5 * tries
+            stage("नेट नहीं मिला — " + wait + " सेकंड में फिर कोशिश (" + tries + "/5)")
+            try { Thread.sleep(wait * 1000L) } catch (e: Exception) { }
+            stage("फिर कोशिश " + tries + "/5")
+            ans = compute()
+        }
+        if (ans.error == null && Notebook.isDenial(ans.text)) {   // 2.13.0: the AI said "I have no access / paste it" -> the APP reads everything itself and asks again, with the real data
+            stage("AI ने 'एक्सेस नहीं' कहा — ऐप खुद GitHub/याद/सर्वर पढ़कर दोबारा पूछ रहा")
+            try {
+                val tok = secrets.get("github") ?: ""
+                val ci = try { CiStatus.report(tok) } catch (e: Exception) { "CI नहीं मिला" }
+                val own = RepoReader.read("vaishnavi596/AppForge-AI", question + " workflow ci", tok)
+                val bk = RepoReader.read("vaishnavi596/volume-king", question + " workflow ci", tok)
+                val mem = "ऐप की याद: ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी रेपो ${MemorySync.REPO}" + (if (review.lastList().isNotEmpty()) "\nसुधार-सूची:\n" + review.lastList() else "")
+                val bkc = try { botKingContext() } catch (e: Exception) { "" }
+                history.add(history.size - 1, ChatTurn("user", "ऐप ने अभी खुद ये असली जानकारी पढ़ी है (इसलिए 'एक्सेस नहीं है / पेस्ट करो' मत कहना — इसी के आधार पर सीधा जवाब या हल दो; जो इसमें नहीं है उसे 'इसमें नहीं मिला' कहो):\nGITHUB CI:\n" + ci + "\n\n" + mem + (if (bkc.isNotEmpty()) "\n\nBOT KING निगरानी:\n" + bkc else "") + "\n\n" + own.take(9000) + "\n\n" + bk.take(9000)))
+                codeRead = true
+                val again = compute()
+                if (again.error == null && !Notebook.isDenial(again.text)) ans = AiAnswer(again.text + "\n\n(✔ पहले AI ने 'एक्सेस नहीं' कहा था; ऐप ने खुद पढ़कर दोबारा पूछा)", again.sources)
+                else if (again.error == null) ans = AiAnswer("ऐप ने GitHub, याद और सर्वर खुद पढ़ लिए, पर AI फिर भी बिना पढ़े जवाब दे रहा है। इसलिए सीधा असली डेटा:\n\n" + ci + "\n\n" + mem, ans.sources)
+            } catch (e: Exception) {
+            }
+        }
+        val serious = codeQ || tvQ || ciQ
+        if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 400 && RepoTools.readCount() > 0) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
+            stage("NVIDIA • " + AiClient.nvModel.substringAfter('/') + " से कोड-मिलान (दूसरी जाँच)")
+            try {
+                val h2 = ArrayList(packed())
+                h2.add(ChatTurn("model", ans.text))
+                h2.add(ChatTurn("user", "ऊपर के जवाब को जाँचो। पहले देखो कि मालिक ने असल में क्या पूछा था और जवाब ठीक उसी का है या नहीं; सवाल कोड का न हो तो कोड की बातें हटाकर सीधा जवाब दो। जो फ़ाइल या फ़ंक्शन ऊपर दिए कोड और सूची में नहीं मिलता उसे हटाओ। अंतिम जवाब सरल बोलचाल की हिंदी में, छोटा, बिना तालिका और बिना भारी चिह्नों के लिखो। कोड के बदलाव की बात हो तभी फ़ाइल, फ़ंक्शन और क्या बदलना है बताओ। जो पक्का नहीं उसे साफ़ कहो। सबसे आख़िर में अलग पंक्ति में सिर्फ़ यह लिखो: 'भरोसा: ऊँचा' या 'भरोसा: मध्यम' या 'भरोसा: कम', फिर ' — ' और 5-8 शब्दों में आधार (जैसे 'कोड की फ़ाइल से मिलान हुआ' या 'सिर्फ़ अंदाज़ा')।"))
+                val r2 = AiClient.nvidiaDirect(nvKey, h2)
+                bump(if (r2.error == null) "nv_ok" else "nv_err")
+                if (r2.error == null && r2.text.length > 30) ans = AiAnswer(r2.text.trim() + "\n(✔ कोड से दो बार जाँचा)", ans.sources)
+            } catch (e: Exception) {
+            }
+        } else if (ans.error == null && serious && !codeRead) {
+            ans = AiAnswer(ans.text + "\n\nभरोसा: कम — कोड पढ़ नहीं पाया, यह सिर्फ़ अंदाज़ा है", ans.sources)
+        }
+        if (ans.error == null && serious && codeRead) {   // 2.23.0: names that were not in the code the AI was given are flagged, and the confidence is lowered
+            val miss = try { unverifiedNames(ans.text, history) } catch (e: Exception) { emptyList() }
+            if (miss.isNotEmpty()) {
+                val body = ans.text.lines().filter { !it.trim().startsWith("भरोसा:") && !it.contains("कोड से दो बार जाँचा") }.joinToString("\n").trimEnd()
+                ans = AiAnswer(body + "\n\n⚠ अनजाँचे नाम (पढ़े गए कोड में नहीं मिले, ग़लत हो सकते हैं): " + miss.joinToString(", ") + "\nभरोसा: कम — ऊपर के कुछ नाम पढ़े कोड से मेल नहीं खाए", ans.sources)
+            }
+        }
+        if (ans.error == null) {   // 2.41.0: the app checks the answer: every part answered, sums right, AI's calculation code run on the phone
+            stage("ऐप जवाब जाँच रहा (हिस्से, हिसाब)")
+            val pk = packed()
+            ans = AiAnswer(checkAnswer(ans.text, pk) { h -> if (clPrimary) AiClient.claude(clKey, h) else if (nvKey.isNotBlank()) AiClient.nvidiaDirect(nvKey, h, false) else AiClient.ask(key, model, h, false) }, ans.sources)
+            brainPlan = null
+        }
+        if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
+            val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
+            review.log(question, ans.text, if (cl.contains("ऊँचा")) "ऊँचा" else if (cl.contains("कम")) "कम" else if (cl.contains("मध्यम")) "मध्यम" else "अज्ञात")
+        }
+        if (ans.error == null && learnOn && nvKey.isNotBlank() && ans.text.length > 30) {   // learn from this exchange (background, never blocks the answer)
+            Thread {
+                try {
+                    AiClient.learn(nvKey, question, ans.text).forEach { notebook.addLearned(it, topicOf(question)) }
+                } catch (e: Exception) {
+                    ShellInfo.note("सीखना: " + e.javaClass.simpleName)
+                }
+            }.start()
+        }
+        runOnUiThread {
+            if (myGen != gen) return@runOnUiThread   // a newer 'फिर कोशिश' run owns the screen now
+            busy = false
+            finishWork(ans.error == null)
+            chatBox?.removeView(waiting)
+            if (ans.error != null) {
+                add(Msg("model", "⚠ " + ans.error, "info"))
+            } else {
+                val src = if (ans.sources.isEmpty()) "" else "\n\nस्रोत:\n" + ans.sources.joinToString("\n") { "• " + it.first + " — " + it.second }
+                add(Msg("model", ans.text + src, "ai", question))
+            }
+        }
+    }.start()
+}

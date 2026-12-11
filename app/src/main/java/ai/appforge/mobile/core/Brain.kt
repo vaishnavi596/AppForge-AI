@@ -1,0 +1,112 @@
+package ai.appforge.mobile.core
+
+/** 2.41.0: the app's own thinking order, before and after any AI:
+ *  1 split the question into parts, 2 solve each part itself (calculator, rules, knowledge, memory, sure answers),
+ *  3 list only the parts it could not solve, 4 pack those into one clear question (aim, what is already certain, evidence,
+ *  what to answer, what to check, answer shape), 5 check the answer that comes back (every part answered, sums right).
+ *  Pure Kotlin: the parts that decide are unit-tested. */
+object Brain {
+    data class Part(val n: Int, val text: String, val answer: String? = null, val source: String = "")
+    data class Plan(val question: String, val kind: String, val parts: List<Part>) {
+        val solved get() = parts.filter { it.answer != null }
+        val open get() = parts.filter { it.answer == null }
+        fun allSolved() = parts.isNotEmpty() && open.isEmpty()
+        fun localAnswer(): String = if (parts.size == 1) parts[0].answer ?: "" else
+            parts.joinToString("\n\n") { it.n.toString() + ". " + it.text + "\n" + (it.answer ?: "") }
+        fun note(): String {
+            if (solved.isEmpty()) return ""
+            return "🧩 ऐप ने ख़ुद सुलझाया: " + solved.joinToString(", ") { "हिस्सा " + it.n + " (" + it.source + ")" } +
+                (if (open.isNotEmpty()) "\n❓ ऐप नहीं सुलझा पाया, AI से पूछ रहा: " + open.joinToString(" • ") { it.n.toString() + ". " + it.text.take(70) } else "")
+        }
+    }
+
+    const val CODE = "code"; const val BOTKING = "botking"; const val STUDY = "study"; const val BUILD = "build"; const val GENERAL = "general"
+
+    fun kind(q: String): String = when {
+        Regex("बॉट|बोट|\\bbot\\b|किंग|king|सौदा|ट्रेड|trade|स्कैनर|सिम्युलेटर|पेपर", RegexOption.IGNORE_CASE).containsMatchIn(q) -> BOTKING
+        Regex("कोड|code|\\.kt|\\.py|फ़ंक्शन|फंक्शन|function|error|एरर|ग़लती|bug|बग|workflow|वर्कफ़्लो|ci\\b|github|गिटहब|ऐप बना|app", RegexOption.IGNORE_CASE).containsMatchIn(q) -> CODE
+        Regex("मकान|घर|कमरा|दीवार|ईंट|सीमेंट|सरिया|छत|नींव|प्लास्टर|टाइल|नक्शा|नक़्शा|वास्तु|सीढ़ी|बिल्डिंग|निर्माण", RegexOption.IGNORE_CASE).containsMatchIn(q) -> BUILD
+        Regex("कक्षा|गणित|विज्ञान|पढ़ाई|पाठ|सूत्र|परिभाषा|भिन्न|क्षेत्रफल|परिमाप|परिमिति|प्रकाश|बल|कोशिका|पौधे|अम्ल|क्षार", RegexOption.IGNORE_CASE).containsMatchIn(q) -> STUDY
+        else -> GENERAL
+    }
+
+    /** Parts of a question: numbered lines, separate lines, or sentences that end in ? / ।  (at most 6). */
+    fun split(q0: String): List<String> {
+        val q = q0.trim()
+        if (q.length < 25) return listOf(q)
+        val numbered = Regex("(?m)^\\s*(\\d{1,2})[.)]\\s+(.+)$").findAll(q).map { it.groupValues[2].trim() }.filter { it.length >= 4 }.toList()
+        if (numbered.size >= 2) return numbered.take(6)
+        val lines = q.lines().map { it.trim().trimStart('-', '•', '*', ' ') }.filter { it.length >= 6 }
+        if (lines.size in 2..6 && lines.all { it.length < 400 }) return lines
+        val sents = Regex("[^?।!\\n]+[?।!]?").findAll(q).map { it.value.trim() }.filter { it.length >= 6 }.toList()
+        val asks = sents.filter { it.endsWith("?") || Regex("क्या|कैसे|कितना|कितने|कितनी|क्यों|कब|कहाँ|कौन|बताओ|बताएँ|बताइए|समझाओ|निकालो|लिखो|बनाओ|जाँचो|देखो", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        return if (asks.size in 2..6) asks else listOf(q)
+    }
+
+    /** Each part tried by the app's own solvers, in order; the first one that answers wins. */
+    fun plan(question: String, solvers: List<Pair<String, (String) -> String?>>): Plan {
+        val parts = split(question).mapIndexed { i, t ->
+            var got: Part = Part(i + 1, t)
+            for ((name, f) in solvers) {
+                val a = try { f(t) } catch (e: Exception) { null }
+                if (!a.isNullOrBlank()) { got = Part(i + 1, t, a.trim(), name); break }
+            }
+            got
+        }
+        return Plan(question, kind(question), parts)
+    }
+
+    private val CHECKS = mapOf(
+        CODE to listOf("फ़ाइल:लाइन के साथ बताएँ; जो फ़ाइल पढ़ी नहीं उसका नाम न गढ़ें", "बदलाव का उल्टा असर और जाँचने का तरीका बताएँ", "पढ़ा हुआ (पक्का) और अंदाज़ा अलग लिखें"),
+        BOTKING to listOf("हर सुझाव के साथ: (क) रिपोर्ट की कौन-सी पंक्ति सबूत है (ख) कौन-सी फ़ाइल:लाइन बदलेगी (ग) उल्टा असर (घ) पेपर में कैसे जाँचें", "सबूत न हो तो 'डेटा चाहिए' लिखें", "नुकसान पर संकेत-सीमा ढीली करने का सुझाव न दें"),
+        STUDY to listOf("कक्षा 6-8 के स्तर की सरल भाषा", "सूत्र, फिर एक हल किया उदाहरण", "परिभाषा पाठ्यपुस्तक जैसी"),
+        BUILD to listOf("इकाई साफ़ लिखें (फुट/मीटर, वर्ग, घन)", "मात्रा का सूत्र दें, अंगूठे-नियम को नियम ही कहें", "सुरक्षा या मानक की बात हो तो इंजीनियर से मिलान की सलाह"),
+        GENERAL to listOf("तथ्य और राय अलग रखें", "ताज़ा जानकारी (आज का भाव, ख़बर) का भरोसा न दें"))
+
+    private val NAMES = mapOf(CODE to "कोड/ऐप", BOTKING to "BOT KING", STUDY to "पढ़ाई", BUILD to "बिल्डिंग/नाप", GENERAL to "आम")
+
+    /** One clear question for any model (NVIDIA today, Claude later): the same text works for both. */
+    fun packet(plan: Plan, evidence: List<String>, oldTalk: String, budget: Int = 26000): String {
+        val sb = StringBuilder()
+        sb.append("मालिक का सवाल (").append(NAMES[plan.kind]).append("):\n").append(plan.question.take(4000)).append("\n\n")
+        if (plan.solved.isNotEmpty()) {
+            sb.append("ऐप ने ख़ुद पक्का कर लिया है (इसे दोबारा न बदलें, बस इस्तेमाल करें):\n")
+            plan.solved.forEach { sb.append("• हिस्सा ").append(it.n).append(" [").append(it.source).append("]: ").append(it.answer!!.take(900)).append("\n") }
+            sb.append("\n")
+        }
+        if (oldTalk.isNotBlank()) sb.append("पहले की बात का सार:\n").append(oldTalk.take(2500)).append("\n\n")
+        val room = budget - sb.length - 1800
+        if (evidence.isNotEmpty() && room > 500) {
+            sb.append("सबूत (ऐप ने अभी पढ़ा):\n")
+            val each = maxOf(600, room / evidence.size)
+            evidence.forEachIndexed { i, e -> val t = e.trim(); sb.append("[सबूत ").append(i + 1).append("] ").append(if (t.length > each) t.take(each) + "\n…(बाक़ी छोटा किया)" else t).append("\n\n") }
+        }
+        val open = plan.open
+        sb.append("आपको क्या बताना है:\n")
+        if (open.size <= 1 && plan.parts.size <= 1) sb.append("1. ").append(plan.question.take(600)).append("\n")
+        else open.forEach { sb.append(it.n).append(". ").append(it.text.take(600)).append("\n") }
+        sb.append("\nक्या जाँचना है:\n")
+        (CHECKS[plan.kind] ?: emptyList()).forEach { sb.append("• ").append(it).append("\n") }
+        sb.append("• हिसाब ख़ुद अंदाज़े से न करें: लंबा हिसाब हो तो ```js कोड-ब्लॉक दें जो console.log से नतीजा छापे; ऐप उसे फ़ोन पर चलाकर असली नतीजा जोड़ेगा\n")
+        sb.append("\nजवाब का ढाँचा: हर हिस्से का जवाब उसी नंबर से (1., 2., …) शुरू करें; हर हिस्से के अंत में एक शब्द: पक्का / अंदाज़ा / नहीं पता। सरल हिंदी, छोटा।")
+        return sb.toString()
+    }
+
+    /** Older turns become one line each; the last few stay as they were. */
+    fun oldTalk(turns: List<ChatTurn>, keep: Int = 4): Pair<String, List<ChatTurn>> {
+        if (turns.size <= keep) return Pair("", turns)
+        val old = turns.dropLast(keep).takeLast(16)
+        val s = old.joinToString("\n") { (if (it.role == "user") "मालिक: " else "AI: ") + it.text.lines().firstOrNull { l -> l.isNotBlank() }.orEmpty().take(140) }
+        return Pair(s, turns.takeLast(keep).map { ChatTurn(it.role, if (it.text.length > 1500) it.text.take(1500) + " …" else it.text) })
+    }
+
+    /** Parts of the packet the answer did not answer (no "n." line for them). */
+    fun missingParts(answer: String, plan: Plan): List<Part> {
+        val open = plan.open
+        if (open.size < 2) return emptyList()
+        return open.filter { p -> !Regex("(?m)^\\s*(\\*\\*)?(हिस्सा\\s*)?" + p.n + "\\s*[.):]").containsMatchIn(answer) }
+    }
+
+    /** ```js blocks the model wrote for the app to run. */
+    fun jsBlocks(answer: String): List<String> = Regex("```(?:js|javascript)\\s*\\n([\\s\\S]*?)```").findAll(answer).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() && it.length < 8000 }.take(3).toList()
+}

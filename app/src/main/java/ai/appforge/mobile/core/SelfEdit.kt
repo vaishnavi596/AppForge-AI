@@ -19,10 +19,10 @@ object SelfEdit {
     val TV = Target("TV ऐप", "vaishnavi596/tv-app", "main", listOf("src/", "tools/", "tests/"), listOf(".py"), "Python (Flet)")
     val BK = Target("BOT KING", "vaishnavi596/volume-king", "pilot/v1-pure-original-clone-phone-20261120", listOf("backend/", "src/", "tests/"), listOf(".py"), "Python 3.9")
 
-    private const val MAX_FILES = 3
+    private const val MAX_FILES = 5
     private const val PER_FILE = 45000
-    private const val EXCERPT_TOTAL = 30000
-    private const val MAX_EDITS = 6
+    private const val EXCERPT_TOTAL = 45000
+    private const val MAX_EDITS = 12
     private const val SYS = "आप अनुभवी सॉफ़्टवेयर इंजीनियर हैं। सिर्फ़ मांगा गया JSON लौटाएँ, कोई और शब्द नहीं। कोड सिर्फ़ उन्हीं फ़ाइलों से लें जो आपको दी गईं; कोई नाम गढ़ें नहीं।"
 
     class Pending(val branch: String, val summary: String, val files: List<String>, val target: Target)

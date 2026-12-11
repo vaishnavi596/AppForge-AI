@@ -54,6 +54,67 @@ object Agent {
         }
     }
 
+    /** 2.41.0: Claude with the same read-only tools. OpenAI-style msgs are turned into Anthropic tool_use / tool_result blocks. */
+    class ClaudeProvider(private val key: String) : Provider {
+        override val label: String get() = AiClient.claudeModelId.ifBlank { "claude" }
+        override fun step(system: String, msgs: JSONArray, tools: JSONArray, toolChoice: String): Turn {
+            val model = AiClient.claudeModel(key)
+            if (model.isBlank()) return Turn("", emptyList(), null, "Claude: मॉडल-सूची नहीं मिली (चाबी)")
+            val out = JSONArray()
+            fun add(role: String, block: JSONObject) {
+                val last = if (out.length() > 0) out.getJSONObject(out.length() - 1) else null
+                if (last != null && last.optString("role") == role) last.getJSONArray("content").put(block)
+                else out.put(JSONObject().put("role", role).put("content", JSONArray().put(block)))
+            }
+            for (i in 0 until msgs.length()) {
+                val m = msgs.getJSONObject(i)
+                when (m.optString("role")) {
+                    "tool" -> add("user", JSONObject().put("type", "tool_result").put("tool_use_id", m.optString("tool_call_id")).put("content", m.optString("content").ifBlank { "(ख़ाली)" }))
+                    "assistant" -> {
+                        val t = m.optString("content", "").let { if (it == "null") "" else it }
+                        if (t.isNotBlank()) add("assistant", JSONObject().put("type", "text").put("text", t))
+                        val tc = m.optJSONArray("tool_calls")
+                        if (tc != null) for (k in 0 until tc.length()) {
+                            val f = tc.getJSONObject(k).getJSONObject("function")
+                            val input = try { JSONObject(f.optString("arguments", "{}").ifBlank { "{}" }) } catch (e: Exception) { JSONObject() }
+                            add("assistant", JSONObject().put("type", "tool_use").put("id", tc.getJSONObject(k).optString("id")).put("name", f.optString("name")).put("input", input))
+                        }
+                    }
+                    else -> add("user", JSONObject().put("type", "text").put("text", m.optString("content").ifBlank { "…" }))
+                }
+            }
+            val tl = if (tools.length() > 0) tools else RepoTools.schema()
+            val ct = JSONArray()
+            for (i in 0 until tl.length()) { val f = tl.getJSONObject(i).getJSONObject("function"); ct.put(JSONObject().put("name", f.getString("name")).put("description", f.optString("description")).put("input_schema", f.getJSONObject("parameters"))) }
+            val body = JSONObject().put("model", model).put("max_tokens", 4000).put("system", system).put("messages", out).put("tools", ct)
+                .put("tool_choice", JSONObject().put("type", if (toolChoice == "none" || tools.length() == 0) "none" else "auto"))
+            val (code, raw) = AiClient.claudeHttp(AiClient.CLAUDE_URL, key, body.toString())
+            if (code == -1) return Turn("", emptyList(), null, raw)
+            if (code !in 200..299) return Turn("", emptyList(), null, "Claude HTTP $code " + raw.take(100))
+            val content = JSONObject(raw).optJSONArray("content") ?: return Turn("", emptyList(), null, "ख़ाली जवाब")
+            val sb = StringBuilder(); val calls = ArrayList<ToolCall>(); val tcs = JSONArray()
+            for (i in 0 until content.length()) {
+                val b = content.getJSONObject(i)
+                when (b.optString("type")) {
+                    "text" -> sb.append(b.optString("text"))
+                    "tool_use" -> {
+                        val args = (b.optJSONObject("input") ?: JSONObject()).toString()
+                        calls.add(ToolCall(b.optString("id"), b.optString("name"), args))
+                        tcs.put(JSONObject().put("id", b.optString("id")).put("type", "function").put("function", JSONObject().put("name", b.optString("name")).put("arguments", args)))
+                    }
+                }
+            }
+            val rawMsg = JSONObject().put("role", "assistant").put("content", sb.toString())
+            if (tcs.length() > 0) rawMsg.put("tool_calls", tcs)
+            return Turn(sb.toString().trim(), calls, rawMsg, null)
+        }
+    }
+
+    fun runClaude(key: String, history: List<ChatTurn>, token: String, say: (String) -> Unit): Result {
+        carry = null
+        return run(ClaudeProvider(key), history, token, say, 14, false)
+    }
+
     /** Set by the chat screen: false while the app is in the background. The loop waits for the app to come back instead of failing on the cut network. */
     @Volatile var inForeground: Boolean = true
 
@@ -106,7 +167,8 @@ object Agent {
         else {
             RepoTools.resetCoverage()
             msgs = JSONArray()
-            history.takeLast(6).forEach { t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(5000))) }
+            val last6 = history.takeLast(6)
+            last6.forEachIndexed { i, t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(if (i == last6.size - 1) 26000 else 5000))) }   // 2.41.0: the last turn is the question packet
         }
         carry = msgs
         if (!(resume && startRound > 1)) {   // 2.24.0: first the AI states what is asked and what evidence it needs (no tools) - it gets the time it needs

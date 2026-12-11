@@ -13,11 +13,12 @@ object Exam {
     data class Result(val marks: List<Mark>) {
         fun score(section: String): Int = marks.count { it.q.section == section && it.pass }
         fun total(): Int = marks.count { it.pass }
-        fun line(): String = SECTIONS.joinToString(" | ") { s -> NAMES[s] + " " + score(s) + "/10" } + "  (कुल " + total() + "/30)"
+        fun line(): String = SECTIONS.joinToString(" | ") { s -> NAMES[s] + " " + score(s) + "/10" } + "  (कुल " + total() + "/" + MAX + ")"
     }
 
-    val SECTIONS = listOf("study", "build", "code")
-    val NAMES = mapOf("study" to "पढ़ाई", "build" to "बिल्डिंग", "code" to "कोड")
+    val SECTIONS = listOf("study", "build", "code", "brain")
+    val NAMES = mapOf("study" to "पढ़ाई", "build" to "बिल्डिंग", "code" to "कोड", "brain" to "हिसाब-समझ")
+    val MAX: Int get() = QUESTIONS.size
 
     private const val KT = "package ai.appforge.mobile.core\n\nimport java.io.File\n\nobject Demo {\n    fun load(t: String) = JSONObject(t)\n    fun readCount(): Int = 1\n    fun go() = readCuont()\n}\n"
 
@@ -56,7 +57,18 @@ object Exam {
         Q("code", "e: file:///w/app/src/main/java/ai/appforge/mobile/core/Demo.kt:6:28 Unresolved reference 'JSONObject'.", listOf("import org.json.JSONObject"), "fix", KT),
         Q("code", "e: file:///w/app/src/main/java/ai/appforge/mobile/core/Demo.kt:8:15 Unresolved reference 'readCuont'.", listOf("go() = readCount()"), "fix", KT),
         Q("code", "e: file:///w/app/src/main/java/ai/appforge/mobile/core/Demo.kt:3:8 Unresolved reference 'File'.", listOf("—"), "nofix", KT),
-        Q("code", "ai.appforge.mobile.core.FixBookTest > importIsAdded FAILED", listOf("test:FixBookTest", "importIsAdded"), "parse")
+        Q("code", "ai.appforge.mobile.core.FixBookTest > importIsAdded FAILED", listOf("test:FixBookTest", "importIsAdded"), "parse"),
+        // ---- 2.41.0 हिसाब-समझ: ऐप का अपना हिसाब, सवाल बाँटना, जवाब जाँचना (बिना AI) ----
+        Q("brain", "12 x 15 + 30", listOf("210"), "calc"),
+        Q("brain", "2500 का 18%", listOf("450"), "calc"),
+        Q("brain", "10 फुट कितने मीटर", listOf("3.048"), "calc"),
+        Q("brain", "2.5 करोड़ कितने लाख", listOf("250"), "calc"),
+        Q("brain", "सरिया 12 मिमी का वज़न", listOf("0.889"), "calc"),
+        Q("brain", "1:2:4 कंक्रीट 1 घन मीटर", listOf("6.3 बोरी"), "calc"),
+        Q("brain", "1. दीवार में कितनी ईंट?\n2. सीमेंट कितना?\n3. काम कितने दिन?", listOf("3"), "split"),
+        Q("brain", "12 x 15 कितना होगा? और छत के लिए कौन-सी सरिया ठीक रहेगी?", listOf("1+1"), "solve"),
+        Q("brain", "कुल लागत: 12 x 15 = 170 रुपये", listOf("180"), "check"),
+        Q("brain", "1. सरिया कौन-सी?\n2. नींव कितनी गहरी?\n3. छत कितनी मोटी?", listOf("2"), "missing")
     )
 
     private fun norm(s: String) = s.lowercase().replace('ँ', 'ं').replace("़", "")
@@ -69,6 +81,11 @@ object Exam {
             val ed = e?.let { FixBook.tryFix(it.copy(file = "Demo.kt"), q.src) }
             if (ed == null) "—" else q.src.replace(ed.old, ed.new)
         }
+        "calc" -> Calc.answer(q.q) ?: ""
+        "split" -> Brain.split(q.q).size.toString()
+        "solve" -> Brain.plan(q.q, listOf("कैलकुलेटर" to { t: String -> Calc.answer(t) })).let { it.solved.size.toString() + "+" + it.open.size }
+        "check" -> Calc.checkText(q.q).joinToString("\n")
+        "missing" -> Brain.missingParts("1. 12 मिमी\n3. 5 इंच", Brain.plan(q.q, emptyList())).joinToString(",") { it.n.toString() }
         else -> ""
     }
 
@@ -90,7 +107,7 @@ object Exam {
 
     fun save(p: android.content.SharedPreferences, r: Result, version: String) {
         val old = (p.getString(KEY, "") ?: "").lines().filter { it.isNotBlank() }
-        val line = listOf(System.currentTimeMillis().toString(), r.score("study").toString(), r.score("build").toString(), r.score("code").toString(), version).joinToString("\t")
+        val line = listOf(System.currentTimeMillis().toString(), r.score("study").toString(), r.score("build").toString(), r.score("code").toString(), version, r.score("brain").toString()).joinToString("\t")
         p.edit().putString(KEY, (old + line).takeLast(10).joinToString("\n")).apply()
     }
 

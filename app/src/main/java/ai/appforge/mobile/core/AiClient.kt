@@ -212,6 +212,63 @@ object AiClient {
     private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
         "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
 
+    /** 2.41.0: set by the chat while a question runs: receives the answer so far (streaming). null = no streaming. */
+    @Volatile var nvStream: ((String) -> Unit)? = null
+
+    // ---------- 2.41.0: Claude (Anthropic) - the same packet works; only a key is needed ----------
+    const val CLAUDE_URL = "https://api.anthropic.com/v1/messages"
+    @Volatile var claudeModelId = ""
+
+    fun claudeHttp(url: String, key: String, body: String?): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = 20000; c.readTimeout = 240000
+            c.setRequestProperty("x-api-key", cleanKey(key))
+            c.setRequestProperty("anthropic-version", "2023-06-01")
+            if (body != null) { c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json; charset=utf-8"); c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) } }
+            val code = c.responseCode
+            Pair(code, (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+        } catch (e: Exception) { Pair(-1, "नेटवर्क: " + e.javaClass.simpleName) } finally { c.disconnect() }
+    }
+
+    /** The model is not written into the app: the key's own model list is read and a "sonnet" model is preferred. */
+    fun claudeModel(key: String): String {
+        if (claudeModelId.isNotBlank()) return claudeModelId
+        val (code, raw) = claudeHttp("https://api.anthropic.com/v1/models?limit=50", key, null)
+        if (code != 200) return ""
+        val a = JSONObject(raw).optJSONArray("data") ?: return ""
+        val ids = (0 until a.length()).map { a.getJSONObject(it).optString("id") }.filter { it.isNotBlank() }
+        claudeModelId = ids.firstOrNull { it.contains("sonnet") } ?: ids.firstOrNull() ?: ""
+        return claudeModelId
+    }
+
+    /** Turns -> Anthropic messages: same-role turns are joined, the first is always the user's. */
+    fun claudeMessages(history: List<ChatTurn>): JSONArray {
+        val out = JSONArray()
+        var role = ""; val sb = StringBuilder()
+        fun flush() { if (sb.isNotBlank()) out.put(JSONObject().put("role", role).put("content", sb.toString().trim())); sb.setLength(0) }
+        for (t in history) {
+            val r = if (t.role == "user") "user" else "assistant"
+            if (r != role) { flush(); role = r }
+            if (out.length() == 0 && sb.isEmpty() && r == "assistant") continue
+            sb.append(t.text).append("\n\n")
+        }
+        flush()
+        return out
+    }
+
+    fun claude(key: String, history: List<ChatTurn>, system: String = SYSTEM_NV): AiAnswer {
+        if (cleanKey(key).length < 20) return AiAnswer("", emptyList(), "Claude चाबी ख़ाली या अधूरी (चाबी)")
+        val model = claudeModel(key)
+        if (model.isBlank()) return AiAnswer("", emptyList(), "Claude: चाबी से मॉडल-सूची नहीं मिली (चाबी/नेट देखें)")
+        val body = JSONObject().put("model", model).put("max_tokens", 4000).put("system", system).put("messages", claudeMessages(history))
+        val (code, raw) = claudeHttp(CLAUDE_URL, key, body.toString())
+        if (code !in 200..299) return AiAnswer("", emptyList(), "Claude HTTP $code " + raw.take(140))
+        val c = JSONObject(raw).optJSONArray("content") ?: return AiAnswer("", emptyList(), "Claude ने ख़ाली जवाब दिया")
+        val text = (0 until c.length()).map { c.getJSONObject(it) }.filter { it.optString("type") == "text" }.joinToString("\n") { it.optString("text") }.trim()
+        return if (text.isEmpty()) AiAnswer("", emptyList(), "Claude ने ख़ाली जवाब दिया") else AiAnswer(text, emptyList())
+    }
+
     /** A pasted key may carry spaces, new lines or invisible characters: keep only what a key can contain. */
     fun cleanKey(k: String): String = k.filter { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' || it == '.' }
 
@@ -221,7 +278,9 @@ object AiClient {
         history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
+        val stream = nvStream
         val body = JSONObject().put("model", model.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 3500).put("temperature", 0.3)
+        if (stream != null) body.put("stream", true)
         val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
@@ -234,6 +293,23 @@ object AiClient {
             conn.setRequestProperty("Authorization", "Bearer " + k)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
+            if (code in 200..299 && stream != null) {   // 2.41.0: the answer arrives word by word and is shown live in the status strip
+                val sb = StringBuilder()
+                var shown = 0L
+                conn.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (l in lines) {
+                        if (!l.startsWith("data:")) continue
+                        val d = l.substring(5).trim()
+                        if (d == "[DONE]") break
+                        val piece = try { JSONObject(d).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content", "") ?: "" } catch (e: Exception) { "" }
+                        if (piece.isNotEmpty() && piece != "null") sb.append(piece)
+                        val now = System.currentTimeMillis()
+                        if (now - shown > 350 && sb.isNotEmpty()) { shown = now; try { stream(sb.toString()) } catch (e: Exception) { } }
+                    }
+                }
+                val text = sb.toString().trim()
+                return if (text.isEmpty()) AiAnswer("", emptyList(), "Nemotron ने ख़ाली जवाब दिया") else AiAnswer(text, emptyList())
+            }
             val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) return AiAnswer("", emptyList(), explain(code, raw.take(160)))
             val text = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim() ?: ""

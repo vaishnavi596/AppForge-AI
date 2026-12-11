@@ -1,0 +1,134 @@
+package ai.appforge.mobile.core
+
+import ai.appforge.mobile.core.AppCore.Msg
+import java.time.LocalDate
+
+// 2.41.0: the order of thinking. 1 the app calculates itself, 2 splits the question and solves what it can,
+// 3 lists what it could not, 4 packs only that into one clear question, 5 checks the answer (parts, sums, JS run on the phone),
+// plus GitHub workflows (start / re-run) and its own journal (written after each job, read before code answers).
+
+internal fun AppCore.solvers(): List<Pair<String, (String) -> String?>> = listOf(
+    "कैलकुलेटर" to { t: String -> Calc.answer(t, LocalDate.now()) },
+    "हल-किताब" to { t: String -> Playbook.answer(t)?.let { it.first + "\n" + it.second } },
+    "ज्ञान-पन्ना" to { t: String -> Knowledge.direct(t)?.let { it.first + "\n" + it.second } },
+    "पक्की याद" to { t: String -> notebook.find(t)?.takeIf { it.s >= 2 }?.a })
+
+/** Before rules, memory, web or AI. true = answered here, nothing else to do. */
+internal fun AppCore.thinkFirst(text: String): Boolean {
+    brainPlan = null
+    val c = try { Calc.answer(text, LocalDate.now()) } catch (e: Exception) { null }
+    if (c != null) { add(Msg("model", c, "calc", text)); return true }
+    if (text.length > LongRead.LONG) return false
+    val plan = try { Brain.plan(text, solvers()) } catch (e: Exception) { return false }
+    if (plan.parts.size < 2) return false
+    if (plan.allSolved()) { add(Msg("model", "🧩 ऐप ने सारे " + plan.parts.size + " हिस्से ख़ुद सुलझाए (बिना AI):\n\n" + plan.localAnswer(), "rules", text)); return true }
+    brainPlan = plan
+    if (plan.solved.isNotEmpty()) add(Msg("model", plan.note() + "\n\n" + plan.solved.joinToString("\n\n") { it.n.toString() + ". " + it.text + "\n" + it.answer }, "info"))
+    else add(Msg("model", "🧩 सवाल के " + plan.parts.size + " हिस्से समझे; ऐप के अपने ज्ञान में इनका पक्का जवाब नहीं — AI से एक साफ़ सवाल-पैकेट में पूछ रहा।", "info"))
+    return false
+}
+
+/** The packet that goes to the model: recent talk + one clear question (with the app's own sure parts and all evidence). */
+internal fun AppCore.packHistory(history: List<ChatTurn>, chatCount: Int): List<ChatTurn> {
+    if (history.isEmpty()) return history
+    val q = history.last().text
+    val talk = history.subList(0, minOf(chatCount, history.size - 1))
+    val evidence = history.subList(minOf(chatCount, history.size - 1), history.size - 1).map { it.text }.filter { it.isNotBlank() }
+    val plan = brainPlan?.takeIf { it.question == q || q.startsWith(it.question.take(60)) } ?: Brain.plan(q, solvers())
+    val (old, recent) = Brain.oldTalk(talk)
+    val pk = Brain.packet(plan, evidence, old)
+    lastPacket = pk
+    return recent + ChatTurn("user", pk)
+}
+
+/** Step 5: the answer is checked by the app. ask = the same model again (for parts it skipped). */
+internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, ask: (List<ChatTurn>) -> AiAnswer): String {
+    var text = answer
+    val q = history.lastOrNull()?.text ?: ""
+    val plan = brainPlan ?: try { Brain.plan(q, solvers()) } catch (e: Exception) { null }
+    if (plan != null) {
+        val miss = Brain.missingParts(text, plan)
+        if (miss.isNotEmpty()) {
+            stage("जाँच: हिस्सा " + miss.joinToString(", ") { it.n.toString() } + " का जवाब नहीं आया — सिर्फ़ वही दोबारा पूछ रहा")
+            val r = try { ask(history + ChatTurn("model", text) + ChatTurn("user", "आपने इन हिस्सों का जवाब नहीं दिया। सिर्फ़ इनका जवाब उसी नंबर से दीजिए:\n" + miss.joinToString("\n") { it.n.toString() + ". " + it.text })) } catch (e: Exception) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+            text += if (r.error == null && r.text.isNotBlank()) "\n\n(बाक़ी हिस्से, ऐप के दोबारा पूछने पर:)\n" + r.text.trim() else "\n\n⚠ हिस्सा " + miss.joinToString(", ") { it.n.toString() } + " का जवाब नहीं आया"
+        }
+    }
+    val js = Brain.jsBlocks(text)
+    if (js.isNotEmpty()) {
+        stage("AI का हिसाब-कोड फ़ोन पर चला रहा (बिना नेट)")
+        js.forEachIndexed { i, code -> text += "\n\n🧮 ऐप ने हिसाब-कोड " + (i + 1) + " ख़ुद चलाया, असली नतीजा:\n" + JsBox.run(this, code) }
+    }
+    val wrong = try { Calc.checkText(text) } catch (e: Exception) { emptyList() }
+    if (wrong.isNotEmpty()) text += "\n\n🧮 ऐप की हिसाब-जाँच (AI की ग़लती):\n" + wrong.joinToString("\n") { "• " + it }
+    return text
+}
+
+// ---------------- workflows ----------------
+internal fun AppCore.workflowCommand(text: String): Boolean {
+    val t = text.trim().trimEnd('।', '.', '?', '!')
+    val wait = pendingWf
+    if (wait != null && t in listOf("हाँ चलाओ", "हां चलाओ", "हाँ", "हां", "चलाओ")) { pendingWf = null; runWorkflow(wait.first, wait.second, true); return true }
+    val kind = Actions.command(t) ?: return false
+    pendingWf = null
+    runWorkflow(kind, t, false)
+    return true
+}
+
+internal fun AppCore.runWorkflow(kind: String, words: String, confirmed: Boolean) {
+    val tok = secrets.get("github") ?: ""
+    if (tok.isBlank()) { add(Msg("model", "workflow के लिए ⚙ AI सेटिंग में GitHub चाबी चाहिए।", "info")); return }
+    val (name, repo) = Actions.repoOf(words)
+    if (kind != "list" && name != "4G AI" && !confirmed) {   // BOT KING / TV can deploy: ask once
+        pendingWf = Pair(kind, words)
+        add(Msg("model", "⚠ यह " + name + " का workflow है; यह सर्वर/ऐप पर असर डाल सकता है। पक्का चलाना है? 'हाँ चलाओ' लिखें।", "info"))
+        return
+    }
+    busy = true
+    startWork("workflow: " + words.take(60))
+    stage("GitHub से workflow पढ़ रहा: " + name)
+    Thread {
+        val out = try {
+            when (kind) {
+                "list" -> {
+                    val l = Actions.workflows(repo, tok)
+                    if (l.isEmpty()) "⚠ " + name + " के workflow नहीं मिले (चाबी/नेट देखें)" else
+                        "⚙ " + name + " के workflow:\n" + l.joinToString("\n") { "• " + it.name + " (" + it.file + ")" + (if (it.dispatch) " — ▶ चला सकते हैं" else " — सिर्फ़ अपने-आप चलता है") } +
+                            "\n\nचलाने के लिए: 'workflow चलाओ <नाम>'  •  फेल हिस्से दोबारा: 'CI दोबारा चलाओ'"
+                }
+                "rerun" -> {
+                    val r = Actions.lastFailed(repo, tok)
+                    if (r == null) "✅ " + name + " में ताज़ा कोई फेल रन नहीं, दोबारा चलाने को कुछ नहीं।" else Actions.rerunFailed(repo, r, tok).also { if (it.startsWith("🔁")) journalNote("CI दोबारा चलाया: " + name + " • " + r.name) }
+                }
+                else -> {
+                    val l = Actions.workflows(repo, tok)
+                    val w = Actions.pick(l, words.replace(Regex("वर्कफ़्लो|वर्कफ्लो|workflow|चलाओ|चला दो|run", RegexOption.IGNORE_CASE), " "))
+                    if (w == null) "कौन-सा workflow? " + name + " में ये हैं:\n" + l.joinToString("\n") { "• " + it.name } + "\nफिर लिखें: 'workflow चलाओ <नाम>'"
+                    else Actions.dispatch(repo, w, Actions.defaultBranch(repo, tok), tok).also { if (it.startsWith("▶")) journalNote("workflow चलाया: " + name + " • " + w.name) }
+                }
+            }
+        } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }
+        runOnUiThread { busy = false; finishWork(!out.startsWith("⚠") && !out.startsWith("⛔")); add(Msg("model", out, "info")) }
+    }.start()
+}
+
+// ---------------- journal: written by the app after each job, read before code/CI answers ----------------
+internal fun AppCore.journalNote(note: String) {
+    if (!prefs.getBoolean("journal_auto", true)) return
+    val tok = secrets.get("github") ?: ""
+    if (tok.isBlank()) return
+    val w = whenText()
+    Thread { try { Journal.append(tok, w, "🤖 (ऐप ने ख़ुद लिखा) " + note); journalCache = null } catch (e: Exception) { } }.start()
+}
+
+/** Blocking (background thread). Own journal (last entries) + BOT KING work-log titles, cached for 10 minutes. */
+internal fun AppCore.journalContext(): String {
+    val c = journalCache
+    if (c != null && System.currentTimeMillis() - c.first < 10 * 60_000L) return c.second
+    val tok = secrets.get("github") ?: ""
+    val mine = try { Journal.readMine(tok).first ?: "" } catch (e: Exception) { "" }
+    val bk = try { Journal.summaryText(Journal.summarize(Journal.recentLog(), 6)) } catch (e: Exception) { "" }
+    val text = (if (mine.isNotBlank()) "4G AI का अपना जर्नल (ताज़ा):\n" + mine.takeLast(2500) + "\n\n" else "") + (if (bk.isNotBlank()) "BOT KING काम-लॉग (ताज़ा शीर्षक):\n" + bk.take(2000) else "")
+    journalCache = Pair(System.currentTimeMillis(), text)
+    return text
+}

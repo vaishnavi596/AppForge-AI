@@ -26,7 +26,7 @@ object Guard {
 
     fun pendingText(p: android.content.SharedPreferences): String = try {
         val o = JSONObject(p.getString(KEY, "") ?: "")
-        "जाँच बाक़ी: '" + o.optString("sum") + "' • पहले " + o.optInt("before") + "/30"
+        "जाँच बाक़ी: '" + o.optString("sum") + "' • पहले " + o.optInt("before") + "/" + Exam.MAX
     } catch (e: Exception) { "" }
 
     /** Called in the background a little after start. Does nothing until a newer code build is running. */
@@ -43,7 +43,7 @@ object Guard {
         val after = r.total()
         if (after >= before) {
             p.edit().remove(KEY).apply()
-            lastLine = "✅ अपना बदलाव पक्का: परीक्षा $before → $after/30 (" + o.optString("sum").take(60) + ")"
+            lastLine = "✅ अपना बदलाव पक्का: परीक्षा $before → $after/${Exam.MAX} (" + o.optString("sum").take(60) + ")"
             ai.appforge.mobile.ShellInfo.note(lastLine)
             return
         }
