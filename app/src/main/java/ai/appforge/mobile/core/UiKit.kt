@@ -176,3 +176,65 @@ internal fun AppCore.fitInsets(root: View) {
 
 /** The real shell version (a const would be fixed into this code when it was built, not the installed shell's). */
 internal fun AppCore.shellApi(): Int = try { ai.appforge.mobile.ShellInfo::class.java.getField("SHELL_API").getInt(null) } catch (t: Throwable) { 1 }
+
+// ---------------- 2.44.0: compact pieces for the new home, chat and settings ----------------
+/** a small rounded button (chip): 12sp, little padding, so many fit in a row. */
+internal fun AppCore.chip(text: String, on: Boolean = false, onClick: () -> Unit): TextView = TextView(this).apply {
+    this.text = text
+    textSize = 12f
+    setTextColor(if (on) BG else GOLD)
+    background = rounded(if (on) GOLD else PANEL, GOLD, 14)
+    setPadding(dp(10), dp(5), dp(10), dp(5))
+    val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+    lp.setMargins(0, dp(2), dp(6), dp(2))
+    layoutParams = lp
+    isClickable = true
+    setOnClickListener { onClick() }
+}
+
+/** a row of chips that scrolls sideways when it does not fit. */
+internal fun AppCore.chipRow(vararg items: Pair<String, () -> Unit>): android.widget.HorizontalScrollView {
+    val r = row()
+    items.forEach { (t, f) -> r.addView(chip(t) { f() }) }
+    return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(r) }
+}
+
+/** a small button for a row of actions under an answer. */
+internal fun AppCore.mini(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+    this.text = text
+    textSize = 11f
+    setTextColor(GOLD)
+    background = rounded(BG, PANEL2, 8)
+    setPadding(dp(8), dp(4), dp(8), dp(4))
+    val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+    lp.setMargins(0, dp(4), dp(5), 0)
+    layoutParams = lp
+    isClickable = true
+    setOnClickListener { onClick() }
+}
+
+/** equal-width tabs; the chosen one is filled. */
+internal fun AppCore.tabBar(names: List<Pair<String, String>>, current: String, onPick: (String) -> Unit): LinearLayout {
+    val r = row()
+    names.forEach { (key, title) ->
+        val c = chip(title, key == current) { if (key != current) onPick(key) }
+        c.gravity = Gravity.CENTER
+        c.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(6)) }
+        r.addView(c)
+    }
+    return r
+}
+
+/** a compact home tile: icon and name on one line, one small line under it. */
+internal fun AppCore.tileS(icon: String, title: String, sub: String, onClick: () -> Unit): LinearLayout {
+    val t = LinearLayout(this)
+    t.orientation = LinearLayout.VERTICAL
+    t.background = rounded(PANEL, PANEL2, 10)
+    t.setPadding(dp(10), dp(8), dp(10), dp(8))
+    t.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+    t.addView(TextView(this).apply { text = "$icon  $title"; textSize = 14f; setTextColor(GOLD); setTypeface(typeface, Typeface.BOLD) })
+    t.addView(TextView(this).apply { text = sub; textSize = 11f; setTextColor(MUTED); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+    t.isClickable = true
+    t.setOnClickListener { onClick() }
+    return t
+}

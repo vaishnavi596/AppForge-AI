@@ -115,25 +115,23 @@ internal fun AppCore.bubble(m: Msg): View {
         return box
     }
     box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
-    if (!mine) box.addView(action("📋 कॉपी") { copyText("AppForge", m.text) })
-    if (!mine && m.q.isNotEmpty()) {
+    if (!mine) {   // 2.44.0: all actions small, in one row (sideways scroll if needed)
         val btns = row()
-        if (m.src == "ai" || m.src == "web") btns.addView(action("📌 याद रखो") {
-            notebook.add(m.q, m.text)
-            toast("याद में सेव हुआ")
-        })
-        if (m.src == "ai") btns.addView(action("👍 सही") {   // 2.41.0: a sure answer is used by the app itself next time (no AI)
-            notebook.add(m.q, m.text); notebook.mark(m.q.trim(), 2)
-            toast("पक्का जवाब: अगली बार ऐप ख़ुद देगा")
-        })
-        if (m.src == "ai" && lastPacket.isNotEmpty()) btns.addView(action("📦 क्या भेजा") {
-            val pk = lastPacket
-            AlertDialog.Builder(act).setTitle("AI को भेजा गया सवाल-पैकेट").setMessage(pk.take(20000))
-                .setPositiveButton("कॉपी") { _, _ -> copyText("पैकेट", pk) }.setNegativeButton("बंद", null).show()
-        })
-        if (m.src != "ai") btns.addView(action("🤖 AI से पूछें") { askAi(m.q) })
-        
-        box.addView(btns)
+        btns.addView(mini("कॉपी") { copyText("AppForge", m.text) })
+        if (m.q.isNotEmpty()) {
+            if (m.src == "ai" || m.src == "web") btns.addView(mini("याद") { notebook.add(m.q, m.text); toast("याद में सेव हुआ") })
+            if (m.src == "ai") btns.addView(mini("सही") {   // 2.41.0: a sure answer is used by the app itself next time (no AI)
+                notebook.add(m.q, m.text); notebook.mark(m.q.trim(), 2)
+                toast("पक्का जवाब: अगली बार ऐप ख़ुद देगा")
+            })
+            if (m.src == "ai" && lastPacket.isNotEmpty()) btns.addView(mini("पैकेट") {
+                val pk = lastPacket
+                AlertDialog.Builder(act).setTitle("AI को भेजा गया सवाल-पैकेट").setMessage(pk.take(20000))
+                    .setPositiveButton("कॉपी") { _, _ -> copyText("पैकेट", pk) }.setNegativeButton("बंद", null).show()
+            })
+            if (m.src != "ai") btns.addView(mini("AI से") { askAi(m.q) })
+        }
+        box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(btns) })
     }
     return box
 }
@@ -225,13 +223,10 @@ internal fun AppCore.makeStatusStrip(): LinearLayout {
             try { add(Msg("model", workLog("⏹ आपने रोका"), "info")) } catch (e: Exception) { }
         }
     }
-    r.addView(sp); r.addView(tv)
-    val r2 = LinearLayout(this)   // 2.17.1: the buttons sit on their own row, so the status text keeps the full width
-    r2.orientation = LinearLayout.HORIZONTAL
-    r2.addView(rb); r2.addView(stopBtn)
+    r.addView(sp); r.addView(tv); r.addView(rb); r.addView(stopBtn)   // 2.44.0: one row: spinner, what it is doing, retry, stop
     statusStop = stopBtn
     val st = label("", 11f, MUTED)
-    col.addView(r); col.addView(r2); col.addView(st)
+    col.addView(r); col.addView(st)
     statusRow = col; statusLine = tv; stepsLine = st; statusSpin = sp; statusRetry = rb
     return col
 }
@@ -300,13 +295,7 @@ internal fun AppCore.renderChat() {
     val root = LinearLayout(this)
     root.orientation = LinearLayout.VERTICAL
     root.setBackgroundColor(BG)
-    val top = header("AI चैट", "पहले हल-किताब → याद → नेट; ज़रूरत पर AI")
-    top.addView(row(action("← होम") { renderHome() }, action("⚙") { renderAiSettings() },
-        action("🧹 नई बात") {
-            chat.clear()
-            saveChat()
-            renderChat()
-        }))
+    val top = chatTopBar()   // 2.44.0: one slim row
     root.addView(top)
     val box = LinearLayout(this)
     box.orientation = LinearLayout.VERTICAL
@@ -322,18 +311,10 @@ internal fun AppCore.renderChat() {
     scroll.addView(box)
     scroll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
     root.addView(scroll)
-    val input = field("यहाँ लिखें या 🎤 दबाकर बोलें…")
-    input.maxLines = 5
-    input.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-    val btns = row(action("📎") { pickFile() }, action("📷") { capturePhoto() }, action("🎥") { captureVideo() }, action("🎤") { startVoice() }, action("➤", true) { send() })
-    for (i in 0 until btns.childCount) btns.getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), 0) }
-    val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(input); addView(btns) }   // 2.30.0: input full width, buttons in one row below
-    bottom.setPadding(dp(8), dp(6), dp(8), dp(8))
-    bottom.setBackgroundColor(PANEL)
+    val bottom = chatInputBar()   // 2.44.0: quick commands, then [+] [box] [भेजो/🎤], then words • clear
     root.addView(bottom)
     chatBox = box
     chatScroll = scroll
-    chatInput = input
     fitInsets(root)
     setContentView(root)
     if (busy && tickOn) { insertInChat(makeStatusStrip()); ui.post(tick) }   // work still running: show the strip again
@@ -360,4 +341,79 @@ internal fun AppCore.add(m: Msg) {
     if (m.role == "user") lastUserView = v
     insertInChat(v)
     if (m.role == "user") scrollQuestionToTop()
+}
+
+// ---------------- 2.44.0: the chat's top row and its input bar ----------------
+internal fun AppCore.aiModeName(): String = when (prefs.getString("ai_mode", "auto")) { "app" -> "सिर्फ़ ऐप"; "all" -> "चारों से"; else -> "अपने-आप" }
+
+internal fun AppCore.chatTopBar(): LinearLayout {
+    val bar = LinearLayout(this)
+    bar.orientation = LinearLayout.HORIZONTAL
+    bar.gravity = Gravity.CENTER_VERTICAL
+    bar.setBackgroundColor(PANEL)
+    bar.setPadding(dp(8), dp(6), dp(8), dp(6))
+    bar.addView(chip("← होम") { renderHome() })
+    bar.addView(chip("AI: " + aiModeName() + " ▾") {
+        val keys = arrayOf("auto", "app", "all")
+        val names = arrayOf("अपने-आप: पहले ऐप, फिर मुख्य AI", "सिर्फ़ ऐप: AI से अपने-आप न पूछे", "चारों से: AI का हर सवाल चारों NVIDIA मॉडल से")
+        AlertDialog.Builder(act).setTitle("जवाब कौन दे?").setItems(names) { _, w -> prefs.edit().putString("ai_mode", keys[w]).apply(); renderChat() }.show()
+    })
+    bar.addView(chip("नई बात") { chat.clear(); saveChat(); renderChat() })
+    val sp = View(this); sp.layoutParams = LinearLayout.LayoutParams(0, 1, 1f); bar.addView(sp)
+    bar.addView(TextView(this).apply { text = "v" + VERSION; textSize = 10f; setTextColor(MUTED); setPadding(0, 0, dp(6), 0) })
+    bar.addView(chip("सेटिंग") { renderSettings() })
+    return bar
+}
+
+internal fun AppCore.chatInputBar(): LinearLayout {
+    val input = field("यहाँ लिखें…")
+    input.maxLines = 5
+    input.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
+    val plus = action("+") {
+        AlertDialog.Builder(act).setTitle("जोड़ें").setItems(arrayOf("📎 फ़ाइल / तस्वीर", "📷 फ़ोटो खींचें", "🎥 वीडियो बनाएँ")) { _, w ->
+            when (w) { 0 -> pickFile(); 1 -> capturePhoto(); else -> captureVideo() }
+        }.show()
+    }
+    val go = action("🎤", true) { if (chatInput?.text.isNullOrBlank() && pendingImg == null && pendingDoc == null && pendingPdf == null) startVoice() else send() }
+    val count = TextView(this).apply { textSize = 10f; setTextColor(MUTED) }
+    val clear = TextView(this).apply { text = "  × साफ़ करें"; textSize = 11f; setTextColor(GOLD); visibility = View.GONE; setOnClickListener { chatInput?.setText("") } }
+    fun refresh(t: String) {
+        val has = t.isNotBlank() || pendingImg != null || pendingDoc != null || pendingPdf != null
+        go.text = if (has) "भेजो" else "🎤"
+        val w = t.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+        count.text = if (t.isBlank()) "आधा लिखा सवाल यहाँ बचा रहता है" else "$w शब्द • ${t.length} अक्षर"
+        clear.visibility = if (t.isBlank()) View.GONE else View.VISIBLE
+    }
+    input.addTextChangedListener(object : android.text.TextWatcher {
+        override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+        override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+        override fun afterTextChanged(e: android.text.Editable?) { val t = e?.toString() ?: ""; prefs.edit().putString("chat_draft", t).apply(); refresh(t) }
+    })
+    val draft = prefs.getString("chat_draft", "") ?: ""
+    if (draft.isNotEmpty()) { input.setText(draft); input.setSelection(draft.length) }
+    refresh(draft)
+    chatInput = input
+    val put = { t: String -> input.setText(t); input.setSelection(t.length); input.requestFocus() }
+    val chips = chipRow(
+        "CI देखो" to { quickSend("CI देखो") },
+        "workflow सूची" to { quickSend("workflow सूची") },
+        "मदद पैकेज" to { quickSend("मदद पैकेज") },
+        "ऐप बदलो:" to { put("ऐप बदलो: ") },
+        "चारों से:" to { put("चारों से: ") })
+    val line = row(plus, input, go)
+    plus.layoutParams = LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT)
+    go.layoutParams = LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT)
+    val foot = row(count, clear)
+    val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(chips); addView(line); addView(foot) }
+    bottom.setPadding(dp(8), dp(4), dp(8), dp(6))
+    bottom.setBackgroundColor(PANEL)
+    return bottom
+}
+
+/** a quick command is asked at once; a half-written question in the box stays as it was. */
+internal fun AppCore.quickSend(cmd: String) {
+    val f = chatInput ?: return
+    val old = f.text.toString()
+    f.setText(cmd); send()
+    if (old.isNotBlank()) { f.setText(old); f.setSelection(old.length) }
 }

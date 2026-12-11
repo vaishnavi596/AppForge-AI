@@ -87,7 +87,7 @@ internal fun wfBlock(name: String, repo: String, tok: String, full: Boolean): St
 
 internal fun AppCore.runWorkflow(kind: String, words: String, confirmed: Boolean) {
     val tok = secrets.get("github") ?: ""
-    if (tok.isBlank()) { add(Msg("model", "workflow के लिए ⚙ AI सेटिंग में GitHub चाबी चाहिए।", "info")); return }
+    if (tok.isBlank()) { add(Msg("model", "workflow के लिए सेटिंग → चाबियाँ में GitHub चाबी चाहिए।", "info")); return }
     val (name, repo) = Actions.repoOf(words)
     if (kind != "list" && name != "4G AI" && !confirmed) {   // BOT KING / TV can deploy: ask once
         pendingWf = Pair(kind, words)

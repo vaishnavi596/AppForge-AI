@@ -97,6 +97,7 @@ internal fun AppCore.saveDailyDigest(report: String) {
 
 internal fun AppCore.renderBotKing() {
     base("BOT KING निगरानी", "सिर्फ़ देखना: सर्वर रिपोर्ट, CI और सुधार • कोई ऑर्डर या सर्वर-काम नहीं", "botking")
+    bkTabs("watch")
     if (!secrets.has("botking")) {
         content.addView(label("BOT KING ऐप वाले मोबाइल नंबर और 6 अंक के PIN से एक बार जोड़ें। ऐप को सिर्फ़ पढ़ने वाली सत्र-चाबी मिलती है, जो इसी फ़ोन के ताले में रहती है।", 13f, MUTED))
         val server = field("सर्वर").apply { setText(bkServer()) }
@@ -219,4 +220,11 @@ internal fun AppCore.refreshBotKing(manual: Boolean) {
             if (prefs.getString("screen", "") == "botking") renderBotKing()
         }
     }.start()
+}
+
+/** 2.44.0: BOT KING's three pages (watch, report check, journal) behind one tile, with tabs. */
+internal fun AppCore.bkTabs(cur: String) {
+    content.addView(tabBar(listOf("watch" to "निगरानी", "report" to "रिपोर्ट जाँच", "journal" to "जर्नल"), cur) {
+        when (it) { "report" -> renderReportCheck(); "journal" -> renderJournal(); else -> renderBotKing() }
+    })
 }

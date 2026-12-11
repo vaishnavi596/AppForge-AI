@@ -45,38 +45,13 @@ import ai.appforge.mobile.core.AppCore.Companion.RED
 
 // 2.41.0: part of AppCore, moved into its own file so each file stays small enough for the app to read and change itself.
 
-internal fun AppCore.renderHome() {
-    base("AppForge AI", "प्रोजेक्ट: ${selectedProject()} • AI: ${if (secrets.has("gemini")) "Gemini ✓" else "चाबी नहीं"}", "home")
-    content.addView(row(
-        tile("🗨", "AI चैट", "हल-किताब → याद → नेट → AI") { renderChat() },
-        tile("📋", "रिपोर्ट जाँच", "BOT KING रिपोर्ट चिपकाएँ") { renderReportCheck() }))
-    content.addView(row(
-        tile("📒", "याद (नोटबुक)", "${notebook.all().size} सेव जवाब • ${MemorySync.status} • ${Knowledge.status}") { renderNotebook() },
-        tile("📁", "प्रोजेक्ट", "${projects().size} प्रोजेक्ट") { renderProjects() }))
-    content.addView(row(
-        tile("⚙", "AI सेटिंग", "चाबी • मॉडल • नेट") { renderAiSettings() },
-        tile("🛡", "नीति", "मालिक की अनुमतियाँ") { renderPolicies() }))
-    content.addView(row(
-        tile("👑", "BOT KING निगरानी", if (secrets.has("botking")) "जुड़ा • सर्वर, CI, सुधार" else "मोबाइल + PIN से जोड़ें") { renderBotKing() },
-        tile("🩺", "ऐप रिपोर्ट", "देखें / कॉपी") { showReport() }))
-    content.addView(row(
-        tile("📓", "जर्नल और सारांश", "काम पढ़ें • सारांश • अपना नोट लिखें") { renderJournal() },
-        tile("🩺", "डॉक्टर", "संस्करण • नया कोड • एरर") { renderDoctor() }))
-    content.addView(row(
-        tile("🔧", "CI स्थिति", "दोनों रेपो के वर्कफ़्लो • फेल स्टेप • मदद-पैकेज") { renderCi() },
-        tile("🆘", "मदद-पैकेज", "अटके काम की जानकारी कॉपी करें") { copyHelpPack() }))
-    content.addView(row(
-        tile("📝", "परीक्षा", examTileText()) { renderExam() },
-        tile("📷", "कैमरा से पढ़ो", "फ़ोटो • वीडियो → पढ़कर याद में") { renderChat(); capturePhoto() }))
-    content.addView(label("सुरक्षा: कोड बदलना, सर्वर कमांड, डेटा हटाना और deploy बिना मालिक की मंज़ूरी के नहीं होते।", 11f, MUTED))
-}
-
 internal fun AppCore.renderCi() {
-    base("CI स्थिति", "GitHub वर्कफ़्लो: दोनों रेपो • ताज़ा 4-4 दौड़ें", "ci")
+    base("CI और मदद", "GitHub वर्कफ़्लो: दोनों रेपो • ताज़ा 4-4 दौड़ें", "ci")
+    content.addView(row(action("← होम") { renderHome() }, action("📋 workflow सूची") { chatWith("workflow सूची", true) }, action("🆘 मदद-पैकेज कॉपी") { copyHelpPack() }))
     val out = label("देख रहा हूँ…", 13f, TEXT)
     content.addView(out)
     var last = ""
-    content.addView(row(action("🔄 फिर देखें") { renderCi() }, action("📋 कॉपी") { copyText("ci", last) }, action("🆘 मदद-पैकेज") { copyHelpPack() }))
+    content.addView(row(action("🔄 फिर देखें") { renderCi() }, action("📋 कॉपी") { copyText("ci", last) }))
     Thread {
         val r = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
         last = r
@@ -135,7 +110,8 @@ internal fun AppCore.renderExam() {
 
 // ---------------- BOT KING report check (layer 1 only, no internet) ----------------
 internal fun AppCore.renderReportCheck() {
-    base("रिपोर्ट जाँच", "BOT KING → Options → ऑर्डर डैशबोर्ड → नीचे 'मार्केट जाँच' → 'कॉपी करें' → यहाँ चिपकाएँ", "report_check")
+    base("BOT KING: रिपोर्ट जाँच", "BOT KING → Options → ऑर्डर डैशबोर्ड → नीचे 'मार्केट जाँच' → 'कॉपी करें' → यहाँ चिपकाएँ", "report_check")
+    bkTabs("report")
     val input = field("रिपोर्ट यहाँ चिपकाएँ…", 6)
     content.addView(input)
     val out = LinearLayout(this)
@@ -225,161 +201,7 @@ internal fun AppCore.check(key: String, title: String, def: Boolean): CheckBox =
     setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
 }
 
-internal fun AppCore.renderAiSettings() {
-    base("AI सेटिंग", "चाबी इसी फ़ोन के ताले (Android Keystore) में • APK या GitHub कोड में नहीं जाती", "ai_settings")
-    val has = secrets.has("gemini")
-    content.addView(label("AI सेवा: Gemini + NVIDIA Nemotron (मुफ़्त) • Claude बाद में", 14f, GOLD, true))
-    content.addView(label("स्थिति: चाबी " + (if (has) "सेव है ✓" else "नहीं है"), 13f, if (has) GREEN else RED))
-    val keyField = field(if (has) "चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "Gemini चाबी (AIza...) यहाँ चिपकाएँ")
-    keyField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-    content.addView(keyField)
-    content.addView(label("मॉडल (आम तौर पर न बदलें):", 12f, MUTED))
-    val modelField = field("मॉडल")
-    modelField.setText(prefs.getString("ai_model", AiClient.DEFAULT_MODEL))
-    content.addView(modelField)
-    val hasNv = secrets.has("nvidia")
-    content.addView(label("दूसरा AI: NVIDIA Nemotron (मुफ़्त) • Gemini रुके तो यह चलेगा • चाबी " + (if (hasNv) "सेव है ✓" else "नहीं है"), 13f, if (hasNv) GREEN else MUTED))
-    val nvField = field(if (hasNv) "NVIDIA चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "NVIDIA चाबी (nvapi-...) यहाँ चिपकाएँ")
-    nvField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-    content.addView(nvField)
-    content.addView(label("NVIDIA मॉडल (अभी: " + AiClient.nvModel + ") — दबाकर चुनें, फिर 'तीनों से परीक्षण' चलाएँ:", 12f, MUTED))
-    AiClient.NV_CHOICES.forEach { m ->
-        content.addView(action((if (m == AiClient.nvModel) "● " else "○ ") + m.substringAfter('/')) {
-            AiClient.nvModel = m; prefs.edit().putString("nv_model", m).apply(); toast("NVIDIA मॉडल: $m"); renderAiSettings()
-        })
-    }
-    val hasGh = secrets.has("github")
-    content.addView(label("ऐप ख़ुद को बदले (चैट में 'ऐप बदलो: …') • GitHub टोकन " + (if (hasGh) "सेव है ✓" else "नहीं है") + " • 3 रेपो: AppForge-AI, volume-king, tv-app (Contents + Actions पढ़ना/लिखना)", 12f, if (hasGh) GREEN else MUTED))
-    val ghField = field(if (hasGh) "GitHub टोकन सेव है (बदलनी हो तो नया चिपकाएँ)" else "GitHub टोकन (github_pat_...) यहाँ चिपकाएँ")
-    ghField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-    content.addView(ghField)
-    content.addView(check("nv_fallback", "NVIDIA का एक मॉडल फेल हो तो अगले मॉडल पर अपने-आप जाए (रोज़ के सवाल: तेज़ पहले; कोड/कठिन: बड़ा मॉडल पहले)", true).also { cb -> cb.setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("nv_fallback", v).apply(); AiClient.nvFallbackOn = v } })
-    val speedOut = label(if (AiClient.nvSpeed.isEmpty()) "गति-जाँच अभी नहीं हुई — तेज़ लेन का क्रम: " + AiClient.nvFastLane().joinToString(" → ") { it.substringAfter('/') } else "नापी गति: " + AiClient.nvSpeed.entries.sortedBy { it.value }.joinToString(" • ") { it.key.substringAfter('/') + " " + String.format("%.1f", it.value) + " से" }, 12f, MUTED)
-    content.addView(speedOut)
-    content.addView(action("⚡ चारों मॉडल की गति-जाँच") {
-        val nk = secrets.get("nvidia") ?: ""
-        if (nk.isBlank()) { toast("पहले NVIDIA चाबी सेव करें"); return@action }
-        speedOut.text = "चारों से एक साथ पूछ रहा… (अधिकतम 70 सेकंड)"
-        Thread {
-            val runs = try { AiClient.nvidiaBenchmark(nk) } catch (e: Exception) { emptyList() }
-            val j = org.json.JSONObject(); AiClient.nvSpeed.forEach { (k, v) -> j.put(k, v) }
-            prefs.edit().putString("nv_speed", j.toString()).apply()
-            runOnUiThread {
-                speedOut.text = runs.joinToString("\n") { (if (it.answer.error == null) "✓ " else "✗ ") + it.model.substringAfter('/') + " — " + String.format("%.1f", it.sec) + " से" + (if (it.answer.error != null) " (" + it.answer.error.take(50) + ")" else "") } + "\nतेज़ लेन अब: " + AiClient.nvFastLane().joinToString(" → ") { it.substringAfter('/') }
-            }
-        }.start()
-    })
-    content.addView(check("agent_on", "कोड/CI/ऐप के सवाल पर AI ख़ुद फ़ाइलें पढ़े (टूल-रास्ता; टोकन फ़ोन में ही रहता है, AI सिर्फ़ पढ़ा हुआ हिस्सा देखता है)", true))
-    content.addView(label("AI जो ऐप पढ़ सकता है: " + RepoTools.repos().joinToString(" • ") { it.name } + "  — नया ऐप जोड़ने के लिए हर लाइन में: नाम=owner/repo@शाखा", 12f, MUTED))
-    val repoField = field("जोड़े गए ऐप (जैसे: मेरा ऐप=vaishnavi596/my-app@main)")
-    repoField.setText(prefs.getString("extra_repos", "") ?: "")
-    content.addView(repoField)
-    content.addView(action("➕ ऐप-सूची सेव करें") {
-        val txt = repoField.text.toString().trim()
-        val parsed = RepoTools.parseExtra(txt)
-        prefs.edit().putString("extra_repos", txt).apply()
-        RepoTools.extra = parsed
-        toast(parsed.size.toString() + " ऐप जुड़े • AI अब इन्हें भी पढ़ सकता है")
-        renderAiSettings()
-    })
-    val hasCl = secrets.has("claude")
-    content.addView(label("तीसरा AI: Claude (Anthropic) • ऐप वही साफ़ सवाल-पैकेट भेजता है, बस चाबी चाहिए • चाबी " + (if (hasCl) "सेव है ✓" else "नहीं है"), 13f, if (hasCl) GREEN else MUTED))
-    val clField = field(if (hasCl) "Claude चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "Claude चाबी (sk-ant-...) यहाँ चिपकाएँ")
-    clField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-    content.addView(clField)
-    content.addView(check("primary_claude", "Claude चाबी हो तो Claude मुख्य AI (NVIDIA/Gemini बैकअप)", false))
-    content.addView(check("stream_on", "जवाब शब्द-दर-शब्द आता दिखे (NVIDIA)", true))
-    content.addView(check("journal_auto", "ऐप हर काम के बाद जर्नल ख़ुद लिखे (GitHub पर)", true))
-    content.addView(check("primary_nv", "NVIDIA मुख्य AI (Gemini सिर्फ़ बैकअप और आज की ताज़ा जानकारी के लिए)", true))
-    content.addView(check("learn", "ऐप हमारी बातचीत से सीखकर याद बनाए (हर जवाब के बाद छोटा सीखना)", true))
-    content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे; परीक्षण में सीधा रास्ता ही बेहतर निकला)", false))
-    content.addView(check("free_web", "पहले मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)", true))
-    content.addView(check("auto_ai", "कहीं हल न मिले तो अपने-आप AI से पूछें", true))
-    content.addView(check("ai_web", "AI जवाब में Google नेट-सर्च इस्तेमाल करे", true))
-    val save = action("सेव करें", true) {
-        val k = keyField.text.toString().trim()
-        if (k.isNotEmpty()) secrets.put("gemini", k)
-        val nk = nvField.text.toString().trim()
-        if (nk.isNotEmpty()) secrets.put("nvidia", nk)
-        val gk = ghField.text.toString().trim()
-        if (gk.isNotEmpty()) secrets.put("github", gk)
-        val ck = clField.text.toString().trim()
-        if (ck.isNotEmpty()) { secrets.put("claude", ck); AiClient.claudeModelId = "" }
-        prefs.edit().putString("ai_model", modelField.text.toString().trim().ifEmpty { AiClient.DEFAULT_MODEL })
-            .putString("ai_provider", "Gemini").apply()
-        toast(if (secrets.has("gemini")) "सेव हुआ • चाबी ताले में" else "सेव हुआ • चाबी अभी नहीं डाली")
-        renderAiSettings()
-    }
-    val remove = action("चाबी हटाएँ") {
-        secrets.put("gemini", "")
-        toast("चाबी हटा दी")
-        renderAiSettings()
-    }
-    val removeNv = action("NVIDIA चाबी हटाएँ") {
-        secrets.put("nvidia", "")
-        toast("NVIDIA चाबी हटा दी")
-        renderAiSettings()
-    }
-    content.addView(row(save, remove, removeNv))
-    content.addView(label("तीन तरह का परीक्षण: एक ही सवाल A सीधे Nemotron • B हिंदी→अंग्रेज़ी→Nemotron→हिंदी • C Gemini", 12f, MUTED))
-    val testField = field("परीक्षण का सवाल (जैसे: स्टॉप-लॉस क्या होता है?)")
-    content.addView(testField)
-    val testOut = label("", 13f, TEXT)
-    val runTest = action("तीनों से परीक्षण") {
-        val q = testField.text.toString().trim()
-        val gk = secrets.get("gemini") ?: ""
-        val nk2 = secrets.get("nvidia") ?: ""
-        if (q.isEmpty()) { toast("पहले सवाल लिखें"); return@action }
-        if (nk2.isBlank()) { toast("पहले NVIDIA चाबी सेव करें"); return@action }
-        testOut.text = "⏳ तीनों से पूछ रहा हूँ…"
-        val mdl = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
-        Thread {
-            val hist = listOf(ChatTurn("user", q))
-            val t0 = System.currentTimeMillis()
-            val a = AiClient.nvidiaDirect(nk2, hist)
-            val t1 = System.currentTimeMillis()
-            val b = if (gk.isBlank()) AiAnswer("", emptyList(), "Gemini चाबी चाहिए (अनुवाद के लिए)") else AiClient.nvidiaViaEnglish(nk2, gk, mdl, hist)
-            val t2 = System.currentTimeMillis()
-            val c = if (gk.isBlank()) AiAnswer("", emptyList(), "Gemini चाबी नहीं") else AiClient.ask(gk, mdl, hist, false)
-            val t3 = System.currentTimeMillis()
-            fun show(n: String, r: AiAnswer, ms: Long) = n + " (" + (ms / 1000) + " s)\n" + (r.error?.let { "⚠ " + it } ?: r.text.take(900))
-            runOnUiThread {
-                testOut.text = show("A • सीधे Nemotron", a, t1 - t0) + "\n\n" + show("B • अनुवाद वाला रास्ता", b, t2 - t1) + "\n\n" + show("C • Gemini", c, t3 - t2)
-            }
-        }.start()
-    }
-    content.addView(row(runTest))
-    content.addView(testOut)
-    val studio = action("मुफ़्त चाबी (aistudio)") {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
-        } catch (e: Exception) {
-            toast("ब्राउज़र नहीं खुला")
-        }
-    }
-    content.addView(row(studio, action("AI चैट") { renderChat() }, action("← होम") { renderHome() }))
-}
-
 // ---------------- projects / policies / app report ----------------
-internal fun AppCore.renderProjects() {
-    base("प्रोजेक्ट", "प्रोजेक्ट इसी फ़ोन में सेव होते हैं", "projects")
-    content.addView(row(action("+ नया प्रोजेक्ट", true) { addProjectDialog() }, action("← होम") { renderHome() }))
-    projects().sorted().forEach { p ->
-        val on = p == selectedProject()
-        val c = card(if (on) GOLD else null)
-        c.orientation = LinearLayout.HORIZONTAL
-        c.gravity = Gravity.CENTER_VERTICAL
-        val name = label((if (on) "✓ " else "") + p, 15f, if (on) GOLD else TEXT, on)
-        name.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        c.addView(name)
-        if (!on) c.addView(action("चुनें") {
-            prefs.edit().putString("selected_project", p).apply()
-            renderProjects()
-        })
-        content.addView(c)
-    }
-}
-
 internal fun AppCore.addProjectDialog() {
     val f = field("जैसे: मेरा नया Android ऐप")
     val box = LinearLayout(this)
@@ -402,17 +224,6 @@ internal fun AppCore.addProjectDialog() {
         }.show()
 }
 
-internal fun AppCore.renderPolicies() {
-    base("मालिक की नीति", "ये सेटिंग इस फ़ोन पर लागू हैं", "policies")
-    content.addView(check("policy.research", "नेट से जानकारी जुटाने की अनुमति", true))
-    content.addView(check("policy.build", "Build चलाने की अनुमति", true))
-    content.addView(check("policy.test", "Tests चलाने की अनुमति", true))
-    content.addView(check("policy.repo_read", "Repository पढ़ने की अनुमति", true))
-    content.addView(label("हमेशा मालिक की मंज़ूरी ज़रूरी:", 14f, GOLD, true))
-    content.addView(label("• Repository में कोड लिखना / बदलना\n• सर्वर कमांड चलाना\n• Production deploy / release\n• डेटा या फ़ाइलें हटाना", 13f))
-    content.addView(action("← होम") { renderHome() })
-}
-
 internal fun AppCore.appReport(): String = listOf(
     "AppForge AI - Diagnostic Report",
     "App version: $VERSION (dark UI + 4-layer answers)",
@@ -426,48 +237,9 @@ internal fun AppCore.appReport(): String = listOf(
     "No passwords, API keys or tokens are included in this report."
 ).joinToString("\n")
 
-internal fun AppCore.showReport() {
-    base("ऐप रिपोर्ट", "टेक्स्ट दबाकर चुनें, या एक टैप में कॉपी करें", "app_report")
-    content.addView(label(appReport(), 13f))
-    val copy = action("📋 कॉपी करें", true) {
-        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText("AppForge AI report", appReport()))
-        toast("रिपोर्ट कॉपी हो गई")
-    }
-    content.addView(row(copy, action("← होम") { renderHome() }))
-}
-
-internal fun AppCore.renderDoctor() {
-    base("डॉक्टर", "कौन-सा कोड चल रहा है • GitHub से नया कोड • एरर का लॉग", "doctor")
-    val c = card(GOLD)
-    c.addView(label("ऐप " + VERSION + " • खोल v" + shellApi(), 14f, GOLD, true))
-    c.addView(label("चल रहा कोड: " + ShellInfo.source, 13f))
-    c.addView(label("नया कोड देखना: " + (if (ShellInfo.checking.isEmpty()) "अभी नहीं देखा" else ShellInfo.checking), 12f, MUTED))
-    c.addView(label("📝 " + examTileText() + " • 📗 सीखे सुधार " + FixBook.count(prefs) + (if (Guard.pendingText(prefs).isNotEmpty()) " • 🛡 " + Guard.pendingText(prefs) else ""), 12f, MUTED))
-    content.addView(c)
-    val u = card()
-    u.addView(label("AI का इस्तेमाल (मुफ़्त सीमा का हिसाब)", 14f, GOLD, true))
-    u.addView(label(usageLine(0), 12f))
-    u.addView(label(usageLine(1), 12f, MUTED))
-    content.addView(u)
-    content.addView(row(action("🔄 नया कोड अभी देखें", true) {
-        ShellInfo.checkNow?.invoke()
-        toast("देख रहा हूँ… कुछ सेकंड बाद यह पन्ना फिर खोलें")
-    }, action("← होम") { renderHome() }))
-    val lg = ShellInfo.log()
-    val l = card()
-    l.addView(label("एरर / बदलाव का लॉग", 14f, GOLD, true))
-    l.addView(label(if (lg.isEmpty()) "अभी कोई एरर नहीं ✓" else lg.lines().takeLast(25).reversed().joinToString("\n"), 12f, if (lg.isEmpty()) GREEN else TEXT))
-    content.addView(l)
-    content.addView(row(action("लॉग कॉपी करें") {
-        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText("doctor", "AppForge " + VERSION + " • " + ShellInfo.source + "\n" + lg))
-        toast("कॉपी हुआ")
-    }, action("लॉग साफ़ करें") { ShellInfo.clear(); renderDoctor() }))
-}
-
 internal fun AppCore.renderJournal() {
-    base("जर्नल और सारांश", "BOT KING का काम-लॉग (GitHub) पढ़ें • सारांश याद में • अपना नोट जर्नल में लिखें", "journal")
+    base("BOT KING: जर्नल", "BOT KING का काम-लॉग (GitHub) पढ़ें • सारांश याद में • अपना नोट जर्नल में लिखें", "journal")
+    bkTabs("journal")
     val tokenKey = "github"
     val status = label(prefs.getString("jr_status", "") ?: "", 12f, MUTED)
     content.addView(row(action("🔄 लॉग पढ़ें + सारांश", true) {
@@ -497,16 +269,11 @@ internal fun AppCore.renderJournal() {
     }
     content.addView(label("✍ अपना नोट (जर्नल में लिखें)", 14f, GOLD, true))
     val tok = secrets.has(tokenKey)
-    content.addView(label("GitHub चाबी: " + (if (tok) "सेव है ✓" else "नहीं है") + " • सिर्फ़ AppForge-AI रिपॉज़िटरी, Contents: Read and write • जर्नल अलग शाखा 'journal' में जाती है (कोई बिल्ड/सर्वर नहीं)", 12f, if (tok) GREEN else MUTED))
-    val tokField = field(if (tok) "चाबी सेव है (बदलनी हो तो नई चिपकाएँ)" else "GitHub चाबी (github_pat_...) यहाँ चिपकाएँ")
-    tokField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-    content.addView(tokField)
+    content.addView(label("GitHub चाबी: " + (if (tok) "सेव है ✓" else "नहीं है • सेटिंग → चाबियाँ में डालें"), 11f, if (tok) GREEN else RED))
     val note = field("आज का नोट / फ़ैसला", 4)
     content.addView(note)
     val out = label("", 12f, MUTED)
     content.addView(row(action("📝 जर्नल में लिखें", true) {
-        val t = tokField.text.toString().trim()
-        if (t.isNotEmpty()) secrets.put(tokenKey, t)
         val key = secrets.get(tokenKey) ?: ""
         val txt = note.text.toString().trim()
         if (key.isBlank()) { toast("पहले GitHub चाबी सेव करें"); return@action }
@@ -529,5 +296,4 @@ internal fun AppCore.renderJournal() {
         }.start()
     }))
     content.addView(out)
-    if (tok) content.addView(action("GitHub चाबी हटाएँ") { secrets.put(tokenKey, ""); toast("चाबी हटा दी"); renderJournal() })
 }

@@ -33,6 +33,33 @@ object CiStatus {
         } catch (e: Exception) { "" }
     }
 
+
+    /** 2.44.0: one short line for the home screen: is CI green (latest run of each workflow, both repos) and did the test bench pass. Blocking. */
+    @Volatile var dashAt = 0L
+    @Volatile var dashText = ""
+    fun summary(token: String): String {
+        if (dashText.isNotEmpty() && System.currentTimeMillis() - dashAt < 120_000L) return dashText
+        var bad = 0; var running = 0; var bench = ""; var ok = true
+        for ((repo, _) in REPOS) {
+            val (c, t) = get("https://api.github.com/repos/$repo/actions/runs?per_page=12", token)
+            if (c != 200) { ok = false; continue }
+            val runs = JSONObject(t).optJSONArray("workflow_runs") ?: continue
+            val seen = HashSet<String>()
+            for (i in 0 until runs.length()) {
+                val r = runs.getJSONObject(i)
+                val name = r.optString("name")
+                if (!seen.add(name)) continue
+                val st = r.optString("status"); val cc = r.optString("conclusion")
+                if (st != "completed") running++ else if (cc != "success" && cc != "cancelled" && cc != "skipped") bad++
+                if (name.contains("जाँच-बेंच") && bench.isEmpty()) bench = if (st != "completed") "बेंच चल रही" else if (cc == "success") "बेंच हरी" else "बेंच लाल"
+            }
+        }
+        if (!ok && bad == 0 && running == 0) return "CI: पता नहीं (नेट)"
+        val ci = if (bad > 0) "CI: $bad लाल" else if (running > 0) "CI: $running चल रहे" else "CI: हरा"
+        dashText = ci + (if (bench.isNotEmpty()) "  |  $bench" else ""); dashAt = System.currentTimeMillis()
+        return dashText
+    }
+
     /** Blocking; run in a thread. */
     @Volatile private var lastAt = 0L
     @Volatile private var lastText = ""

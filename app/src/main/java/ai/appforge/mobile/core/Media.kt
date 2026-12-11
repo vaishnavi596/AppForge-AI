@@ -90,7 +90,7 @@ internal fun AppCore.loadPicked(data: Intent?) {
                 side *= 0.8f; q = maxOf(40, q - 5)
             }
             pendingImgSmall = if (small.length < 180000) small else ""
-            runOnUiThread { chatInput?.hint = "📎 तस्वीर जुड़ी है — सवाल लिखकर ➤ दबाएँ (खाली छोड़ें तो बस पढ़कर बताऊँगा)"; toast("तस्वीर जुड़ गई") }
+            runOnUiThread { chatInput?.hint = "📎 तस्वीर जुड़ी है — सवाल लिखकर भेजो दबाएँ (खाली छोड़ें तो बस पढ़कर बताऊँगा)"; toast("तस्वीर जुड़ गई") }
         } catch (e: Throwable) { runOnUiThread { toast("तस्वीर पढ़ नहीं सका: " + e.javaClass.simpleName) } }
     }.start()
 }
@@ -436,7 +436,7 @@ internal fun AppCore.loadDoc(data: Intent?): Boolean {
                     }
                 }
                 pendingPdf = pages
-                runOnUiThread { chatInput?.hint = "📄 PDF जुड़ा (" + pages.size + " पन्ने) — सवाल लिखकर ➤ दबाएँ"; toast("PDF जुड़ गया") }
+                runOnUiThread { chatInput?.hint = "📄 PDF जुड़ा (" + pages.size + " पन्ने) — सवाल लिखकर भेजो दबाएँ"; toast("PDF जुड़ गया") }
             } else {
                 val bytes = contentResolver.openInputStream(uri)!!.use { s -> val b = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); var n: Int; var tot = 0; while (s.read(buf).also { n = it } > 0 && tot < DocRead.MAX_BYTES) { b.write(buf, 0, n); tot += n }; b.toByteArray() }
                 var text = String(bytes, Charsets.UTF_8)
@@ -444,7 +444,7 @@ internal fun AppCore.loadDoc(data: Intent?): Boolean {
                 if (bytes.size >= DocRead.MAX_BYTES) text += "\n…(फ़ाइल 300 KB से बड़ी: आगे का हिस्सा नहीं पढ़ा)"
                 if (DocRead.isCsv(mime, name)) { val sm = DocRead.csvSummary(text); if (sm.isNotEmpty()) text = sm + "\n\n" + text }
                 pendingDoc = Pair(name, text)
-                runOnUiThread { chatInput?.hint = "📎 " + name + " जुड़ी (" + text.length + " अक्षर) — सवाल लिखकर ➤ दबाएँ"; toast("फ़ाइल जुड़ गई") }
+                runOnUiThread { chatInput?.hint = "📎 " + name + " जुड़ी (" + text.length + " अक्षर) — सवाल लिखकर भेजो दबाएँ"; toast("फ़ाइल जुड़ गई") }
             }
         } catch (e: Throwable) { runOnUiThread { toast("फ़ाइल पढ़ नहीं सका: " + (e.message ?: e.javaClass.simpleName).take(60)) } }
     }.start()
@@ -490,18 +490,18 @@ internal fun AppCore.handleShare(i: Intent) {
         val data = Intent().setDataAndType(uri, i.type)
         if (!loadDoc(data)) loadPicked(data)
         if (text.isNotEmpty()) chatInput?.setText(text)
-        toast("शेयर की गई फ़ाइल जुड़ रही है — सवाल लिखकर ➤ दबाएँ")
+        toast("शेयर की गई फ़ाइल जुड़ रही है — सवाल लिखकर भेजो दबाएँ")
         return
     }
     if (text.isEmpty()) return
     val full = (if (subject.isNotEmpty() && !text.startsWith(subject)) subject + "\n\n" else "") + text
     if (full.length > 1500) {   // long forwarded text: attached like a file, so the box stays usable for the question
         pendingDoc = Pair("शेयर किया पाठ", full)
-        chatInput?.hint = "📎 शेयर किया पाठ जुड़ा (" + full.length + " अक्षर) — सवाल लिखकर ➤ दबाएँ (ख़ाली छोड़ें तो सार बताऊँगा)"
+        chatInput?.hint = "📎 शेयर किया पाठ जुड़ा (" + full.length + " अक्षर) — सवाल लिखकर भेजो दबाएँ (ख़ाली छोड़ें तो सार बताऊँगा)"
         toast("शेयर किया पाठ जुड़ गया")
     } else {
         chatInput?.setText(full)
         chatInput?.setSelection(full.length)
-        toast("शेयर किया पाठ लिख दिया — चाहें तो सवाल जोड़कर ➤ दबाएँ")
+        toast("शेयर किया पाठ लिख दिया — चाहें तो सवाल जोड़कर भेजो दबाएँ")
     }
 }

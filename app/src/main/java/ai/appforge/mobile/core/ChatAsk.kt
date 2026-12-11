@@ -131,7 +131,7 @@ internal fun AppCore.send() {
     }
     // 3. free web look-up, then 4. AI. 2.41.0: no web look-up for code / BOT KING / long / multi-part questions (it only cost time there)
     val noWeb = brainPlan != null || text.length > 600 || Brain.kind(text) == Brain.CODE || Brain.kind(text) == Brain.BOTKING
-    if (noWeb && prefs.getBoolean("auto_ai", true)) { askAi(text); return }
+    if (noWeb && autoAiOn()) { askAi(text); return }
     busy = true
     startWork(text)
     stage("मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)")
@@ -144,7 +144,7 @@ internal fun AppCore.send() {
                 usedSource = "नेट: " + hit.title.take(30); finishWork(true)
                 val src = if (hit.url.isNotEmpty()) "\n\nस्रोत: " + hit.title + " — " + hit.url else ""
                 add(Msg("model", hit.text + src, "web", text))
-            } else if (prefs.getBoolean("auto_ai", true)) {
+            } else if (autoAiOn()) {
                 askAi(text)
             } else {
                 finishWork(false)
@@ -158,7 +158,7 @@ internal fun AppCore.send() {
 internal fun AppCore.askAll(question: String) {
     if (busy) return
     val nvKey = secrets.get("nvidia") ?: ""
-    if (nvKey.isBlank()) { add(Msg("model", "'चारों से' के लिए ⚙ AI सेटिंग में NVIDIA चाबी चाहिए।", "info")); return }
+    if (nvKey.isBlank()) { add(Msg("model", "'चारों से' के लिए सेटिंग → चाबियाँ में NVIDIA चाबी चाहिए।", "info")); return }
     busy = true
     startWork(question)
     val myGen = ++gen
@@ -231,11 +231,12 @@ internal fun AppCore.askAi(rawQuestion: String) {
     val question = fixLang(rawQuestion)
     val allPre = Cmd.askAllPrefix(question)   // 2.42.0: "चारों से", "charon se", "ask all:"
     if (allPre > 0) { askAll(question.substring(allPre)); return }
+    if (prefs.getString("ai_mode", "auto") == "all" && (secrets.get("nvidia") ?: "").isNotBlank()) { askAll(question); return }   // 2.44.0: chat set to "चारों से"
     val langFixed = question != rawQuestion
     val key = secrets.get("gemini") ?: ""
     val nvKey = secrets.get("nvidia") ?: ""
     if (key.isBlank() && nvKey.isBlank()) {
-        add(Msg("model", "AI के लिए पहले ⚙ AI सेटिंग में Gemini या NVIDIA चाबी सेव करें।", "info"))
+        add(Msg("model", "AI के लिए पहले सेटिंग → चाबियाँ में Gemini या NVIDIA चाबी सेव करें।", "info"))
         return
     }
     busy = true
@@ -346,7 +347,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
             }
             AiClient.nvNote = { m -> runOnUiThread { stage(m) } }
             if (prefs.getBoolean("stream_on", true)) AiClient.nvStream = { sofar -> runOnUiThread { if (myGen == gen) stage("✍ " + sofar.replace("\n", " ").takeLast(150)) } }
-            val r = try { if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, packed()) else AiClient.nvidiaDirect(nvKey, packed(), fastOk) } finally { AiClient.nvNote = null; AiClient.nvStream = null }
+            val r = try { AiClient.nvidiaDirect(nvKey, packed(), fastOk) } finally { AiClient.nvNote = null; AiClient.nvStream = null }
             bump(if (r.error == null) "nv_ok" else "nv_err")
             if (r.error == null) usedSource = "NVIDIA " + (AiClient.nvUsed.ifBlank { AiClient.nvModel }).substringAfter('/')
             return r
@@ -458,3 +459,6 @@ internal fun AppCore.askAi(rawQuestion: String) {
         }
     }.start()
 }
+
+/** 2.44.0: the chat's AI choice "सिर्फ़ ऐप" stops the automatic AI step (the answer keeps its "AI से पूछें" button). */
+internal fun AppCore.autoAiOn(): Boolean = prefs.getBoolean("auto_ai", true) && prefs.getString("ai_mode", "auto") != "app"
