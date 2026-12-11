@@ -33,10 +33,9 @@ class ToolsTest {
     }
 
     @Test fun claudeMessagesAlternate() {
-        val m = AiClient.claudeMessages(listOf(ChatTurn("model", "x"), ChatTurn("user", "a"), ChatTurn("user", "b"), ChatTurn("model", "c"), ChatTurn("user", "d")))
-        assertEquals(3, m.length())
-        assertEquals("user", m.getJSONObject(0).getString("role"))
-        assertTrue(m.getJSONObject(0).getString("content").contains("b"))
+        val m = AiClient.claudeTurns(listOf(ChatTurn("model", "x"), ChatTurn("user", "a"), ChatTurn("user", "b"), ChatTurn("model", "c"), ChatTurn("user", "d")))
+        assertEquals(listOf("user", "assistant", "user"), m.map { it.first })
+        assertTrue(m[0].second.contains("b"))
     }
 
     @Test fun calcToolForTheAi() {

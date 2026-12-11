@@ -242,18 +242,21 @@ object AiClient {
         return claudeModelId
     }
 
-    /** Turns -> Anthropic messages: same-role turns are joined, the first is always the user's. */
-    fun claudeMessages(history: List<ChatTurn>): JSONArray {
-        val out = JSONArray()
-        var role = ""; val sb = StringBuilder()
-        fun flush() { if (sb.isNotBlank()) out.put(JSONObject().put("role", role).put("content", sb.toString().trim())); sb.setLength(0) }
+    /** Turns -> Anthropic messages: same-role turns are joined, the first is always the user's (pure, tested). */
+    fun claudeTurns(history: List<ChatTurn>): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
         for (t in history) {
             val r = if (t.role == "user") "user" else "assistant"
-            if (r != role) { flush(); role = r }
-            if (out.length() == 0 && sb.isEmpty() && r == "assistant") continue
-            sb.append(t.text).append("\n\n")
+            if (out.isEmpty() && r == "assistant") continue
+            if (out.isNotEmpty() && out.last().first == r) out[out.size - 1] = Pair(r, out.last().second + "\n\n" + t.text)
+            else out.add(Pair(r, t.text))
         }
-        flush()
+        return out.filter { it.second.isNotBlank() }
+    }
+
+    fun claudeMessages(history: List<ChatTurn>): JSONArray {
+        val out = JSONArray()
+        claudeTurns(history).forEach { out.put(JSONObject().put("role", it.first).put("content", it.second)) }
         return out
     }
 
