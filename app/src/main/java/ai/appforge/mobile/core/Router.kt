@@ -10,7 +10,7 @@ import java.time.LocalDate
 object Router {
     data class Route(val path: String, val answer: String? = null, val plan: Brain.Plan? = null)
 
-    /** The app's own solvers that need no phone (memory is added on the phone). */
+    /** ऐप के अपने सॉल्वर जिनमें फ़ोन की ज़रूरत नहीं (मेमोरी फ़ोन पर जुड़ती है)। */
     fun solvers(today: LocalDate): List<Pair<String, (String) -> String?>> = listOf(
         "कैलकुलेटर" to { t: String -> Calc.answer(t, today) },
         "हल-किताब" to { t: String -> Playbook.answer(t)?.let { it.first + "\n" + it.second } },
