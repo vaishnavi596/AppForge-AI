@@ -109,6 +109,7 @@ private fun AppCore.keyDialog(k: String, name: String, hint: String) {
 }
 
 private fun AppCore.setAi() {
+    phoneAiSection()   // 2.46.0
     content.addView(label("मुख्य AI (बाक़ी बैकअप रहेंगे):", 13f, GOLD, true))
     val main = mainAiName()
     content.addView(row(
@@ -193,6 +194,7 @@ private fun AppCore.setHealth() {
         }.start()
     }))
     content.addView(speedOut)
+    phoneAiCheckRow()   // 2.46.0
     val lg = ShellInfo.log()
     val l = card()
     l.addView(label("एरर / बदलाव का लॉग", 13f, GOLD, true))

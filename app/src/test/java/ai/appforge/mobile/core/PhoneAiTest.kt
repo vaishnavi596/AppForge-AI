@@ -1,0 +1,26 @@
+package ai.appforge.mobile.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PhoneAiTest {
+    @Test fun parsesTheToolName() {
+        assertEquals("clock", PhoneAi.parseRoute("clock"))
+        assertEquals("github", PhoneAi.parseRoute("  GitHub\n"))
+        assertEquals("list", PhoneAi.parseRoute("Tool: list (numbered)"))
+        assertEquals("none", PhoneAi.parseRoute("मुझे नहीं पता"))
+        assertEquals("phone", PhoneAi.parseRoute("phone, maybe clock"))
+        assertEquals("file", PhoneAi.parseRoute("Message(contents=[Text(text=file)])"))
+    }
+
+    @Test fun promptAndChecks() {
+        val p = PhoneAi.routePrompt("अभी कितने बजे हैं?")
+        PhoneAi.TOOLS.forEach { assertTrue(it, p.contains(it)) }
+        assertTrue(p.endsWith("अभी कितने बजे हैं?"))
+        assertEquals(10, PhoneAi.CHECKS.size)
+        assertTrue(PhoneAi.CHECKS.all { it.second in PhoneAi.TOOLS })
+        assertEquals(PhoneAi.TOOLS.toSet(), PhoneAi.CHECKS.map { it.second }.toSet())
+        assertTrue(PhoneAi.answerPrompt("x").contains("पक्का नहीं"))
+    }
+}

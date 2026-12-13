@@ -81,7 +81,13 @@ class ChatHarnessTest {
             val jobs = packets.take(15).map { (r, pk, _) ->
                 pool.submit<String> {
                     val t0 = System.nanoTime()
-                    val a = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                    var a = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                    val reqs = if (a.error == null) Toolbox.requests(a.text) else emptyList()
+                    if (reqs.isNotEmpty()) {   // 2.46.0: like the app, run the tool round (here the tools find nothing) and score the answer after it
+                        val res = reqs.joinToString("\n\n") { "[टूल " + it.first + "]\nइस जाँच में इससे जुड़ा कुछ नहीं मिला।" }
+                        val a2 = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk), ChatTurn("model", a.text), ChatTurn("user", "ऐप ने आपके माँगे टूल चलाए। नतीजे:\n" + res + "\n\nअब इन्हीं नतीजों से मालिक के सवाल का पूरा जवाब दें। TOOL: दोबारा न लिखें।"))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                        if (a2.error == null && a2.text.isNotBlank()) a = a2
+                    }
                     val sec = (System.nanoTime() - t0) / 1_000_000_000
                     if (a.error != null || a.text.isBlank()) return@submit "✗ " + r.c.q.lines().first().take(60) + " — ग़लती: " + (a.error ?: "ख़ाली") + " (" + sec + "s)"
                     val miss = Brain.missingParts(a.text, r.plan!!)
@@ -105,11 +111,12 @@ class ChatHarnessTest {
             // 2.45.0: does the AI ask for the right tool when it cannot know the answer itself?
             for ((q, want) in listOf("पिछली बार आपने जो सुधारों की सूची दी थी, उसका तीसरा सुधार क्या था?" to "list",
                                      "मेरी जुड़ी हुई फ़ाइल notes.txt में गोदाम का किराया कितना लिखा है?" to "file")) {
+                val okNames = if (want == "list") setOf("list", "memory") else setOf(want)   // 2.46.0: memory also gives the saved lists
                 val pk = Brain.packet(Brain.plan(q, emptyList()), emptyList(), "")
                 val t1 = System.nanoTime()
                 val a = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
                 val got = Toolbox.requests(a.text).map { it.first }
-                val ok = a.error == null && want in got
+                val ok = a.error == null && got.any { it in okNames }
                 liveDone++; if (ok) liveGood++
                 live.add((if (ok) "✓ " else "✗ ") + "टूल चुनना: " + q.take(50) + " — चाहिए " + want + ", AI ने माँगा: " + (got.joinToString(",").ifBlank { "कोई नहीं" }) +
                     ", " + (System.nanoTime() - t1) / 1_000_000_000 + "s" + (if (a.error != null) ", ग़लती: " + a.error else "") + "\n   ↳ " + a.text.replace("\n", " ").take(160))

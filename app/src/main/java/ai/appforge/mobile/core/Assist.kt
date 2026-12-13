@@ -56,7 +56,8 @@ internal fun AppCore.toolRun(name: String, arg: String): String = try {
         "clock" -> Toolbox.clock(LocalDateTime.now())
         "phone" -> Toolbox.phoneText(phoneFacts())
         "list" -> Lists.resolveText(arg, savedLists()) ?: Lists.summary(savedLists())
-        "memory" -> notebook.relevant(arg.ifBlank { "याद" }, 4).joinToString("\n\n") { "सवाल: " + it.q.take(200) + "\nजवाब: " + it.a.take(700) }.ifBlank { "याद में इससे जुड़ा कुछ नहीं मिला।" }
+        "memory" -> (notebook.relevant(arg.ifBlank { "याद" }, 4).joinToString("\n\n") { "सवाल: " + it.q.take(200) + "\nजवाब: " + it.a.take(700) }.ifBlank { "याद में इससे जुड़ा कुछ नहीं मिला।" } +
+            savedLists().let { l -> if (l.isEmpty()) "" else "\n\nसहेजी सूचियाँ:\n" + (Lists.resolveText(arg, l) ?: Lists.summary(l)) })   // 2.46.0: lists are memory too
         "file" -> lastDoc()?.let { Toolbox.fileSearch(it.first, it.second, arg, it.third) } ?: "अभी कोई फ़ाइल जुड़ी नहीं है।"
         "workflow" -> Toolbox.workflowText(arg)
         else -> "ऐसा टूल नहीं: $name"

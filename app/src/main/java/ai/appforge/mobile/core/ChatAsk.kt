@@ -292,7 +292,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
     val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
     var codeRead = false
     val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
-    val ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल|एरर|\\berror\\b|फेल|\\bfail|बिल्ड|\\bbuild\\b|ऐप बदलो|सुधार|कमी|दिक्कत", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    var ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल|एरर|\\berror\\b|फेल|\\bfail|बिल्ड|\\bbuild\\b|ऐप बदलो|सुधार|कमी|दिक्कत", RegexOption.IGNORE_CASE).containsMatchIn(question)
     val memQ = Regex("मेमोरी|याद|नोटबुक|बैकअप|memory", RegexOption.IGNORE_CASE).containsMatchIn(question)
     if (memQ) history.add(history.size - 1, ChatTurn("user", "ऐप की अपनी याद (असली, अभी की): नोटबुक में ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी GitHub रेपो ${MemorySync.REPO} में होता है" + (if (review.lastList().isNotEmpty()) " • ऐप की ताज़ा सुधार-सूची:\n" + review.lastList() else "") + "\nइसी के आधार पर जवाब दो; यह मत कहना कि याद/मेमोरी नहीं है।"))
     stage("स्रोत पढ़ रहा (याद / GitHub / कोड)")
@@ -300,6 +300,22 @@ internal fun AppCore.askAi(rawQuestion: String) {
     val clKey = secrets.get("claude") ?: ""
     val clPrimary = clKey.isNotBlank() && prefs.getBoolean("primary_claude", false)
     Thread {
+        try {   // 2.46.0: the phone's own small AI first picks the right tool / source; the app runs it and adds the result
+            if (phoneAiReady()) {
+                stage("📱 फ़ोन का AI सवाल समझ रहा")
+                val pr = phoneRoute(question)
+                if (pr != null) {
+                    stage("📱 फ़ोन के AI ने चुना: " + PhoneAi.hindi(pr.first) + " (" + String.format("%.1f", pr.second / 1000.0) + " से)")
+                    when (pr.first) {
+                        "clock", "phone", "list", "memory", "file" -> {
+                            val r = toolRun(pr.first, question)
+                            synchronized(history) { history.add(history.size - 1, ChatTurn("user", "फ़ोन के AI ने इस सवाल के लिए टूल '" + pr.first + "' चुना; ऐप ने उसे चलाया। नतीजा (ज़रूरी लगे तो काम में लें):\n" + r.take(3000))) }
+                        }
+                        "github" -> if (!ciQ && !codeQ && !tvQ) ciQ = true
+                    }
+                }
+            }
+        } catch (e: Throwable) { }
         if (question.length > LongRead.LONG && nvKey.isNotBlank()) {   // 2.41.0: long text in pieces, nothing cut silently
             try {
                 val ask = LongRead.ask(question)
@@ -470,6 +486,16 @@ internal fun AppCore.askAi(rawQuestion: String) {
                     ShellInfo.note("सीखना: " + e.javaClass.simpleName)
                 }
             }.start()
+        }
+        if (ans.error != null) {   // 2.46.0: no online AI answered -> a short answer from the phone's own AI, clearly marked
+            val why = ans.error ?: ""
+            try {
+                if (phoneAiReady()) {
+                    stage("📱 ऑनलाइन AI नहीं मिला — फ़ोन का AI छोटा जवाब दे रहा")
+                    val t = phoneAnswer(question)
+                    if (t != null) { ans = AiAnswer("📱 फ़ोन के AI का छोटा जवाब (बिना नेट, जाँचा हुआ नहीं):\n\n" + t.trim() + "\n\n(ऑनलाइन AI नहीं मिला: " + why.take(80) + ")", emptyList()); usedSource = "फ़ोन का AI" }
+                }
+            } catch (e: Throwable) { }
         }
         runOnUiThread {
             if (myGen != gen) return@runOnUiThread   // a newer 'फिर कोशिश' run owns the screen now
