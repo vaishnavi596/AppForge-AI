@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.44.2"
+        const val VERSION = "2.45.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -69,6 +69,8 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     @Volatile internal var pendingDoc: Pair<String, String>? = null
     @Volatile internal var pendingPdf: List<String>? = null
     @Volatile internal var pendingWf: Pair<String, String>? = null
+    @Volatile internal var pendingWork: Pair<String, String>? = null   // 2.45.0: (APP|BK|TV, request) waiting for the owner's yes
+    @Volatile internal var pendingMeta = ""   // 2.45.0: file / photo details that go with the next question
     @Volatile internal var journalCache: Pair<Long, String>? = null
     data class Msg(val role: String, val text: String, val src: String = "", val q: String = "")
 

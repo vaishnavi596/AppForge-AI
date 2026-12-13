@@ -33,4 +33,16 @@ object DocRead {
         }
         return sb.toString().trim()
     }
+
+    /** 2.45.0: what the app knows about a file besides its text (name, type, size, date, photo details). */
+    fun metaText(m: Map<String, String>): String {
+        val size = m["size"]?.toLongOrNull()
+        val rows = listOf(
+            "नाम" to m["name"], "प्रकार" to m["mime"],
+            "साइज़" to size?.let { if (it >= 1_048_576) String.format(java.util.Locale.US, "%.1f MB", it / 1_048_576.0) else if (it >= 1024) (it / 1024).toString() + " KB" else "$it बाइट" },
+            "बदली गई" to m["modified"], "फ़ोटो खींची गई" to m["taken"], "कैमरा/फ़ोन" to m["camera"], "आकार (पिक्सेल)" to m["pixels"],
+            "जगह (GPS)" to m["gps"], "पन्ने" to m["pages"])
+            .filter { !it.second.isNullOrBlank() }
+        return if (rows.isEmpty()) "" else "📋 फ़ाइल की जानकारी: " + rows.joinToString(" • ") { it.first + ": " + it.second }
+    }
 }

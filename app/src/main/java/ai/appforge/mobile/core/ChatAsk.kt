@@ -54,8 +54,10 @@ internal fun AppCore.send() {
     if (doc != null) {   // 2.41.0: a text / code / CSV file is attached: its text goes with the question (long files are read in pieces)
         pendingDoc = null
         input.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
+        val meta = pendingMeta; pendingMeta = ""
+        keepLastDoc(doc.first, doc.second, meta)   // 2.45.0: later questions can still search this file (tool "file")
         add(Msg("user", "📎 " + doc.first + (if (text.isNotEmpty()) "\n" + text else "")))
-        askAi((text.ifBlank { "इस फ़ाइल को पढ़कर बताइए: यह क्या है, मुख्य बातें, आँकड़े, और कोई ग़लती या ज़रूरी काम" }) + "\n\n[फ़ाइल: " + doc.first + "]\n" + doc.second)
+        askAi((text.ifBlank { "इस फ़ाइल को पढ़कर बताइए: यह क्या है, मुख्य बातें, आँकड़े, और कोई ग़लती या ज़रूरी काम" }) + "\n\n[फ़ाइल: " + doc.first + "]\n" + (if (meta.isNotBlank()) meta + "\n\n" else "") + doc.second)
         return
     }
     val pdf = pendingPdf
@@ -65,7 +67,8 @@ internal fun AppCore.send() {
         pendingImg = null
         input.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
         add(Msg("user", "🖼 (तस्वीर जुड़ी) " + text))
-        runImageJob(text, img)
+        val meta = pendingMeta; pendingMeta = ""
+        runImageJob(if (meta.isNotBlank()) (text.ifBlank { "इस तस्वीर में क्या है?" }) + "\n\n" + meta else text, img)   // 2.45.0: photo details go with it
         return
     }
     add(Msg("user", text))
@@ -105,6 +108,28 @@ internal fun AppCore.send() {
             if (selfCmd == "apply" && !r.startsWith("⚠")) journalNote("अपना बदलाव लगाया: " + r.lines().firstOrNull().orEmpty().take(160))
             runOnUiThread { busy = false; add(Msg("model", r, "info")) }
         }.start()
+        return
+    }
+    // 0b. 2.45.0: a change asked in plain words ("5 नंबर वाला सुधार लगा दो") -> one line of what will change, then the owner's yes
+    val work = pendingWork
+    if (work != null) {
+        pendingWork = null
+        if (Cmd.yes(t0)) {
+            val tgt = when (work.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
+            runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", work.second, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
+            return
+        }
+    }
+    val wa = Cmd.workAsk(text)
+    if (wa != null) {
+        if (ghTok.isBlank()) { add(Msg("model", "यह बदलाव करने के लिए GitHub चाबी चाहिए: सेटिंग → चाबियाँ → GitHub।", "info")); return }
+        val ref = Lists.resolve(text, savedLists())
+        val req = if (ref != null) ref.first.items[ref.second - 1] + "\n(मालिक के शब्द: " + text.trim() + "; सूची: " + ref.first.title + ")" else wa.second
+        if (Lists.ref(text) != null && ref == null) { add(Msg("model", "आपने " + Lists.ref(text) + " नंबर कहा, पर ऐप में इतनी लंबी कोई सहेजी सूची नहीं मिली। वह सुधार अपने शब्दों में लिख दें।", "info")); return }
+        val tname = when (wa.first) { "BK" -> SelfEdit.BK.key; "TV" -> SelfEdit.TV.key; else -> SelfEdit.APP.key }
+        pendingWork = wa.first to req
+        add(Msg("model", "🛠 यह काम लगता है। मैं " + tname + " में यह बदलाव बनाऊँगा:\n" + req.lines().first().take(400) +
+            "\n\nबदलाव अलग शाखा में बनेगा, CI जाँचेगी, और आपके 'लगाओ' पर ही जुड़ेगा। शुरू करने के लिए 'हाँ' लिखें (कोई और बात लिखेंगे तो यह रद्द)।", "info"))
         return
     }
     // 1. own rules: a pasted BOT KING report, or a known question
@@ -246,7 +271,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
     chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
     val model = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
     val web = prefs.getBoolean("ai_web", true)
-    val history = chat.filter { it.role == "user" || it.src == "ai" }
+    val history = chat.filter { it.role == "user" || it.src in setOf("ai", "rules", "memory", "calc", "web", "img", "cam") || (it.role == "model" && it.text.length < 6000 && Lists.extract(it.text) != null) }   // 2.45.0: the app's own answers too
         .map { ChatTurn(if (it.role == "user") "user" else "model", it.text) }.toMutableList()
     if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
     val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
@@ -255,6 +280,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
         val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
         if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
     }
+    try { Lists.resolveText(question, savedLists())?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.45.0
     val learnOn = prefs.getBoolean("learn", true)
     if (learnOn) {   // 2.2: what the app learned earlier goes with the question
         val mem = notebook.relevant(question, 4)

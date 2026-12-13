@@ -102,6 +102,18 @@ class ChatHarnessTest {
             }
             jobs.forEach { live.add(try { it.get(240, TimeUnit.SECONDS) } catch (e: Exception) { "✗ समय पूरा (240s)" }) }
             pool.shutdownNow()
+            // 2.45.0: does the AI ask for the right tool when it cannot know the answer itself?
+            for ((q, want) in listOf("पिछली बार आपने जो सुधारों की सूची दी थी, उसका तीसरा सुधार क्या था?" to "list",
+                                     "मेरी जुड़ी हुई फ़ाइल notes.txt में गोदाम का किराया कितना लिखा है?" to "file")) {
+                val pk = Brain.packet(Brain.plan(q, emptyList()), emptyList(), "")
+                val t1 = System.nanoTime()
+                val a = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                val got = Toolbox.requests(a.text).map { it.first }
+                val ok = a.error == null && want in got
+                liveDone++; if (ok) liveGood++
+                live.add((if (ok) "✓ " else "✗ ") + "टूल चुनना: " + q.take(50) + " — चाहिए " + want + ", AI ने माँगा: " + (got.joinToString(",").ifBlank { "कोई नहीं" }) +
+                    ", " + (System.nanoTime() - t1) / 1_000_000_000 + "s" + (if (a.error != null) ", ग़लती: " + a.error else "") + "\n   ↳ " + a.text.replace("\n", " ").take(160))
+            }
             // a bill photo read by the AI
             val b64 = javaClass.classLoader!!.getResource("harness/receipt.jpg.b64")!!.readText().trim()
             val prompt = "इस बिल में दुकान का नाम और कुल रकम (TOTAL) क्या है? छोटा जवाब।"

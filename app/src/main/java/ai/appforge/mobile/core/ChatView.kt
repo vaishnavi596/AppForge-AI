@@ -336,6 +336,7 @@ internal fun AppCore.renderChat() {
 
 internal fun AppCore.add(m: Msg) {
     chat.add(m)
+    if (m.role == "model") rememberList(m.text)   // 2.45.0: a numbered list is kept whole for "N नंबर" later
     saveChat()
     val v = bubble(m)
     if (m.role == "user") lastUserView = v

@@ -74,7 +74,7 @@ object Brain {
             plan.solved.forEach { sb.append("• हिस्सा ").append(it.n).append(" [").append(it.source).append("]: ").append(it.answer!!.take(900)).append("\n") }
             sb.append("\n")
         }
-        if (oldTalk.isNotBlank()) sb.append("पहले की बात का सार:\n").append(oldTalk.take(2500)).append("\n\n")
+        if (oldTalk.isNotBlank()) sb.append("पहले की बात का सार:\n").append(oldTalk.take(4500)).append("\n\n")
         val room = budget - sb.length - 1800
         if (evidence.isNotEmpty() && room > 500) {
             sb.append("सबूत (ऐप ने अभी पढ़ा):\n")
@@ -88,6 +88,7 @@ object Brain {
         sb.append("\nक्या जाँचना है:\n")
         (CHECKS[plan.kind] ?: emptyList()).forEach { sb.append("• ").append(it).append("\n") }
         sb.append("• मालिक को कोई कमांड बतानी हो तो सिर्फ़ ऐप की असली कमांड: ").append(COMMANDS).append("। कोई नई कमांड न गढ़ें\n")
+        sb.append("• ").append(Toolbox.GUIDE).append("\n")
         sb.append("• हिसाब ख़ुद अंदाज़े से न करें: लंबा हिसाब हो तो ```js कोड-ब्लॉक दें जो console.log से नतीजा छापे; ऐप उसे फ़ोन पर चलाकर असली नतीजा जोड़ेगा\n")
         sb.append("\nजवाब का ढाँचा: हर हिस्से का जवाब उसी नंबर से (1., 2., …) शुरू करें; हर हिस्से के अंत में एक शब्द: पक्का / अंदाज़ा / नहीं पता। सरल हिंदी, छोटा। सूत्र सादे अक्षरों में लिखें (LaTeX जैसे \\frac या \\[ \\] नहीं, फ़ोन पर नहीं दिखते)।")
         return sb.toString()
@@ -97,7 +98,11 @@ object Brain {
     fun oldTalk(turns: List<ChatTurn>, keep: Int = 4): Pair<String, List<ChatTurn>> {
         if (turns.size <= keep) return Pair("", turns)
         val old = turns.dropLast(keep).takeLast(16)
-        val s = old.joinToString("\n") { (if (it.role == "user") "मालिक: " else "AI: ") + it.text.lines().firstOrNull { l -> l.isNotBlank() }.orEmpty().take(140) }
+        val s = old.joinToString("\n") { t ->   // 2.45.0: a numbered list keeps all its items, so "5 नंबर" still means something later
+            val head = (if (t.role == "user") "मालिक: " else "AI: ") + t.text.lines().firstOrNull { l -> l.isNotBlank() }.orEmpty().take(200)
+            val l = Lists.extract(t.text)
+            if (l == null) head else head + "\n" + l.items.take(12).mapIndexed { i, it -> "   " + (i + 1) + ". " + it.take(120) }.joinToString("\n")
+        }
         return Pair(s, turns.takeLast(keep).map { ChatTurn(it.role, if (it.text.length > 1500) it.text.take(1500) + " …" else it.text) })
     }
 

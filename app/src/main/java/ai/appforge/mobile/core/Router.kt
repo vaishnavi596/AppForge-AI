@@ -1,6 +1,8 @@
 package ai.appforge.mobile.core
 
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 
 /**
  * 2.42.0: which way a chat message goes, in the same order as send(): a command, the app's own
@@ -13,11 +15,12 @@ object Router {
     /** The app's own solvers that need no phone (memory is added on the phone). */
     fun solvers(today: LocalDate): List<Pair<String, (String) -> String?>> = listOf(
         "कैलकुलेटर" to { t: String -> Calc.answer(t, today) },
+        "घड़ी" to { t: String -> Toolbox.clockAnswer(t, today.atTime(LocalTime.now())) },
         "हल-किताब" to { t: String -> Playbook.answer(t)?.let { it.first + "\n" + it.second } },
         "ज्ञान-पन्ना" to { t: String -> Knowledge.direct(t)?.let { it.first + "\n" + it.second } })
 
-    /** path: draw, command:ci, command:help, command:wf-list/run/rerun, command:self, report, calc, plan-local, rules, knowledge, model, longread. */
-    fun route(text: String, today: LocalDate, extra: List<Pair<String, (String) -> String?>> = emptyList()): Route {
+    /** path: draw, command:ci, command:help, command:wf-list/run/rerun, command:self, command:work, clock, report, calc, plan-local, rules, knowledge, model, longread. */
+    fun route(text: String, today: LocalDate, extra: List<Pair<String, (String) -> String?>> = emptyList(), now: LocalDateTime = today.atTime(LocalTime.NOON)): Route {
         val wf = Cmd.wf(text)
         if (wf == null && Cmd.drawAsk(text)) return Route("draw")
         val t0 = text.trim('।', '.', ' ', '?')
@@ -25,7 +28,9 @@ object Router {
         if (Cmd.helpPack(t0)) return Route("command:help")
         if (wf != null) return Route("command:wf-$wf")
         if (Cmd.selfEdit(text) != null) return Route("command:self")
+        if (Cmd.workAsk(text) != null) return Route("command:work")   // 2.45.0: plain-words change request, starts on the owner's yes
         if (Playbook.isBotKingReport(text)) return Route("report")
+        if (Brain.split(text).size < 2) Toolbox.clockAnswer(text, now)?.let { return Route("clock", it) }   // 2.45.0: the phone clock, not the AI
         if (Brain.split(text).size < 2) Calc.answer(text, today)?.let { return Route("calc", it) }
         val all = solvers(today) + extra
         if (text.length <= LongRead.LONG) {

@@ -93,6 +93,27 @@ object Cmd {
         return kind to body
     }
 
+    // 2.45.0: a work request in plain words ("5 नंबर वाला सुधार लगा दो", "ऐप में डार्क मोड जोड़ दो") -------------------
+    private const val DO = "(?:लगाओ|लगा दो|लगा दे|लगा दें|लगा दीजिए|लगाइए|लगा देना|सुधारो|सुधार दो|सुधार दे|सुधार दें|सुधार दीजिए|ठीक करो|ठीक कर दो|ठीक कर दे|ठीक कर दें|जोड़ो|जोड़ दो|जोड़ दे|जोड़ दें|जोडो|जोड दो|बना दो|बना दे|बना दें|हटाओ|हटा दो|हटा दे|बदल दो|बदल दे|बदल दें|कर दो|कर दे|कर दें|lagao|laga do|laga de|sudharo|sudhar do|sudhar de|thik karo|theek karo|thik kar do|theek kar do|jodo|jod do|jod de|bana do|bana de|hatao|hata do|badal do|kar do|kar de|implement|add it|apply it)"
+    private const val THING = "(?:ऐप|एप|app|4g|बॉट|बोट|bot|किंग|king|टीवी|\\btv\\b|सुधार|sudhar|फ़ीचर|फीचर|feature|बटन|button|पेज|page|स्क्रीन|screen|टाइल|tile|सेटिंग|setting|मेनू|menu|डैशबोर्ड|dashboard|चैट|chat|कोड|code|बग|bug|गड़बड़ी|गलती|ग़लती)"
+
+    /** A plain-words request to change code: (APP|BK|TV, the request) or null. Questions ("कैसे", "क्यों") are not requests. */
+    fun workAsk(text: String): Pair<String, String>? {
+        val t = norm(text)
+        if (t.length < 6 || t.length > 400) return null
+        if (selfEdit(text) != null || selfFollow(text) != null || wf(text) != null) return null
+        if (r("(?:कैसे|kaise|kese|\\bhow\\b|क्यों|kyon|kyun|\\bwhy\\b|क्या होता|kya hota|मतलब|matlab|समझाओ|samjhao|बताओ कि|batao ki)").containsMatchIn(t)) return null
+        if (!r(DO).containsMatchIn(t)) return null
+        val hasRef = Lists.ref(text) != null
+        if (!hasRef && !r(THING).containsMatchIn(t)) return null
+        val kind = when {
+            r("$T_BK|किंग|king").containsMatchIn(t) -> "BK"
+            r(T_TV).containsMatchIn(t) -> "TV"
+            else -> "APP"
+        }
+        return kind to text.trim()
+    }
+
     /** a loose "change yourself" sentence that should get the how-to hint. */
     fun selfHint(text: String): Boolean = text.length < 140 &&
         r("(?:अपने आप|खुद|ख़ुद|apne aap|apne ap|khud|khud se|yourself|by itself).{0,20}(?:सुधार|बदल|sudhar|badal|improve|change|fix)").containsMatchIn(text)

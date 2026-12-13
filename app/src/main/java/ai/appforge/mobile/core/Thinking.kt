@@ -8,13 +8,18 @@ import java.time.LocalDate
 // plus GitHub workflows (start / re-run) and its own journal (written after each job, read before code answers).
 
 internal fun AppCore.solvers(): List<Pair<String, (String) -> String?>> = Router.solvers(LocalDate.now()) +
-    ("पक्की याद" to { t: String -> notebook.find(t)?.takeIf { it.s >= 2 }?.a })
+    ("पक्की याद" to { t: String -> notebook.find(t)?.takeIf { it.s >= 2 }?.a }) +
+    ("फ़ोन" to { t: String -> if (Toolbox.phoneQuestion(t)) Toolbox.phoneText(phoneFacts()) else null })
 
 /** Before rules, memory, web or AI. true = answered here, nothing else to do. */
 internal fun AppCore.thinkFirst(text: String): Boolean {
     brainPlan = null
     val c = try { if (Brain.split(text).size < 2) Calc.answer(text, LocalDate.now()) else null } catch (e: Exception) { null }   // 2.42.0: a question in parts is split first
     if (c != null) { add(Msg("model", c, "calc", text)); return true }
+    if (Brain.split(text).size < 2) {   // 2.45.0: the phone's own clock and state, not the AI
+        Toolbox.clockAnswer(text, java.time.LocalDateTime.now())?.let { add(Msg("model", it, "calc", text)); return true }
+        if (Toolbox.phoneQuestion(text)) { add(Msg("model", Toolbox.phoneText(phoneFacts()), "calc", text)); return true }
+    }
     if (text.length > LongRead.LONG) return false
     val plan = try { Brain.plan(text, solvers()) } catch (e: Exception) { return false }
     if (plan.parts.size < 2) return false
@@ -41,6 +46,14 @@ internal fun AppCore.packHistory(history: List<ChatTurn>, chatCount: Int): List<
 /** Step 5: the answer is checked by the app. ask = the same model again (for parts it skipped). */
 internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, ask: (List<ChatTurn>) -> AiAnswer): String {
     var text = Brain.plainMath(answer)   // 2.43.1: no LaTeX on the phone
+    val reqs = Toolbox.requests(text)   // 2.45.0: the AI asked for a tool: run it on the phone, then ask once more with the result
+    if (reqs.isNotEmpty()) {
+        stage("AI ने टूल माँगा: " + reqs.joinToString(", ") { it.first } + " — फ़ोन पर चला रहा")
+        val res = reqs.joinToString("\n\n") { "[टूल " + it.first + (if (it.second.isNotBlank()) ": " + it.second.take(80) else "") + "]\n" + toolRun(it.first, it.second.ifBlank { history.lastOrNull()?.text.orEmpty().take(300) }) }
+        val r = try { ask(history + ChatTurn("model", text) + ChatTurn("user", "ऐप ने आपके माँगे टूल चलाए। नतीजे:\n" + res + "\n\nअब इन्हीं नतीजों से मालिक के सवाल का पूरा जवाब दें। TOOL: दोबारा न लिखें।")) } catch (e: Exception) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+        text = if (r.error == null && r.text.isNotBlank() && Toolbox.requests(r.text).isEmpty()) Brain.plainMath(r.text) + "\n\n🔧 ऐप ने टूल चलाया: " + reqs.joinToString(", ") { it.first }
+               else "🔧 टूल का नतीजा:\n" + res
+    }
     val q = history.lastOrNull()?.text ?: ""
     val plan = brainPlan ?: try { Brain.plan(q, solvers()) } catch (e: Exception) { null }
     if (plan != null) {

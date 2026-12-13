@@ -57,3 +57,8 @@ AI-सवाल	1. Gradle build cache क्या है?\n2. GitHub Actions �
 AI-सवाल	paper trading aur live trading me kya fark hai, aur kab live jana chahiye?	model	
 AI-सवाल	Explain in simple Hindi what a REST API is, with one example	model	
 AI-सवाल	मकान की छत ढालने के बाद तराई कितने दिन करनी चाहिए और क्यों?	model	
+घड़ी	अभी कितने बजे हैं?	clock	
+घड़ी	aaj kaun sa din hai	clock	
+काम	आपने 5 नंबर जो सुधार थे वो लगा दे	command:work	
+काम	ऐप में डार्क मोड जोड़ दो	command:work	
+काम	बॉट किंग का स्टॉप-लॉस वाला बग ठीक कर दो	command:work	

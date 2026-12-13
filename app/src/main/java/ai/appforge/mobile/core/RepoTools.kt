@@ -87,6 +87,7 @@ object RepoTools {
             .put(tool("grep", "Find lines matching a text in ONE file (case-insensitive). Returns line numbers so you can read_file around them.", JSONObject().put("repo", s("repo name")).put("path", s("file path")).put("pattern", s("text to find")), listOf("repo", "path", "pattern")))
             .put(tool("search", "Search code across a repo (GitHub code search; only the default branch is indexed, so prefer tree+grep for non-default branches).", JSONObject().put("repo", s("repo name")).put("query", s("words to search")), listOf("repo", "query")))
             .put(tool("ci", "Latest GitHub Actions status of the owner's repos.", JSONObject(), emptyList()))
+            .put(tool("clock", "The phone clock now: time, day and date (India time). Use it for any question about now / today.", JSONObject(), emptyList()))
             .put(tool("calc", "Exact calculator on the phone (no guessing): + - * / ^ % sqrt and brackets, e.g. (1200-450)*12/100. Use it for every number you state.", JSONObject().put("expr", s("arithmetic expression")), listOf("expr")))
     }
 
@@ -96,6 +97,7 @@ object RepoTools {
         "tree" -> "फ़ाइल-सूची: " + args.optString("repo") + " " + args.optString("prefix")
         "search" -> "कोड-खोज: " + args.optString("query").take(30)
         "ci" -> "CI स्थिति"
+        "clock" -> "घड़ी देख रहा"
         "calc" -> "हिसाब: " + args.optString("expr").take(30)
         else -> name
     }
@@ -106,6 +108,7 @@ object RepoTools {
             when (name) {
                 "list_repos" -> repos().joinToString("\n") { it.name + " = " + it.repo + " @" + it.branch }
                 "ci" -> CiStatus.report(token)
+                "clock" -> Toolbox.clock(java.time.LocalDateTime.now())
                 "calc" -> Calc.tool(JSONObject(argsJson.ifBlank { "{}" }).optString("expr"))
                 else -> {
                     val r = find(a.optString("repo")) ?: return "ऐसा repo नहीं मिला: " + a.optString("repo") + " (list_repos देखें)"

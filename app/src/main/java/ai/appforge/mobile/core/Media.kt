@@ -90,6 +90,7 @@ internal fun AppCore.loadPicked(data: Intent?) {
                 side *= 0.8f; q = maxOf(40, q - 5)
             }
             pendingImgSmall = if (small.length < 180000) small else ""
+            pendingMeta = fileMeta(uri, try { contentResolver.getType(uri) } catch (e: Exception) { null }, true)
             runOnUiThread { chatInput?.hint = "📎 तस्वीर जुड़ी है — सवाल लिखकर भेजो दबाएँ (खाली छोड़ें तो बस पढ़कर बताऊँगा)"; toast("तस्वीर जुड़ गई") }
         } catch (e: Throwable) { runOnUiThread { toast("तस्वीर पढ़ नहीं सका: " + e.javaClass.simpleName) } }
     }.start()
@@ -425,14 +426,15 @@ internal fun AppCore.loadDoc(data: Intent?): Boolean {
                 val pages = ArrayList<String>()
                 contentResolver.openFileDescriptor(uri, "r")!!.use { fd ->
                     android.graphics.pdf.PdfRenderer(fd).use { r ->
-                        for (i in 0 until minOf(8, r.pageCount)) r.openPage(i).use { pg ->
+                        pendingMeta = fileMeta(uri, mime, false).let { if (it.isBlank()) "" else it + " • पन्ने: " + r.pageCount }
+                        for (i in 0 until minOf(PDF_PAGES, r.pageCount)) r.openPage(i).use { pg ->
                             val k = 1400f / maxOf(pg.width, pg.height)
                             val bmp = android.graphics.Bitmap.createBitmap((pg.width * k).toInt(), (pg.height * k).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
                             bmp.eraseColor(android.graphics.Color.WHITE)
                             pg.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             pages.add(nvSmall(bmp, 1400f))
                         }
-                        if (r.pageCount > 8) runOnUiThread { toast("PDF के पहले 8 पन्ने पढ़ूँगा (कुल " + r.pageCount + ")") }
+                        if (r.pageCount > PDF_PAGES) runOnUiThread { toast("PDF के पहले " + PDF_PAGES + " पन्ने पढ़ूँगा (कुल " + r.pageCount + ")") }
                     }
                 }
                 pendingPdf = pages
@@ -443,6 +445,7 @@ internal fun AppCore.loadDoc(data: Intent?): Boolean {
                 if (text.count { it == '�' || it.code == 0 } > text.length / 20) throw RuntimeException("यह पाठ वाली फ़ाइल नहीं")
                 if (bytes.size >= DocRead.MAX_BYTES) text += "\n…(फ़ाइल 300 KB से बड़ी: आगे का हिस्सा नहीं पढ़ा)"
                 if (DocRead.isCsv(mime, name)) { val sm = DocRead.csvSummary(text); if (sm.isNotEmpty()) text = sm + "\n\n" + text }
+                pendingMeta = fileMeta(uri, mime, false)
                 pendingDoc = Pair(name, text)
                 runOnUiThread { chatInput?.hint = "📎 " + name + " जुड़ी (" + text.length + " अक्षर) — सवाल लिखकर भेजो दबाएँ"; toast("फ़ाइल जुड़ गई") }
             }
@@ -450,6 +453,8 @@ internal fun AppCore.loadDoc(data: Intent?): Boolean {
     }.start()
     return true
 }
+
+internal const val PDF_PAGES = 20   // 2.45.0: was 8; each page is read in turn
 
 internal fun AppCore.runPdfJob(text: String, pages: List<String>) {
     val key = secrets.get("gemini") ?: ""
@@ -469,12 +474,14 @@ internal fun AppCore.runPdfJob(text: String, pages: List<String>) {
             sb.append("--- पन्ना ").append(i + 1).append(" ---\n").append(t?.trim() ?: "(यह पन्ना नहीं पढ़ा जा सका)").append("\n\n")
         }
         val all = sb.toString().trim()
+        val meta = pendingMeta; pendingMeta = ""
+        keepLastDoc("PDF (" + pages.size + " पन्ने)", all, meta)   // 2.45.0: later questions can search it (tool "file")
         runOnUiThread {
             if (myGen != gen) return@runOnUiThread
             busy = false
             finishWork(true)
             add(Msg("model", "📄 PDF से पढ़ा (" + pages.size + " पन्ने, " + all.length + " अक्षर):\n" + all.take(1500) + (if (all.length > 1500) "\n…" else ""), "info"))
-            askAi(text.ifBlank { "इस PDF का सार बताइए: मुख्य बातें, आँकड़े, और मुझे क्या करना है" } + "\n\n[ऐप ने PDF से यह पाठ पढ़ा]\n" + all)
+            askAi(text.ifBlank { "इस PDF का सार बताइए: मुख्य बातें, आँकड़े, और मुझे क्या करना है" } + "\n\n[ऐप ने PDF से यह पाठ पढ़ा]\n" + (if (meta.isNotBlank()) meta + "\n\n" else "") + all)
         }
     }.start()
 }
