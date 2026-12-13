@@ -8,7 +8,14 @@ object PhoneAi {
     /** 2.46.2: the one-button download (Qwen2.5 1.5B, Apache-2.0, not gated). Size from the model's own listing. */
     const val DL_FILE = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
     const val DL_URL = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/" + DL_FILE
-    const val DL_SIZE = 1625493432L
+    const val DL_SIZE = 1597913616L   // 2.46.3: the file's real size on the model page (2.46.2 had a wrong one)
+
+    // "bytes 0-99/1597913616" or "bytes (star)/1597913616" -> 1597913616; anything else -> -1
+    fun rangeTotal(h: String?): Long = h?.substringAfterLast('/', "")?.trim()?.toLongOrNull() ?: -1L
+
+    /** Big enough, and not an error page (HTML / JSON) saved by mistake. */
+    fun looksLikeModel(size: Long, head: ByteArray): Boolean =
+        size > 300L * 1_048_576L && (head.isEmpty() || (head[0] != '<'.code.toByte() && head[0] != '{'.code.toByte()))
 
     fun progressLine(got: Long, total: Long, mbPerSec: Double): String {
         val pct = if (total > 0) (got * 100 / total).toInt() else 0

@@ -72,6 +72,15 @@ class PhoneAiTest {
     @Test fun downloadLine() {
         assertTrue(PhoneAi.DL_URL.endsWith(PhoneAi.DL_FILE) && PhoneAi.DL_URL.startsWith("https://huggingface.co/litert-community/"))
         val l = PhoneAi.progressLine(512L * 1_048_576L, PhoneAi.DL_SIZE, 4.0)
-        assertTrue(l.contains("512 / 1550 MB (33%)") && l.contains("मिनट बाक़ी"))
+        assertTrue(l.contains("512 / 1523 MB (33%)") && l.contains("मिनट बाक़ी"))
+    }
+    @Test fun rangeAndModelCheck() {
+        assertEquals(1597913616L, PhoneAi.rangeTotal("bytes */1597913616"))
+        assertEquals(1597913616L, PhoneAi.rangeTotal("bytes 100-1597913615/1597913616"))
+        assertEquals(-1L, PhoneAi.rangeTotal(null))
+        assertEquals(-1L, PhoneAi.rangeTotal("bytes 0-9/*"))
+        assertTrue(PhoneAi.looksLikeModel(PhoneAi.DL_SIZE, byteArrayOf(0x50, 0x4B, 3, 4)))
+        assertTrue(!PhoneAi.looksLikeModel(PhoneAi.DL_SIZE, "<html".toByteArray()))
+        assertTrue(!PhoneAi.looksLikeModel(5_000_000L, byteArrayOf(0x50, 0x4B)))
     }
 }

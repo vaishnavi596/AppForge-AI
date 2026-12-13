@@ -155,18 +155,29 @@ internal fun AppCore.downloadPhoneModel() {
         val part = File(dir, PhoneAi.DL_FILE + ".part")
         var msg: String
         try {
-            var have = part.length()
-            val con = java.net.URL(PhoneAi.DL_URL).openConnection() as java.net.HttpURLConnection
-            con.instanceFollowRedirects = true; con.connectTimeout = 20_000; con.readTimeout = 60_000
-            con.setRequestProperty("User-Agent", "4G-AI-app")
-            if (have > 0) con.setRequestProperty("Range", "bytes=$have-")
-            val code = con.responseCode
-            if (code == 401 || code == 403) throw RuntimeException("मॉडल-पेज ने डाउनलोड नहीं दिया (कोड $code)। 'मॉडल पेज' से ख़ुद डाउनलोड करके 'मॉडल फ़ाइल चुनें' करें")
-            if (code == 416 && have >= PhoneAi.DL_SIZE) { /* already complete */ }
-            else {
-                if (code != 200 && code != 206) throw RuntimeException("सर्वर ने कोड $code दिया")
+            // 2.46.3: the server's own size is the truth (2.46.2 had a wrong fixed size, so a full file was called "अधूरी" and the next
+            // press asked for bytes past the end -> 416). 416 now means: compare with the real size, keep a complete file, else start again from 0.
+            var total = -1L
+            var tries = 0
+            while (true) {
+                tries++
+                var have = part.length()
+                val con = java.net.URL(PhoneAi.DL_URL).openConnection() as java.net.HttpURLConnection
+                con.instanceFollowRedirects = true; con.connectTimeout = 20_000; con.readTimeout = 60_000
+                con.setRequestProperty("User-Agent", "4G-AI-app")
+                if (have > 0) con.setRequestProperty("Range", "bytes=$have-")
+                val code = con.responseCode
+                if (code == 401 || code == 403) throw RuntimeException("मॉडल-पेज ने डाउनलोड नहीं दिया (कोड $code)। 'मॉडल पेज' से ख़ुद डाउनलोड करके 'मॉडल फ़ाइल चुनें' करें")
+                if (code == 416) {
+                    val real = PhoneAi.rangeTotal(con.getHeaderField("Content-Range"))
+                    con.disconnect()
+                    if ((real > 0 && have == real) || (real <= 0 && have == PhoneAi.DL_SIZE)) { total = have; break }   // the file was already whole
+                    if (tries >= 3) throw RuntimeException("सर्वर ने कोड 416 दिया")
+                    part.delete(); continue   // a broken leftover: start again from 0
+                }
+                if (code != 200 && code != 206) { con.disconnect(); throw RuntimeException("सर्वर ने कोड $code दिया") }
                 if (code == 200) have = 0L   // the server did not resume: start again
-                val total = if (code == 206) have + con.contentLengthLong else con.contentLengthLong
+                total = if (code == 206) PhoneAi.rangeTotal(con.getHeaderField("Content-Range")).takeIf { it > 0 } ?: (have + con.contentLengthLong) else con.contentLengthLong
                 java.io.FileOutputStream(part, code == 206).use { out ->
                     con.inputStream.use { inp ->
                         val buf = ByteArray(1 shl 16); var n: Int; var got = have
@@ -184,10 +195,15 @@ internal fun AppCore.downloadPhoneModel() {
                         }
                     }
                 }
+                con.disconnect()
+                break
             }
-            con.disconnect()
             val len = part.length()
-            if (len != PhoneAi.DL_SIZE) throw RuntimeException("फ़ाइल अधूरी: " + (len / 1_048_576L) + " / " + (PhoneAi.DL_SIZE / 1_048_576L) + " MB। फिर दबाएँ, आगे से चलेगा")
+            val want = if (total > 0) total else PhoneAi.DL_SIZE
+            if (len != want) throw RuntimeException("फ़ाइल अधूरी: " + (len / 1_048_576L) + " / " + (want / 1_048_576L) + " MB। फिर दबाएँ, आगे से चलेगा")
+            if (!PhoneAi.looksLikeModel(len, part.inputStream().use { val h = ByteArray(4); val k = it.read(h); h.copyOf(maxOf(k, 0)) })) {
+                part.delete(); throw RuntimeException("आई फ़ाइल मॉडल नहीं लगती (" + (len / 1_048_576L) + " MB), हटा दी। फिर दबाएँ")
+            }
             PhoneEngine.close()
             dir.listFiles()?.filter { it != part }?.forEach { it.delete() }
             if (!part.renameTo(File(dir, PhoneAi.DL_FILE))) throw RuntimeException("फ़ाइल का नाम नहीं बदला")
