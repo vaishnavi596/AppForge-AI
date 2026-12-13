@@ -1,6 +1,6 @@
 package ai.appforge.mobile.core
 
-/** 2.46.0: the phone's own small AI (Gemma 3 1B, on the phone). Pure Kotlin parts: what it is asked, how its answer is read,
+/** 2.46.0: the phone's own small AI (suggested Gemma 4 E2B, ~2.6 GB file; Gemma 3 1B as the light one). Pure Kotlin parts: what it is asked, how its answer is read,
  *  and the fixed check. The phone side (engine, model file, settings) is in PhoneAiApp.kt. */
 object PhoneAi {
     val TOOLS = listOf("clock", "phone", "list", "memory", "file", "github", "none")

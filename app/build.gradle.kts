@@ -53,7 +53,7 @@ android {
 }
 
 dependencies {
-    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")   // shell 2.2.0: on-device LLM engine (Gemma .litertlm files)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")   // shell 2.2.0: on-device LLM engine (Gemma .litertlm files)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")   // 2.42.0: real JSON for the test bench (android.jar has only stubs)
 }

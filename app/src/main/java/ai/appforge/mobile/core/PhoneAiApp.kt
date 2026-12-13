@@ -73,15 +73,16 @@ internal fun AppCore.phoneAiStatus(): String {
 /** Settings → AI: the phone AI part. */
 internal fun AppCore.phoneAiSection() {
     val c = card(GOLD)
-    c.addView(label("📱 फ़ोन का AI (बिना नेट, Gemma 3 1B)", 13f, GOLD, true))
+    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Gemma 4 E2B)", 13f, GOLD, true))
     val st = label(phoneAiStatus(), 11f, if (phoneModel() != null && PhoneEngine.has()) GREEN else MUTED)
     PhoneEngine.statusView = st
     c.addView(st)
     c.addView(check("local_ai", "सवाल पहले फ़ोन पर समझे (सही टूल/स्रोत चुने); नेट न हो तो छोटा जवाब दे", true).apply { textSize = 13f })
-    c.addView(label("मॉडल लेने का तरीका: नीचे के बटन से मॉडल का पेज खोलें, वहाँ Gemma की शर्तें ख़ुद पढ़कर मानें, फिर .litertlm फ़ाइल (लगभग 0.5 GB) डाउनलोड करें और 'मॉडल फ़ाइल चुनें' से जोड़ें।", 11f, MUTED))
+    c.addView(label("मॉडल लेने का तरीका: 'मॉडल पेज' खोलें, वहाँ की शर्तें ख़ुद पढ़कर मानें, फिर .litertlm फ़ाइल (लगभग 2.6 GB, चलते समय ~1.7 GB RAM) डाउनलोड करें और 'मॉडल फ़ाइल चुनें' से जोड़ें। हल्का विकल्प: 'छोटा मॉडल' (Gemma 3 1B, ~1 GB)।", 11f, MUTED))
     content.addView(c)
     content.addView(row(action("मॉडल फ़ाइल चुनें", true) { pickPhoneModel() },
-        action("मॉडल पेज") { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/litert-community/Gemma3-1B-IT"))) } catch (e: Exception) { toast("ब्राउज़र नहीं खुला") } },
+        action("मॉडल पेज") { openPage("https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm") }))
+    content.addView(row(action("छोटा मॉडल") { openPage("https://huggingface.co/litert-community/Gemma3-1B-IT") },
         action("हटाएँ") {
             if (phoneModel() == null) { toast("कोई मॉडल नहीं है"); return@action }
             AlertDialog.Builder(this).setTitle("फ़ोन का मॉडल हटाएँ?").setNegativeButton("नहीं", null).setPositiveButton("हटाएँ") { _, _ ->
@@ -89,6 +90,8 @@ internal fun AppCore.phoneAiSection() {
             }.show()
         }))
 }
+
+private fun AppCore.openPage(u: String) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: Exception) { toast("ब्राउज़र नहीं खुला") } }
 
 internal fun AppCore.pickPhoneModel() {
     if (PhoneEngine.copying.isNotEmpty()) { toast("मॉडल अभी जुड़ रहा है…"); return }
