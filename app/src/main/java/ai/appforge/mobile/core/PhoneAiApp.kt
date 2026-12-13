@@ -22,8 +22,8 @@ internal object PhoneEngine {
 
     fun has(): Boolean = try { Class.forName(CLS); true } catch (t: Throwable) { false }
 
-    fun ask(path: String, prompt: String): String =
-        Class.forName(CLS).getMethod("ask", String::class.java, String::class.java).invoke(null, path, prompt) as String
+    fun ask(ctx: android.content.Context, path: String, prompt: String): String =
+        Class.forName(CLS).getMethod("ask", android.content.Context::class.java, String::class.java, String::class.java).invoke(null, ctx, path, prompt) as String
 
     fun close() { try { Class.forName(CLS).getMethod("close").invoke(null) } catch (t: Throwable) { } }
 }
@@ -39,7 +39,7 @@ internal fun AppCore.phoneAsk(prompt: String, timeoutMs: Long): String? {
     PhoneEngine.busy = true
     var out: String? = null
     val t = Thread {
-        try { out = PhoneAi.clean(PhoneEngine.ask(f.absolutePath, prompt)); PhoneEngine.lastError = "" }
+        try { out = PhoneAi.clean(PhoneEngine.ask(this, f.absolutePath, PhoneAi.wrap(prompt, f.name))); PhoneEngine.lastError = "" }
         catch (e: Throwable) {
             val c = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
             PhoneEngine.lastError = c.javaClass.simpleName + ": " + (c.message ?: "").take(120)
@@ -73,15 +73,15 @@ internal fun AppCore.phoneAiStatus(): String {
 /** Settings → AI: the phone AI part. */
 internal fun AppCore.phoneAiSection() {
     val c = card(GOLD)
-    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Gemma 4 E2B)", 13f, GOLD, true))
+    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Qwen2.5 1.5B)", 13f, GOLD, true))
     val st = label(phoneAiStatus(), 11f, if (phoneModel() != null && PhoneEngine.has()) GREEN else MUTED)
     PhoneEngine.statusView = st
     c.addView(st)
     c.addView(check("local_ai", "सवाल पहले फ़ोन पर समझे (सही टूल/स्रोत चुने); नेट न हो तो छोटा जवाब दे", true).apply { textSize = 13f })
-    c.addView(label("मॉडल लेने का तरीका: 'मॉडल पेज' खोलें, वहाँ की शर्तें ख़ुद पढ़कर मानें, फिर .litertlm फ़ाइल (लगभग 2.6 GB, चलते समय ~1.7 GB RAM) डाउनलोड करें और 'मॉडल फ़ाइल चुनें' से जोड़ें। हल्का विकल्प: 'छोटा मॉडल' (Gemma 3 1B, ~1 GB)।", 11f, MUTED))
+    c.addView(label("मॉडल लेने का तरीका: 'मॉडल पेज' खोलें, Files में से .task फ़ाइल (लगभग 1.6 GB) डाउनलोड करें और 'मॉडल फ़ाइल चुनें' से जोड़ें। हल्का विकल्प: 'छोटा मॉडल' (Gemma 3 1B, ~0.5 GB; इसके पेज पर Gemma की शर्तें आप ख़ुद मानें)।", 11f, MUTED))
     content.addView(c)
     content.addView(row(action("मॉडल फ़ाइल चुनें", true) { pickPhoneModel() },
-        action("मॉडल पेज") { openPage("https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm") }))
+        action("मॉडल पेज") { openPage("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct") }))
     content.addView(row(action("छोटा मॉडल") { openPage("https://huggingface.co/litert-community/Gemma3-1B-IT") },
         action("हटाएँ") {
             if (phoneModel() == null) { toast("कोई मॉडल नहीं है"); return@action }
@@ -106,7 +106,7 @@ internal fun AppCore.pickPhoneModel() {
 internal fun AppCore.loadPhoneModel(data: Intent?) {
     val uri = data?.data ?: return
     val name = fileName(uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
-    if (!Regex("\\.(litertlm|task)$", RegexOption.IGNORE_CASE).containsMatchIn(name)) { toast("यह मॉडल फ़ाइल नहीं लगती (.litertlm चाहिए): " + name); return }
+    if (!Regex("\\.(task|bin)$", RegexOption.IGNORE_CASE).containsMatchIn(name)) { toast("यह मॉडल फ़ाइल नहीं लगती (.task चाहिए): " + name); return }
     PhoneEngine.copying = "जोड़ रहा: 0 MB"
     toast("मॉडल फ़ोन के AI में जोड़ रहा… (सेटिंग → AI में प्रगति)")
     Thread {

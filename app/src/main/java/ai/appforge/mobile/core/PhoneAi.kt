@@ -1,6 +1,6 @@
 package ai.appforge.mobile.core
 
-/** 2.46.0: the phone's own small AI (suggested Gemma 4 E2B, ~2.6 GB file; Gemma 3 1B as the light one). Pure Kotlin parts: what it is asked, how its answer is read,
+/** 2.46.0: the phone's own small AI (suggested Qwen2.5 1.5B, ~1.6 GB .task file; Gemma 3 1B as the light one). Pure Kotlin parts: what it is asked, how its answer is read,
  *  and the fixed check. The phone side (engine, model file, settings) is in PhoneAiApp.kt. */
 object PhoneAi {
     val TOOLS = listOf("clock", "phone", "list", "memory", "file", "github", "none")
@@ -27,7 +27,17 @@ object PhoneAi {
 
     /** The short offline answer prompt (used only when no online AI answered). */
     fun answerPrompt(question: String): String =
-        "नीचे के सवाल का छोटा, सीधा जवाब सरल हिंदी में दीजिए, 6 पंक्तियों से कम। जो पक्का न पता हो उसे साफ़ 'पक्का नहीं' कहिए।\nसवाल: " + question.take(1500)
+        "नीचे के सवाल का छोटा, सीधा जवाब सरल हिंदी में दीजिए, 6 पंक्तियों से कम। जो पक्का न पता हो उसे साफ़ 'पक्का नहीं' कहिए।\nसवाल: " + question.take(600)
+
+    /** The engine gets raw text, so the model's own chat format is added here (chosen by the model file's name). */
+    fun wrap(prompt: String, modelName: String): String {
+        val n = modelName.lowercase()
+        return when {
+            n.contains("gemma") -> "<start_of_turn>user\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
+            n.contains("qwen") -> "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n"
+            else -> prompt
+        }
+    }
 
     /** Some engine builds print the reply as a message object; keep only the words. */
     fun clean(out: String): String {

@@ -23,4 +23,10 @@ class PhoneAiTest {
         assertEquals(PhoneAi.TOOLS.toSet(), PhoneAi.CHECKS.map { it.second }.toSet())
         assertTrue(PhoneAi.answerPrompt("x").contains("पक्का नहीं"))
     }
+
+    @Test fun chatFormatByModelName() {
+        assertTrue(PhoneAi.wrap("x", "Gemma3-1B-IT_q4.task").startsWith("<start_of_turn>user"))
+        assertTrue(PhoneAi.wrap("x", "Qwen2.5-1.5B-Instruct_q8.task").endsWith("<|im_start|>assistant\n"))
+        assertEquals("x", PhoneAi.wrap("x", "other.task"))
+    }
 }
