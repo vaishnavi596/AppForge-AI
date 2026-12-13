@@ -132,6 +132,21 @@ internal fun AppCore.send() {
             "\n\nबदलाव अलग शाखा में बनेगा, CI जाँचेगी, और आपके 'लगाओ' पर ही जुड़ेगा। शुरू करने के लिए 'हाँ' लिखें (कोई और बात लिखेंगे तो यह रद्द)।", "info"))
         return
     }
+    // 1-. 2.46.2: "चारों से" goes straight to all four models, before the split, memory and web. Empty -> ask which question (no AI call).
+    if (askAllNext) {
+        askAllNext = false
+        if (!Regex("^\\s*(रद्द|नहीं|cancel|no)\\s*[.।!]?\\s*$", RegexOption.IGNORE_CASE).containsMatchIn(text)) { askAll(fixLang(text)); return }
+        add(Msg("model", "ठीक है, 'चारों से' रद्द।", "info")); return
+    }
+    if (Cmd.askAllEmpty(text)) {
+        askAllNext = true
+        add(Msg("model", "कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा। (रद्द करना हो तो 'रद्द' लिखें)", "info", text))
+        return
+    }
+    val allPre = Cmd.askAllPrefix(text)
+    if (allPre > 0) { askAll(fixLang(text.substring(allPre).trim())); return }
+    // 2.46.2: "आप क्या कर सकते हैं": the app's own true list (no web, no AI, phone AI state as it really is)
+    if (Brain.capabilityAsk(text)) { add(Msg("model", Brain.capabilityText(phoneAiLine()), "rules", text)); return }
     // 1. own rules: a pasted BOT KING report, or a known question
     if (Playbook.isBotKingReport(text)) {
         val f = Playbook.readReport(text)
@@ -155,7 +170,7 @@ internal fun AppCore.send() {
         return
     }
     // 3. free web look-up, then 4. AI. 2.41.0: no web look-up for code / BOT KING / long / multi-part questions (it only cost time there)
-    val noWeb = brainPlan != null || text.length > 600 || Brain.kind(text) == Brain.CODE || Brain.kind(text) == Brain.BOTKING
+    val noWeb = brainPlan != null || Brain.chatTalk(text) || text.length > 600 || Brain.kind(text) == Brain.CODE || Brain.kind(text) == Brain.BOTKING
     if (noWeb && autoAiOn()) { askAi(text); return }
     busy = true
     startWork(text)
@@ -184,6 +199,8 @@ internal fun AppCore.askAll(question: String) {
     if (busy) return
     val nvKey = secrets.get("nvidia") ?: ""
     if (nvKey.isBlank()) { add(Msg("model", "'चारों से' के लिए सेटिंग → चाबियाँ में NVIDIA चाबी चाहिए।", "info")); return }
+    if (question.trim().length < 2) { askAllNext = true; add(Msg("model", "कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा।", "info")); return }   // 2.46.2
+    notePhoneState()
     busy = true
     startWork(question)
     val myGen = ++gen
@@ -254,8 +271,10 @@ internal fun AppCore.unverifiedNames(answer: String, history: List<ChatTurn>): L
 internal fun AppCore.askAi(rawQuestion: String) {
     if (busy) return
     val question = fixLang(rawQuestion)
+    if (Cmd.askAllEmpty(question)) { askAllNext = true; add(Msg("model", "कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा।", "info", question)); return }   // 2.46.2
     val allPre = Cmd.askAllPrefix(question)   // 2.42.0: "चारों से", "charon se", "ask all:"
-    if (allPre > 0) { askAll(question.substring(allPre)); return }
+    if (allPre > 0) { askAll(question.substring(allPre).trim()); return }
+    notePhoneState()
     if (prefs.getString("ai_mode", "auto") == "all" && (secrets.get("nvidia") ?: "").isNotBlank()) { askAll(question); return }   // 2.44.0: chat set to "चारों से"
     val langFixed = question != rawQuestion
     val key = secrets.get("gemini") ?: ""
@@ -471,7 +490,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
         if (ans.error == null) {   // 2.41.0: the app checks the answer: every part answered, sums right, AI's calculation code run on the phone
             stage("ऐप जवाब जाँच रहा (हिस्से, हिसाब)")
             val pk = packed()
-            ans = AiAnswer(checkAnswer(ans.text, pk) { h -> if (clPrimary) AiClient.claude(clKey, h) else if (nvKey.isNotBlank()) AiClient.nvidiaDirect(nvKey, h, false) else AiClient.ask(key, model, h, false) }, ans.sources)
+            ans = AiAnswer(checkAnswer(ans.text, pk, question) { h -> if (clPrimary) AiClient.claude(clKey, h) else if (nvKey.isNotBlank()) AiClient.nvidiaDirect(nvKey, h, false) else AiClient.ask(key, model, h, false) }, ans.sources)
             brainPlan = null
         }
         if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review

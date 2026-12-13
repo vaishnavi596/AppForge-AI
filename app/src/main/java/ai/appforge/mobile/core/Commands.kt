@@ -119,9 +119,17 @@ object Cmd {
         r("(?:अपने आप|खुद|ख़ुद|apne aap|apne ap|khud|khud se|yourself|by itself).{0,20}(?:सुधार|बदल|sudhar|badal|improve|change|fix)").containsMatchIn(text)
 
     /** "चारों से: …", "charon se …", "sabhi se …", "ask all: …" → length of the prefix, or 0. */
+    // 2.46.2: "सबसे" needs a colon now ("सबसे अच्छा फ़ोन…" is a normal question, not a call to all four)
+    private val ALL = r("^\\s*(?:(?:चारों से|चारो से|चारों मॉडल से|सभी से|charon se|charo se|chaaron se|sabhi se)\\s*[:：-]?|(?:सबसे|sabse|sab se|all|ask all)\\s*[:：-])\\s*")
     fun askAllPrefix(text: String): Int {
-        val m = r("^\\s*(?:(?:चारों से|चारो से|सबसे|सभी से|charon se|charo se|chaaron se|sabhi se)\\s*[:：-]?|(?:sabse|sab se|all|ask all)\\s*[:：-])\\s*").find(text) ?: return 0
-        return if (text.length > m.value.length + 3) m.value.length else 0
+        val m = ALL.find(text) ?: return 0
+        return if (text.trim().length > m.value.trim().length + 3) m.value.length else 0
+    }
+
+    /** 2.46.2: "चारों से:" with no question after it: ask which question, send nothing to the AI. */
+    fun askAllEmpty(text: String): Boolean {
+        val m = ALL.find(text) ?: return false
+        return text.trim().length <= m.value.trim().length + 3
     }
 
     /** picture-making words, for "एक car का चित्र बनाओ" / "ek photo banao" / "draw a cat". */

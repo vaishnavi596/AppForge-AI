@@ -90,7 +90,9 @@ object Brain {
         sb.append("• मालिक को कोई कमांड बतानी हो तो सिर्फ़ ऐप की असली कमांड: ").append(COMMANDS).append("। कोई नई कमांड न गढ़ें\n")
         sb.append("• ").append(Toolbox.GUIDE).append("\n")
         sb.append("• हिसाब ख़ुद अंदाज़े से न करें: लंबा हिसाब हो तो ```js कोड-ब्लॉक दें जो console.log से नतीजा छापे; ऐप उसे फ़ोन पर चलाकर असली नतीजा जोड़ेगा\n")
-        sb.append("\nजवाब का ढाँचा: हर हिस्से का जवाब उसी नंबर से (1., 2., …) शुरू करें; हर हिस्से के अंत में एक शब्द: पक्का / अंदाज़ा / नहीं पता। सरल हिंदी, छोटा। सूत्र सादे अक्षरों में लिखें (LaTeX जैसे \\frac या \\[ \\] नहीं, फ़ोन पर नहीं दिखते)।")
+        if (open.size >= 2) sb.append("\nजवाब का ढाँचा: हर हिस्से का जवाब उसी नंबर से (1., 2., …) शुरू करें; हर हिस्से के अंत में एक शब्द: पक्का / अंदाज़ा / नहीं पता। सरल हिंदी, छोटा।")
+        else sb.append("\nजवाब का ढाँचा: सीधे काम की बात लिखें। हर लाइन के अंत में 'पक्का' न लिखें; सिर्फ़ जो बात अंदाज़ा हो या पता न हो, वहीं 'अंदाज़ा' या 'पता नहीं' लिखें। सरल हिंदी, छोटा।")
+        sb.append(" सूत्र सादे अक्षरों में लिखें (LaTeX जैसे \\frac या \\[ \\] नहीं, फ़ोन पर नहीं दिखते)।")
         return sb.toString()
     }
 
@@ -124,6 +126,45 @@ object Brain {
         }
         return t.replace("मालिक को", "आपको").replace("मालिक के", "आपके").replace("मालिक की", "आपकी").replace("मालिक का", "आपका")
             .replace("मालिक ने", "आपने").replace("मालिक से", "आपसे").replace("मालिक", "आप")
+    }
+
+    /** 2.46.2: plain talk (greeting, "आप क्या कर सकते हैं", "कैसे हो", thanks): no web search for these. */
+    fun chatTalk(t0: String): Boolean {
+        val t = t0.trim()
+        if (t.length > 120) return false
+        if (capabilityAsk(t)) return true
+        return Regex("^(हेलो|हैलो|हलो|हाय|नमस्ते|नमस्कार|प्रणाम|राम राम|hello|hi|hey|namaste|namaskar)[\\s!,.।?]*$|कैसे हो|कैसे हैं|कैसी हो|आप कौन|तुम कौन|kaise ho|kaun ho|धन्यवाद|शुक्रिया|थैंक|thank|^(ठीक है|ओके|ok|okay|अच्छा)[\\s!.।]*$", RegexOption.IGNORE_CASE).containsMatchIn(t)
+    }
+
+    /** 2.46.2: "आप क्या-क्या कर सकते हैं" / "what can you do": the app answers from its own true list (fast, no AI, no web). */
+    fun capabilityAsk(t0: String): Boolean {
+        val t = t0.trim()
+        if (t.length > 90) return false
+        if (Regex("bot|बॉट|बोट|किंग|king|सर्वर|टीवी|\\btv\\b|टोकन|token", RegexOption.IGNORE_CASE).containsMatchIn(t)) return false
+        if (!Regex("आप|तुम|ऐप|aap|tum|you|app", RegexOption.IGNORE_CASE).containsMatchIn(t)) return false
+        return Regex("(क्या|क्या-क्या|क्या क्या|कौन-कौन|कौन कौन)\\s*(से\\s*)?(काम\\s*)?(कर\\s*सक(ते|ती|ता)|करते\\s*हो|करते\\s*हैं|करता\\s*है)|(kya|kya-kya|kya kya)\\s*(kar\\s*sak|karte)|what\\s+can\\s+you\\s+do|आपकी\\s*(क्षमता|ख़ूबियाँ|खूबियां)|ऐप\\s*में\\s*क्या\\s*(है|हैं)", RegexOption.IGNORE_CASE).containsMatchIn(t)
+    }
+
+    /** The true list of what the app can do; phone = the phone AI's real state right now. */
+    fun capabilityText(phone: String): String =
+        "यह ऐप ये काम कर सकता है:\n" +
+        "1. GitHub: CI की असली स्थिति, रेपो की फ़ाइलें और कोड पढ़ना (4G AI, BOT KING, TV)\n" +
+        "2. मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia) और Gemini की Google-खोज, स्रोत के साथ\n" +
+        "3. याद: पहले के सवाल-जवाब और सूचियाँ ('5 नंबर वाला' कहकर), बैकअप निजी रेपो में\n" +
+        "4. फ़ोन की घड़ी, तारीख़, बैटरी, नेट और ख़ाली जगह बताना\n" +
+        "5. तस्वीर, कैमरा की फ़ोटो-वीडियो, PDF और लंबी फ़ाइलें पढ़ना, उनकी जानकारी (नाम, साइज़, तारीख़) के साथ\n" +
+        "6. फ़ोन का अपना AI (बिना नेट): " + phone + "\n" +
+        "7. BOT KING की निगरानी\n" +
+        "8. सादी बात से ऐप/बॉट/TV का कोड बदलवाना और GitHub वर्कफ़्लो चलाना, आपकी 'हाँ' पर ही\n" +
+        "9. 'चारों से: <सवाल>' लिखकर चारों AI मॉडलों से एक साथ पूछना\n\n" +
+        "लिखी जाने वाली कमांड: " + COMMANDS
+
+    /** 2.46.2: a one-part answer whose lines all end in "— पक्का": drop that word (it said nothing). Lines with अंदाज़ा / नहीं पता stay. */
+    fun dropSurePerLine(text: String): String {
+        val re = Regex("\\s*[—–-]?\\s*\\(?पक्का\\)?[.।]?\\s*$")
+        val lines = text.lines()
+        if (lines.count { it.isNotBlank() && re.containsMatchIn(it) && !Regex("पक्का\\s+नहीं\\s*[.।]?\\s*$").containsMatchIn(it) } < 2) return text
+        return lines.joinToString("\n") { l -> if (Regex("पक्का\\s+नहीं\\s*[.।]?\\s*$").containsMatchIn(l)) l else l.replace(re, "") }
     }
 
     /** 2.43.1: the app's real typed commands, given to the AI so it never makes one up. */

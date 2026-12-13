@@ -5,6 +5,18 @@ package ai.appforge.mobile.core
 object PhoneAi {
     val TOOLS = listOf("clock", "phone", "list", "memory", "file", "github", "none")
 
+    /** 2.46.2: the one-button download (Qwen2.5 1.5B, Apache-2.0, not gated). Size from the model's own listing. */
+    const val DL_FILE = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
+    const val DL_URL = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/" + DL_FILE
+    const val DL_SIZE = 1625493432L
+
+    fun progressLine(got: Long, total: Long, mbPerSec: Double): String {
+        val pct = if (total > 0) (got * 100 / total).toInt() else 0
+        val left = if (mbPerSec > 0.05 && total > got) ((total - got) / 1_048_576.0 / mbPerSec).toLong() else -1L
+        val eta = if (left < 0) "" else if (left >= 60) " • लगभग " + (left / 60) + " मिनट बाक़ी" else " • लगभग $left सेकंड बाक़ी"
+        return "⬇ डाउनलोड: " + (got / 1_048_576L) + " / " + (total / 1_048_576L) + " MB ($pct%) • " + String.format(java.util.Locale.US, "%.1f", mbPerSec) + " MB/s" + eta
+    }
+
     /** The short question that makes the small model pick one source/tool. */
     fun routePrompt(question: String): String =
         "You choose ONE tool for a question asked in a Hindi phone app. Tools:\n" +

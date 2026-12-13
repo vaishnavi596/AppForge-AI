@@ -37,4 +37,41 @@ class PhoneAiTest {
         assertEquals("सीधा जवाब", Brain.tidyOpening("सीधा जवाब"))
         assertTrue(AiClient.ABILITIES.contains("नेट-खोज") && AiClient.ABILITIES.contains("घड़ी") && AiClient.ABILITIES.contains("फ़ोन का अपना छोटा AI"))
     }
+    @Test fun askAllEmptyAndNoBareSabse() {
+        assertTrue(Cmd.askAllEmpty("चारों से:"))
+        assertTrue(Cmd.askAllEmpty("  चारों से  "))
+        assertTrue(Cmd.askAllEmpty("charon se:"))
+        assertTrue(!Cmd.askAllEmpty("चारों से: आज सोने का भाव"))
+        assertEquals(0, Cmd.askAllPrefix("चारों से:"))
+        assertEquals(0, Cmd.askAllPrefix("सबसे अच्छा फ़ोन कौन सा है"))
+        assertTrue(Cmd.askAllPrefix("सबसे: अच्छा फ़ोन कौन सा है") > 0)
+        assertTrue(Cmd.askAllPrefix("चारों से:\nBOT KING में सोमवार को क्या करें") > 0)
+    }
+    @Test fun chatTalkHasNoWebAndCapabilityIsLocal() {
+        assertTrue(Brain.chatTalk("हेलो आप क्या-क्या कर सकते हैं"))
+        assertTrue(Brain.chatTalk("नमस्ते"))
+        assertTrue(Brain.chatTalk("आप कैसे हो?"))
+        assertTrue(!Brain.chatTalk("आज दिल्ली का मौसम कैसा है"))
+        assertTrue(Brain.capabilityAsk("हेलो आप क्या-क्या कर सकते हैं"))
+        assertTrue(Brain.capabilityAsk("what can you do"))
+        assertTrue(!Brain.capabilityAsk("BOT KING क्या कर सकता है अगर टोकन टूट जाए तो"))
+        val t = Brain.capabilityText("मॉडल अभी नहीं जुड़ा")
+        assertTrue(t.contains("फ़ोन का अपना AI (बिना नेट): मॉडल अभी नहीं जुड़ा") && !t.contains("पक्का") && t.contains("चारों से"))
+    }
+    @Test fun dropsSureOnEveryLineOnly() {
+        assertEquals("1. CI देखना\n2. याद रखना", Brain.dropSurePerLine("1. CI देखना — पक्का  \n2. याद रखना — पक्का"))
+        assertEquals("1. यह — पक्का नहीं\n2. वह\n3. और", Brain.dropSurePerLine("1. यह — पक्का नहीं\n2. वह — पक्का\n3. और — पक्का"))
+        assertEquals("सिर्फ़ एक लाइन — पक्का", Brain.dropSurePerLine("सिर्फ़ एक लाइन — पक्का"))
+    }
+    @Test fun oneQuestionPacketDoesNotAskForSureOnEachLine() {
+        val one = Brain.packet(Brain.plan("हेलो आप क्या-क्या कर सकते हैं", emptyList()), emptyList(), "")
+        assertTrue(!one.contains("पक्का / अंदाज़ा / नहीं पता"))
+        val two = Brain.packet(Brain.plan("1. CI क्या है\n2. टोकन क्यों टूटता है", emptyList()), emptyList(), "")
+        assertTrue(two.contains("पक्का / अंदाज़ा / नहीं पता"))
+    }
+    @Test fun downloadLine() {
+        assertTrue(PhoneAi.DL_URL.endsWith(PhoneAi.DL_FILE) && PhoneAi.DL_URL.startsWith("https://huggingface.co/litert-community/"))
+        val l = PhoneAi.progressLine(512L * 1_048_576L, PhoneAi.DL_SIZE, 4.0)
+        assertTrue(l.contains("512 / 1550 MB (33%)") && l.contains("मिनट बाक़ी"))
+    }
 }

@@ -18,6 +18,8 @@ internal object PhoneEngine {
     @Volatile var busy = false
     @Volatile var copying = ""
     @Volatile var lastError = ""
+    @Volatile var downloading = false
+    @Volatile var stopDownload = false
     var statusView: TextView? = null
 
     fun has(): Boolean = try { Class.forName(CLS); true } catch (t: Throwable) { false }
@@ -70,6 +72,20 @@ internal fun AppCore.phoneAiStatus(): String {
         (if (PhoneEngine.lastError.isNotEmpty()) "\nआख़िरी ग़लती: " + PhoneEngine.lastError else "")
 }
 
+/** 2.46.2: one line on the phone AI's real state, for the "what can you do" list and the AI's own prompt. */
+internal fun AppCore.phoneAiLine(): String = when {
+    !PhoneEngine.has() -> "इंजन नहीं है — नया APK (2.2.0) चाहिए"
+    PhoneEngine.downloading -> "मॉडल अभी डाउनलोड हो रहा, जुड़ा नहीं"
+    phoneModel() == null -> "मॉडल अभी नहीं जुड़ा (सेटिंग → AI → ⬇ मॉडल डाउनलोड करें)"
+    !prefs.getBoolean("local_ai", true) -> "मॉडल जुड़ा है, पर सेटिंग में बंद है"
+    else -> "चालू ✓ — सवाल समझकर सही औज़ार चुनता है, नेट न हो तो छोटा जवाब देता है"
+}
+
+internal fun AppCore.notePhoneState() {
+    val l = phoneAiLine()
+    AiClient.phoneNow = " अभी का हाल: फ़ोन का AI — " + l + "।" + (if (l.startsWith("चालू")) "" else " इसे तैयार न बताएँ।")
+}
+
 /** Settings → AI: the phone AI part. */
 internal fun AppCore.phoneAiSection() {
     val c = card(GOLD)
@@ -78,12 +94,14 @@ internal fun AppCore.phoneAiSection() {
     PhoneEngine.statusView = st
     c.addView(st)
     c.addView(check("local_ai", "सवाल पहले फ़ोन पर समझे (सही टूल/स्रोत चुने); नेट न हो तो छोटा जवाब दे", true).apply { textSize = 13f })
-    c.addView(label("मॉडल लेने का तरीका: 'मॉडल पेज' खोलें, Files में से .task फ़ाइल (लगभग 1.6 GB) डाउनलोड करें और 'मॉडल फ़ाइल चुनें' से जोड़ें। हल्का विकल्प: 'छोटा मॉडल' (Gemma 3 1B, ~0.5 GB; इसके पेज पर Gemma की शर्तें आप ख़ुद मानें)।", 11f, MUTED))
+    c.addView(label("'मॉडल डाउनलोड करें' दबाएँ: मॉडल (लगभग 1.6 GB) सीधे ऐप में आकर अपने-आप जुड़ जाएगा। Wi-Fi पर करें, और पूरा होने तक ऐप खुला रखें। रुक जाए तो फिर दबाएँ, वहीं से आगे चलेगा।", 11f, MUTED))
     content.addView(c)
-    content.addView(row(action("मॉडल फ़ाइल चुनें", true) { pickPhoneModel() },
-        action("मॉडल पेज") { openPage("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct") }))
-    content.addView(row(action("छोटा मॉडल") { openPage("https://huggingface.co/litert-community/Gemma3-1B-IT") },
-        action("हटाएँ") {
+    val dl = action(if (PhoneEngine.downloading) "डाउनलोड रोकें" else if (phoneModel() == null) "⬇ मॉडल डाउनलोड करें" else "⬇ मॉडल फिर डाउनलोड", true) { }
+    dl.setOnClickListener { if (PhoneEngine.downloading) { PhoneEngine.stopDownload = true; toast("डाउनलोड रोक रहा…") } else askDownloadPhoneModel() }
+    content.addView(row(dl, action("मॉडल फ़ाइल चुनें") { pickPhoneModel() }))
+    content.addView(row(action("मॉडल पेज") { openPage("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct") },
+        action("छोटा मॉडल") { openPage("https://huggingface.co/litert-community/Gemma3-1B-IT") }))
+    content.addView(row(action("हटाएँ") {
             if (phoneModel() == null) { toast("कोई मॉडल नहीं है"); return@action }
             AlertDialog.Builder(this).setTitle("फ़ोन का मॉडल हटाएँ?").setNegativeButton("नहीं", null).setPositiveButton("हटाएँ") { _, _ ->
                 PhoneEngine.close(); phoneModelDir().listFiles()?.forEach { it.delete() }; toast("मॉडल हटा दिया"); renderSettings("ai")
@@ -91,10 +109,105 @@ internal fun AppCore.phoneAiSection() {
         }))
 }
 
+/** 2.46.2: the phone's network right now: "wifi", "mobile", "none" or "" (unknown). */
+internal fun AppCore.netKind(): String = try {
+    val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+    when {
+        caps == null -> "none"
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+        else -> ""
+    }
+} catch (e: Exception) { "" }
+
+/** 2.46.2: one button: a Wi-Fi warning first, then the download. */
+internal fun AppCore.askDownloadPhoneModel() {
+    if (!PhoneEngine.has()) { toast("इंजन नहीं है — पहले नया APK (2.2.0) चाहिए"); return }
+    if (PhoneEngine.copying.isNotEmpty()) { toast("मॉडल अभी जुड़ रहा है…"); return }
+    val free = try { android.os.StatFs(filesDir.path).availableBytes } catch (e: Exception) { Long.MAX_VALUE }
+    val have = File(phoneModelDir(), PhoneAi.DL_FILE + ".part").length()
+    if (free < PhoneAi.DL_SIZE - have + 300L * 1_048_576L) { toast("फ़ोन में जगह कम है: लगभग 2 GB ख़ाली चाहिए"); return }
+    val net = netKind()
+    val netLine = when (net) {
+        "wifi" -> "अभी फ़ोन Wi-Fi पर है ✓"
+        "mobile" -> "⚠ अभी फ़ोन मोबाइल डेटा पर है। इससे लगभग 1.6 GB डेटा ख़र्च होगा। Wi-Fi पर करना बेहतर है।"
+        "none" -> "⚠ अभी नेट नहीं जुड़ा।"
+        else -> "नेट किस तरह का है, पता नहीं चला। Wi-Fi पर ही करें।"
+    }
+    val left = (PhoneAi.DL_SIZE - have) / 1_048_576L
+    AlertDialog.Builder(this).setTitle("फ़ोन-AI मॉडल डाउनलोड करें?")
+        .setMessage("Qwen2.5 1.5B (Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 1.6 GB") + "।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।")
+        .setNegativeButton("नहीं", null)
+        .setPositiveButton(if (net == "mobile") "फिर भी डाउनलोड" else "डाउनलोड करें") { _, _ -> if (net != "none") downloadPhoneModel() else toast("पहले नेट जोड़ें") }
+        .show()
+}
+
+/** Downloads the model into the app's own storage with progress (resumes a stopped download), checks the size, then connects it. */
+internal fun AppCore.downloadPhoneModel() {
+    if (PhoneEngine.downloading) return
+    PhoneEngine.downloading = true; PhoneEngine.stopDownload = false; PhoneEngine.lastError = ""
+    PhoneEngine.copying = "डाउनलोड शुरू हो रहा…"
+    keepAlive(true, "फ़ोन-AI मॉडल डाउनलोड हो रहा")
+    renderSettings("ai")
+    Thread {
+        val dir = phoneModelDir()
+        val part = File(dir, PhoneAi.DL_FILE + ".part")
+        var msg: String
+        try {
+            var have = part.length()
+            val con = java.net.URL(PhoneAi.DL_URL).openConnection() as java.net.HttpURLConnection
+            con.instanceFollowRedirects = true; con.connectTimeout = 20_000; con.readTimeout = 60_000
+            con.setRequestProperty("User-Agent", "4G-AI-app")
+            if (have > 0) con.setRequestProperty("Range", "bytes=$have-")
+            val code = con.responseCode
+            if (code == 401 || code == 403) throw RuntimeException("मॉडल-पेज ने डाउनलोड नहीं दिया (कोड $code)। 'मॉडल पेज' से ख़ुद डाउनलोड करके 'मॉडल फ़ाइल चुनें' करें")
+            if (code == 416 && have >= PhoneAi.DL_SIZE) { /* already complete */ }
+            else {
+                if (code != 200 && code != 206) throw RuntimeException("सर्वर ने कोड $code दिया")
+                if (code == 200) have = 0L   // the server did not resume: start again
+                val total = if (code == 206) have + con.contentLengthLong else con.contentLengthLong
+                java.io.FileOutputStream(part, code == 206).use { out ->
+                    con.inputStream.use { inp ->
+                        val buf = ByteArray(1 shl 16); var n: Int; var got = have
+                        var lastT = System.currentTimeMillis(); var lastB = got
+                        while (inp.read(buf).also { n = it } > 0) {
+                            if (PhoneEngine.stopDownload) throw InterruptedException()
+                            out.write(buf, 0, n); got += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastT >= 1000L) {
+                                val speed = (got - lastB) * 1000.0 / (now - lastT) / 1_048_576.0
+                                lastT = now; lastB = got
+                                PhoneEngine.copying = PhoneAi.progressLine(got, if (total > 0) total else PhoneAi.DL_SIZE, speed)
+                                runOnUiThread { PhoneEngine.statusView?.text = phoneAiStatus() }
+                            }
+                        }
+                    }
+                }
+            }
+            con.disconnect()
+            val len = part.length()
+            if (len != PhoneAi.DL_SIZE) throw RuntimeException("फ़ाइल अधूरी: " + (len / 1_048_576L) + " / " + (PhoneAi.DL_SIZE / 1_048_576L) + " MB। फिर दबाएँ, आगे से चलेगा")
+            PhoneEngine.close()
+            dir.listFiles()?.filter { it != part }?.forEach { it.delete() }
+            if (!part.renameTo(File(dir, PhoneAi.DL_FILE))) throw RuntimeException("फ़ाइल का नाम नहीं बदला")
+            msg = "मॉडल डाउनलोड होकर जुड़ गया ✓ अब सेटिंग → सेहत → 📱 फ़ोन-AI जाँच चलाएँ"
+        } catch (e: InterruptedException) {
+            msg = "डाउनलोड रोका। फिर दबाएँ तो वहीं से आगे चलेगा"
+        } catch (e: Exception) {
+            PhoneEngine.lastError = (e.message ?: e.javaClass.simpleName).take(200)
+            msg = "डाउनलोड रुका: " + PhoneEngine.lastError
+        }
+        PhoneEngine.copying = ""; PhoneEngine.downloading = false; PhoneEngine.stopDownload = false
+        keepAlive(false)
+        runOnUiThread { toast(msg); try { if (PhoneEngine.statusView?.isAttachedToWindow == true) renderSettings("ai") } catch (e: Exception) { } }
+    }.start()
+}
+
 private fun AppCore.openPage(u: String) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: Exception) { toast("ब्राउज़र नहीं खुला") } }
 
 internal fun AppCore.pickPhoneModel() {
-    if (PhoneEngine.copying.isNotEmpty()) { toast("मॉडल अभी जुड़ रहा है…"); return }
+    if (PhoneEngine.copying.isNotEmpty() || PhoneEngine.downloading) { toast("मॉडल अभी जुड़ रहा है…"); return }
     try {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
         @Suppress("DEPRECATION")
