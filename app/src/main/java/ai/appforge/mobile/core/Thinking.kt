@@ -45,13 +45,13 @@ internal fun AppCore.packHistory(history: List<ChatTurn>, chatCount: Int): List<
 
 /** Step 5: the answer is checked by the app. ask = the same model again (for parts it skipped). */
 internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, ask: (List<ChatTurn>) -> AiAnswer): String {
-    var text = Brain.plainMath(answer)   // 2.43.1: no LaTeX on the phone
+    var text = Brain.tidyOpening(Brain.plainMath(answer))   // 2.43.1: no LaTeX on the phone • 2.46.1: no "मैंने समझा" opening, no "मालिक"
     val reqs = Toolbox.requests(text)   // 2.45.0: the AI asked for a tool: run it on the phone, then ask once more with the result
     if (reqs.isNotEmpty()) {
         stage("AI ने टूल माँगा: " + reqs.joinToString(", ") { it.first } + " — फ़ोन पर चला रहा")
         val res = reqs.joinToString("\n\n") { "[टूल " + it.first + (if (it.second.isNotBlank()) ": " + it.second.take(80) else "") + "]\n" + toolRun(it.first, it.second.ifBlank { history.lastOrNull()?.text.orEmpty().take(300) }) }
         val r = try { ask(history + ChatTurn("model", text) + ChatTurn("user", "ऐप ने आपके माँगे टूल चलाए। नतीजे:\n" + res + "\n\nअब इन्हीं नतीजों से मालिक के सवाल का पूरा जवाब दें। TOOL: दोबारा न लिखें।")) } catch (e: Exception) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
-        text = if (r.error == null && r.text.isNotBlank() && Toolbox.requests(r.text).isEmpty()) Brain.plainMath(r.text) + "\n\n🔧 ऐप ने टूल चलाया: " + reqs.joinToString(", ") { it.first }
+        text = if (r.error == null && r.text.isNotBlank() && Toolbox.requests(r.text).isEmpty()) Brain.tidyOpening(Brain.plainMath(r.text)) + "\n\n🔧 ऐप ने टूल चलाया: " + reqs.joinToString(", ") { it.first }
                else "🔧 टूल का नतीजा:\n" + res
     }
     val q = history.lastOrNull()?.text ?: ""

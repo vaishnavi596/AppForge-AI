@@ -275,7 +275,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
         .map { ChatTurn(if (it.role == "user") "user" else "model", it.text) }.toMutableList()
     if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
     val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
-    history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)। जवाब की पहली पंक्ति में 'मैंने समझा: …' लिखकर अपना समझा हुआ मतलब बताएँ" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "; फिर सीधे सही, सुधरी हुई सरल हिंदी में जवाब दें।"))
+    history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "। जवाब सीधे काम की बात से शुरू करें (कोई भूमिका नहीं, 'मैंने समझा' नहीं), सरल हिंदी में।"))
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
         val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
         if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))

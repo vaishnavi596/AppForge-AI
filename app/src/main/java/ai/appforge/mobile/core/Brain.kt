@@ -113,6 +113,19 @@ object Brain {
         return open.filter { p -> !Regex("(?m)^\\s*(\\*\\*)?(हिस्सा\\s*)?" + p.n + "\\s*[.):]").containsMatchIn(answer) }
     }
 
+    /** 2.46.1: drop an opening "मैंने समझा: …" line and speak to the user as "आप", not "मालिक". */
+    fun tidyOpening(text: String): String {
+        var t = text.trimStart()
+        val first = t.lineSequence().firstOrNull().orEmpty()
+        if (Regex("^[*_#\\s]*(मैंने\\s+समझा|मैं\\s+समझा)").containsMatchIn(first)) {
+            val rest = t.substringAfter('\n', "").trimStart()
+            val after = first.replace(Regex("^[*_#\\s]*(मैंने|मैं)\\s+समझा[*_\\s]*[:：-]?[*_\\s]*"), "").trim()
+            t = if (rest.isNotEmpty()) rest else after
+        }
+        return t.replace("मालिक को", "आपको").replace("मालिक के", "आपके").replace("मालिक की", "आपकी").replace("मालिक का", "आपका")
+            .replace("मालिक ने", "आपने").replace("मालिक से", "आपसे").replace("मालिक", "आप")
+    }
+
     /** 2.43.1: the app's real typed commands, given to the AI so it never makes one up. */
     const val COMMANDS = "CI देखो, workflow सूची, workflow चलाओ <नाम>, CI दोबारा चलाओ, ऐप बदलो: <बदलाव>, बॉट बदलो: <बदलाव>, टीवी बदलो: <बदलाव>, मदद पैकेज, चारों से: <सवाल>"
 

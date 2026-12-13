@@ -29,4 +29,12 @@ class PhoneAiTest {
         assertTrue(PhoneAi.wrap("x", "Qwen2.5-1.5B-Instruct_q8.task").endsWith("<|im_start|>assistant\n"))
         assertEquals("x", PhoneAi.wrap("x", "other.task"))
     }
+
+    @Test fun noUnderstoodOpeningAndNoMalik() {
+        assertEquals("1. CI देखना", Brain.tidyOpening("मैंने समझा: मालिक मेरी क्षमताओं की सूची चाहते हैं\n\n1. CI देखना"))
+        assertEquals("1. CI", Brain.tidyOpening("**मैंने समझा:** सूची चाहिए\n1. CI"))
+        assertEquals("आपको 'CI देखो' लिखना है", Brain.tidyOpening("मालिक को 'CI देखो' लिखना है"))
+        assertEquals("सीधा जवाब", Brain.tidyOpening("सीधा जवाब"))
+        assertTrue(AiClient.ABILITIES.contains("नेट-खोज") && AiClient.ABILITIES.contains("घड़ी") && AiClient.ABILITIES.contains("फ़ोन का अपना छोटा AI"))
+    }
 }

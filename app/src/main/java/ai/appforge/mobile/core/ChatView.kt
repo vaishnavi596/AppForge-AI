@@ -155,7 +155,8 @@ internal fun AppCore.copyHelpPack() {
 
 internal fun AppCore.stage(t: String) {
     val now = System.currentTimeMillis()
-    if (stageText.isNotEmpty() && stageText != t) steps.add(Pair(stageText, now - stageSince))
+    if (t.startsWith("✍") && stageText.startsWith("✍")) { stageText = t; return }   // 2.46.1: the streaming answer is one step, not one per piece
+    if (stageText.isNotEmpty() && stageText != t) steps.add(Pair(if (stageText.startsWith("✍")) "✍ जवाब लिखा गया (शब्द-दर-शब्द)" else stageText, now - stageSince))
     stageText = t; stageSince = now
 }
 
