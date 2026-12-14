@@ -167,7 +167,7 @@ object Agent {
         var startRound = 1
         if (resume && carry != null) { msgs = carry!!; startRound = carryRound }
         else {
-            RepoTools.resetCoverage()
+            if (RepoTools.preserve) RepoTools.preserve = false else RepoTools.resetCoverage()   // 2.47.1
             msgs = JSONArray()
             val last6 = history.takeLast(6)
             last6.forEachIndexed { i, t -> msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text.take(if (i == last6.size - 1) 26000 else 5000))) }   // 2.41.0: the last turn is the question packet
@@ -181,7 +181,8 @@ object Agent {
                 val firstLine = pl.text.lines().firstOrNull { it.isNotBlank() }?.trim() ?: ""
                 val askedBefore = history.takeLast(4).any { it.role != "user" && it.text.contains("❓ पहले यह बताइए") }
                 val ask = pl.text.lines().firstOrNull { it.trim().startsWith("पूछना:") }?.substringAfter("पूछना:")?.trim() ?: ""
-                if (firstLine.replace(" ", "").contains("साफ़:नहीं") && ask.length > 8 && !askedBefore) {
+                val reportPasted = history.any { it.text.startsWith("आधार-नियम:") }   // 2.47.1: a pasted report is never answered with a question back
+                if (firstLine.replace(" ", "").contains("साफ़:नहीं") && ask.length > 8 && !askedBefore && !reportPasted) {
                     say("❓ सवाल अधूरा लगा — अंदाज़ा लगाने की जगह आपसे पूछ रहा")
                     return Result("❓ पहले यह बताइए:\n" + ask + "\n\n(आप जवाब देंगे तो मैं कोड/रिपोर्ट पढ़कर आगे बढ़ूँगा; अगर चाहें तो लिखें 'जो ठीक लगे वही देखो'।)", RepoTools.coverage(), null, p.label)
                 }

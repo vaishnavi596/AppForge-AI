@@ -169,7 +169,7 @@ internal fun AppCore.workLog(result: String): String {
     sb.append("ऐप ").append(VERSION).append(" • ").append(java.text.SimpleDateFormat("d MMM HH:mm:ss", java.util.Locale("hi", "IN")).format(java.util.Date(workStart))).append(" • कुल ").append(total).append(" सेकंड • ").append(result).append("\n")
     sb.append("सवाल: ").append(pendingQuestion.take(120)).append("\n")
     if (usedSource.isNotEmpty()) sb.append("जवाब का स्रोत: ").append(usedSource).append("\n")
-    sb.append("गिनती: फ़ाइल/हिस्से पढ़े ").append(cnt("पढ़ रहा:")).append(" • AI को भेजे चरण ").append(list.size).append(" • नेट टूटा/फिर कोशिश ").append(cnt("नेट टूटा") + cnt("फिर कोशिश")).append(" • टाइमआउट ").append(cnt("टाइमआउट")).append(" • मॉडल बदले ").append(cnt("अगला मॉडल")).append(" • जाँच-दोबारा ").append(cnt("🔍")).append("\n")
+    sb.append("गिनती: फ़ाइल/हिस्से पढ़े ").append(maxOf(cnt("पढ़ रहा:"), RepoTools.readCount())).append(" • AI को भेजे चरण ").append(list.size).append(" • नेट टूटा/फिर कोशिश ").append(cnt("नेट टूटा") + cnt("फिर कोशिश")).append(" • टाइमआउट ").append(cnt("टाइमआउट")).append(" • मॉडल बदले ").append(cnt("अगला मॉडल")).append(" • जाँच-दोबारा ").append(cnt("🔍")).append("\n")
     sb.append("चरण:\n")
     list.forEachIndexed { i, s -> sb.append(i + 1).append(". ").append(s.first.take(220)).append(" — ").append((s.second / 100) / 10.0).append("s\n") }
     return sb.toString().take(7000)

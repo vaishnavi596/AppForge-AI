@@ -42,6 +42,8 @@ object RepoTools {
     private val evidence = StringBuilder()
     fun readCount(): Int = readSet.size   // 2.38.0: how many pieces the tools really returned (0 = the AI answered without reading)
     fun evidenceText(): String = synchronized(evidence) { evidence.toString() }
+    /** 2.47.1: set when the app has already read something for this question; the next Agent.run keeps it instead of clearing. */
+    @Volatile var preserve = false
     fun resetCoverage() { readSet.clear(); fileSet.clear(); synchronized(evidence) { evidence.setLength(0) } }
     fun coverage(): String =
         if (readSet.isEmpty()) "AI ने कोई फ़ाइल नहीं पढ़ी — जवाब सिर्फ़ अंदाज़े/बातचीत पर है"

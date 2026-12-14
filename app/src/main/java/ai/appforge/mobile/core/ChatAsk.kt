@@ -275,6 +275,10 @@ internal fun AppCore.askAi(rawQuestion: String) {
     if (Cmd.askAllEmpty(question)) { askAllNext = true; add(Msg("model", "कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा।", "info", question)); return }   // 2.46.2
     val allPre = Cmd.askAllPrefix(question)   // 2.42.0: "चारों से", "charon se", "ask all:"
     if (allPre > 0) { askAll(question.substring(allPre).trim()); return }
+    if (Slip.detect(question) && !Slip.hasOwnWords(question)) {   // 2.47.1: a pasted server status slip is read by the app itself; the AI only when something is wrong
+        val r = Slip.read(question, java.time.LocalDateTime.now())
+        if (r.problems.isEmpty() || ((secrets.get("nvidia") ?: "").isBlank() && (secrets.get("gemini") ?: "").isBlank())) { add(Msg("model", r.text, "calc", question)); return }
+    }
     notePhoneState()
     if (prefs.getString("ai_mode", "auto") == "all" && (secrets.get("nvidia") ?: "").isNotBlank()) { askAll(question); return }   // 2.44.0: chat set to "चारों से"
     val langFixed = question != rawQuestion
@@ -297,11 +301,12 @@ internal fun AppCore.askAi(rawQuestion: String) {
     val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
     history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "। जवाब सीधे काम की बात से शुरू करें (कोई भूमिका नहीं, 'मैंने समझा' नहीं), सरल हिंदी में।"))
     val bkRows = Bk1.parse(question)   // 2.47.0: a report pasted in this question is the base, not the old saved one
-    val pastedRep = question.length > 150 && Bk1.pasted(question)
+    val pastedRep = (question.length > 150 || Slip.detect(question)) && Bk1.pasted(question)
     if (pastedRep) {
         val at = Bk1.baseTime(question)
         prefs.edit().putString("bk_report", question).putLong("bk_report_at", System.currentTimeMillis()).apply()
-        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने इसी सवाल में BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'।"))
+        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने इसी सवाल में BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
+        if (Slip.detect(question)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(question, java.time.LocalDateTime.now()).text))
         if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
     }
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
@@ -394,6 +399,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
             } catch (e: Exception) {
             }
         })
+        RepoTools.resetCoverage(); RepoTools.preserve = true   // 2.47.1: what the app reads before the AI counts too
         readers.forEach { it.start() }
         readers.forEach { try { it.join(120_000L) } catch (e: Exception) { } }
         fun packed(): List<ChatTurn> = synchronized(history) { packHistory(ArrayList(history), chatCount) }

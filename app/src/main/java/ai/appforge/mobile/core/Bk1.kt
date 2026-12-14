@@ -35,13 +35,13 @@ object Bk1 {
     }
 
     /** A pasted BOT KING report or BK1 lines inside the owner's message. */
-    fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text)
+    fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text) || Slip.detect(text)
 
     /** The time the pasted report rests on (newest BK1 row, else the report's own header line). */
     fun baseTime(text: String): String {
         val r = parse(text).lastOrNull()
         if (r != null) return r.day + " " + r.time
-        val h = text.lines().firstOrNull { it.contains("BOT KING सर्वर रिपोर्ट") || it.trim().startsWith("अपडेट:") } ?: return "समय नहीं लिखा"
+        val h = text.lines().firstOrNull { it.contains("BOT KING सर्वर रिपोर्ट") || it.trim().startsWith("अपडेट:") || it.contains("पिछला नतीजा") } ?: return "समय नहीं लिखा"
         return h.trim().take(60)
     }
 
@@ -160,5 +160,77 @@ object Evidence {
         if (why.isEmpty()) sb.append("चिपकाई रिपोर्ट और ताज़ा काम-लॉग पढ़े, आँकड़े मेल खाए").append(if (twice) " (✔ कोड से दो बार जाँचा)" else "")
         else sb.append(why.joinToString("; "))
         return sb.toString()
+    }
+}
+
+/** 2.47.1: the server status slip ("स्थिति देखें": services, updater, memory, disk), read by the app itself without AI. */
+object Slip {
+    private val SVC = Regex("([A-Za-z0-9_.@-]+\\.(?:service|timer)):\\s*([a-z-]+)")
+    private val WHEN = Regex("(\\d{1,2})\\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+(\\d{1,2}):(\\d{2})")
+    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    fun detect(text: String): Boolean {
+        val svc = SVC.containsMatchIn(text)
+        return (svc && (text.contains("updater:") || text.contains("Mem:") || text.contains("load average"))) ||
+            (text.contains("स्थिति देखें") && (svc || text.contains("updater:")))
+    }
+
+    private fun slipLine(l: String): Boolean {
+        val t = l.trim()
+        return t.isEmpty() || SVC.containsMatchIn(t) || t.startsWith("updater:") || t.startsWith("Mem:") || t.startsWith("Swap:") || t.startsWith("/dev/") ||
+            t.contains("load average") || t.contains("पिछला नतीजा") || t.contains("स्थिति देखें") || t.startsWith("Filesystem") || t.contains("total") && t.contains("used")
+    }
+
+    /** True when the owner wrote something of their own besides the slip (then the AI is asked too). */
+    fun hasOwnWords(text: String): Boolean =
+        text.lines().filter { !slipLine(it) }.joinToString(" ").count { it.isLetter() } >= 4
+
+    /** Minutes between the slip's own time ("14 Dec 18:17") and now; -1 if not found. */
+    fun ageMinutes(text: String, now: java.time.LocalDateTime): Long {
+        val m = WHEN.find(text.lines().firstOrNull { it.contains("पिछला नतीजा") } ?: text) ?: return -1
+        val (d, mon, h, mi) = m.destructured
+        return try {
+            var t = java.time.LocalDateTime.of(now.year, MONTHS.indexOf(mon) + 1, d.toInt(), h.toInt(), mi.toInt())
+            if (t.isAfter(now.plusDays(1))) t = t.minusYears(1)
+            java.time.Duration.between(t, now).toMinutes()
+        } catch (e: Exception) { -1 }
+    }
+
+    class Read(val text: String, val problems: List<String>)
+
+    fun read(text: String, now: java.time.LocalDateTime): Read {
+        val probs = ArrayList<String>()
+        val ok = ArrayList<String>()
+        val svcs = SVC.findAll(text).map { it.groupValues[1] to it.groupValues[2] }.distinctBy { it.first }.toList()
+        val bad = svcs.filter { it.second != "active" }
+        if (svcs.isNotEmpty()) {
+            if (bad.isEmpty()) ok.add("${svcs.size} सेवाएँ चालू") else bad.forEach { probs.add(it.first + " " + it.second + " है (चालू नहीं)") }
+        }
+        val up = text.lines().firstOrNull { it.trim().startsWith("updater:") }?.substringAfter("updater:")
+        if (up != null) {
+            val res = Regex("\"result\"\\s*:\\s*\"([^\"]*)\"").find(up)?.groupValues?.get(1) ?: ""
+            val applied = Regex("\"applied_at\"\\s*:\\s*\"[0-9-]+ ([0-9:]+)").find(up)?.groupValues?.get(1) ?: ""
+            when {
+                res.isEmpty() -> {}
+                Regex("FAIL|ERROR|STUCK|ROLLBACK", RegexOption.IGNORE_CASE).containsMatchIn(res) -> probs.add("updater का नतीजा $res")
+                else -> ok.add("updater $res" + (if (applied.isNotEmpty()) " (आख़िरी बदलाव $applied पर लगा)" else ""))
+            }
+        }
+        val mem = text.lines().firstOrNull { it.trim().startsWith("Mem:") }?.trim()?.split(Regex("\\s+"))?.drop(1)?.mapNotNull { it.toIntOrNull() }
+        if (mem != null && mem.size >= 2) {
+            val avail = mem.last()
+            if (avail < 150) probs.add("RAM सिर्फ़ $avail MB खाली (कुल ${mem[0]})") else ok.add("RAM $avail MB खाली (कुल ${mem[0]})")
+        }
+        val disk = Regex("(\\d{1,3})%\\s+/\\s*$", RegexOption.MULTILINE).find(text)?.groupValues?.get(1)?.toIntOrNull()
+        if (disk != null) { if (disk >= 85) probs.add("डिस्क $disk% भरी") else ok.add("डिस्क $disk% भरी") }
+        val load = Regex("load average:\\s*([0-9.]+)").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+        if (load != null && load > 2.0) probs.add("सर्वर पर भार ज़्यादा ($load)")
+        val sb = StringBuilder()
+        sb.append(if (probs.isEmpty()) "✅ सर्वर ठीक है" else "⚠ सर्वर में ${probs.size} गड़बड़").append(" (ऐप ने पर्ची ख़ुद पढ़ी, AI नहीं)\n")
+        probs.forEach { sb.append("• ").append(it).append("\n") }
+        if (ok.isNotEmpty()) sb.append("• ").append(ok.joinToString(", ")).append("\n")
+        val age = ageMinutes(text, now)
+        if (age > 30) sb.append("• यह पर्ची ").append(if (age >= 120) "${age / 60} घंटे ${age % 60} मिनट" else "$age मिनट").append(" पुरानी है; अभी की हालत के लिए 'स्थिति देखें' दोबारा चलाएँ\n")
+        return Read(sb.toString().trimEnd(), probs)
     }
 }
