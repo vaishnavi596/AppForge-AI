@@ -100,6 +100,12 @@ object Bk1 {
 
     // ---- 2.47.0: the newest part of the BOT KING work log ----
 
+    const val PENDING = "docs/BOT_KING_PENDING_FIXES.md"
+    /** 2.47.2: the current pending list; the old docs/V3_PENDING_FIXES.md (30 Nov) is skipped. */
+    fun pendingPath(paths: List<String>): String =
+        if (PENDING in paths) PENDING
+        else paths.firstOrNull { it.lowercase().contains("pending") && it.endsWith(".md") && !it.contains("V3_PENDING") } ?: ""
+
     private val B = Regex("\\bB(\\d{3,4})\\b")
     fun maxB(text: String): Int = B.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
 

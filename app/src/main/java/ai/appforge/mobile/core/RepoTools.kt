@@ -155,11 +155,9 @@ object RepoTools {
             val (tc, tt) = http("https://api.github.com/repos/${r.repo}/git/trees/" + URLEncoder.encode(r.branch, "UTF-8") + "?recursive=1", "application/vnd.github+json", token)
             if (tc == 200) {
                 val arr = JSONObject(tt).optJSONArray("tree")
-                var path = ""
-                if (arr != null) for (i in 0 until arr.length()) {
-                    val p = arr.getJSONObject(i).optString("path")
-                    if (p.lowercase().contains("pending") && p.endsWith(".md")) { path = p; break }
-                }
+                val paths = ArrayList<String>()
+                if (arr != null) for (i in 0 until arr.length()) paths.add(arr.getJSONObject(i).optString("path"))
+                val path = Bk1.pendingPath(paths)   // 2.47.2: docs/BOT_KING_PENDING_FIXES.md first, never the old V3 list
                 if (path.isNotEmpty()) {
                     val (pc, pt) = fileText(r, path, token)
                     if (pc == 200 && pt.isNotBlank()) {

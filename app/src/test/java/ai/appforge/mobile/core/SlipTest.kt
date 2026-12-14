@@ -40,4 +40,9 @@ class SlipTest {
     @Test fun notASlip() {
         assertFalse(Slip.detect("BOT KING में आज कितने सौदे हुए?"))
     }
+
+    @Test fun picksTheCurrentPendingList() {
+        assertEquals("docs/BOT_KING_PENDING_FIXES.md", Bk1.pendingPath(listOf("docs/BOT_KING_DECISIONS.md", "docs/V3_PENDING_FIXES.md", "docs/BOT_KING_PENDING_FIXES.md")))
+        assertEquals("", Bk1.pendingPath(listOf("docs/V3_PENDING_FIXES.md")))
+    }
 }
