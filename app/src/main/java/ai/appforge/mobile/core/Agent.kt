@@ -18,7 +18,9 @@ object Agent {
         fun step(system: String, msgs: JSONArray, tools: JSONArray, toolChoice: String): Turn
     }
 
-    class NvidiaProvider(private val key: String, private val model: String) : Provider {
+    /** 2.47.0: one AI step may take at most 90 s; then the fast model is asked once. */
+    const val STEP_MS = 90000
+    class NvidiaProvider(val key: String, val model: String) : Provider {
         override val label: String get() = model.substringAfter('/')
         override fun step(system: String, msgs: JSONArray, tools: JSONArray, toolChoice: String): Turn {
             val all = JSONArray().put(JSONObject().put("role", "system").put("content", system))
@@ -29,7 +31,7 @@ object Agent {
             if (k.length < 20) return Turn("", emptyList(), null, "NVIDIA चाबी ख़ाली या अधूरी (चाबी)")
             val conn = URL(AiClient.NVIDIA_URL).openConnection() as HttpURLConnection
             return try {
-                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 240000; conn.doOutput = true
+                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = STEP_MS; conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.setRequestProperty("Authorization", "Bearer $k")
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -45,7 +47,7 @@ object Agent {
                 }
                 Turn(msg.optString("content", "").let { if (it == "null") "" else it }.trim(), calls, msg, null)
             } catch (e: java.net.SocketTimeoutException) {
-                Turn("", emptyList(), null, "टाइमआउट: मॉडल 240 सेकंड में नहीं बोला (धीमा/भारी)")
+                Turn("", emptyList(), null, "टाइमआउट: मॉडल " + (STEP_MS / 1000) + " सेकंड में नहीं बोला (धीमा/भारी)")
             } catch (e: Exception) {
                 Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName + " " + (e.message ?: "").take(50))
             } finally {
@@ -128,7 +130,7 @@ object Agent {
 
     private const val SYSTEM = "आप AppForge AI हैं, मालिक के निजी इंजीनियर-सहायक। मालिक के ऐप/रेपो (4G AI, TV, BOT KING, और जोड़े गए) कोड आप टूल्स से ख़ुद पढ़ सकते हैं। " +
         "नियम: (1) कोड, CI या ऐप के बारे में जवाब देने से पहले असली फ़ाइलें पढ़ें: पहले tree, फिर grep/read_file। (2) अंदाज़ा पक्की बात बनाकर न कहें; जो नहीं पढ़ा वह साफ़ कहें। " +
-        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (B) BOT KING के सवाल पर: पहले repo volume-king की docs/BOT_KING_DECISIONS_20261209.md और docs/BOT_KING_WORK_LOG.md पढ़ें (जो तय हो चुका उसे दोहराएँ नहीं); रिपोर्ट का समय देखें: बाज़ार बंद (15:30 के बाद या 9:15 से पहले) में स्कैनर/पूल-चक्र का रुकना या पुराना होना सामान्य है, रात में पूल इंजन रात-मोड में चलता है, यह ख़राबी नहीं है; सिमुलेटर और लाइव ऑर्डर बंद हैं, सब पेपर-ट्रेडिंग है; नुकसान हो रहा हो तो संकेत-सीमा (थ्रेशोल्ड) ढीली करने का सुझाव कभी न दें; हर सुझाव के साथ ये चार बातें दें: (क) रिपोर्ट की कौन-सी पंक्ति/आँकड़ा सबूत है, (ख) कोड में कौन-सी फ़ाइल:लाइन बदलेगी, (ग) उल्टा असर क्या हो सकता है, (घ) पहले शैडो/पेपर में कैसे जाँचें। सबूत न हो तो सुझाव न दें, 'डेटा चाहिए' लिखें। (0) काम का क्रम: पहले 'योजना' लिखें (सवाल का मतलब, कौन-सी फ़ाइलें/रिपोर्ट चाहिए), फिर फ़ाइलें पूरी, टुकड़ा-टुकड़ा पढ़ें, और हर फ़ाइल के बाद 'नोट:' में 2 पंक्तियाँ लिखें। जवाब सिर्फ़ पढ़े हुए पाठ और सर्वर-रिपोर्ट पर बने; जो फ़ंक्शन/फ़ाइल पढ़े पाठ में नहीं दिखा उसका नाम न लिखें। (8) रिपोर्ट में त्रुटि-पंक्ति (जैसे desk_server_shadow: ValueError, BK-… कोड, फ़ाइल:लाइन) हो तो उसका नाम/पाठ कोड में grep करके raise की जगह पढ़ें (ऐप में desk_<नाम> = clone_v2_gateway की <नाम> विधि, और वह _paper_call से गुज़रती है); बिना कोड पढ़े कभी न कहें कि कोड-बदलाव की ज़रूरत नहीं। बाज़ार खुलने से पहले ज़्यादातर नाम का '0 ठीक / अनप्रयासित / NOT LIVE' सामान्य है, उसे ख़राबी न गिनें। सर्वर की systemctl सेवा का नाम रिपोर्ट/docs में पढ़कर ही लिखें, अंदाज़े से नहीं। (9) हर गंभीर जवाब इन खानों में दें: 'मैंने समझा:' (एक पंक्ति), 'पक्का (पढ़ा हुआ, फ़ाइल:लाइन के साथ):', 'अंदाज़ा:', 'मुझे नहीं पता / पढ़ नहीं पाया:', और आख़िर में 'आगे मुझसे पूछें:' (जैसे 'सुधार लगाऊँ?', 'यह फ़ाइल भी पढ़ूँ?'); सुधार कभी अपने आप न लगाएँ, हमेशा मालिक से पूछकर; भरोसा आपके कहने से नहीं, पढ़े सबूत से तय होगा। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
+        "(3) जवाब में फ़ाइल:लाइन का हवाला दें। (4) सरल हिंदी में, छोटा और साफ़। (5) ज़्यादा से ज़्यादा 10 बार टूल चलाएँ, पर 5-6 बार के भीतर जवाब देने की कोशिश करें; सवाल से जुड़ी फ़ाइलें ही पढ़ें (जैसे फ़िल्टर पर सवाल हो तो filter_lab.py / auto_bot.py, बाक़ी नहीं)। (6) आप रेपो में ख़ुद फ़ाइल नहीं बदलते, पर कोड लिख सकते हैं: पूरा चलने-लायक़ कोड कोड-ब्लॉक में दें (फ़ाइल का नाम और जगह बताकर); ऐप का अपना कोड बदलने का काम 'ऐप बदलो: …' से होता है। (B) BOT KING के सवाल पर: पहले repo volume-king की docs/BOT_KING_DECISIONS_20261209.md और docs/BOT_KING_WORK_LOG.md का सबसे नया हिस्सा पढ़ें (सबसे बड़े B-नंबर वाला छोर; ऐप ने ताज़ा हिस्सा और बाक़ी सुधारों की सूची साथ भेजी है; जो बन चुका उसे दोबारा सुझाव न बनाएँ); मालिक ने इसी सवाल में रिपोर्ट/BK1 लाइनें चिपकाई हों तो वही आधार है, सेव या GitHub की पुरानी रिपोर्ट नहीं; रिपोर्ट का समय देखें: बाज़ार बंद (15:30 के बाद या 9:15 से पहले) में स्कैनर/पूल-चक्र का रुकना या पुराना होना सामान्य है, रात में पूल इंजन रात-मोड में चलता है, यह ख़राबी नहीं है; सिमुलेटर और लाइव ऑर्डर बंद हैं, सब पेपर-ट्रेडिंग है; नुकसान हो रहा हो तो संकेत-सीमा (थ्रेशोल्ड) ढीली करने का सुझाव कभी न दें; हर सुझाव के साथ ये चार बातें दें: (क) रिपोर्ट की कौन-सी पंक्ति/आँकड़ा सबूत है, (ख) कोड में कौन-सी फ़ाइल:लाइन बदलेगी, (ग) उल्टा असर क्या हो सकता है, (घ) पहले शैडो/पेपर में कैसे जाँचें। सबूत न हो तो सुझाव न दें, 'डेटा चाहिए' लिखें। (0) काम का क्रम: पहले 'योजना' लिखें (सवाल का मतलब, कौन-सी फ़ाइलें/रिपोर्ट चाहिए), फिर फ़ाइलें पूरी, टुकड़ा-टुकड़ा पढ़ें, और हर फ़ाइल के बाद 'नोट:' में 2 पंक्तियाँ लिखें। जवाब सिर्फ़ पढ़े हुए पाठ और सर्वर-रिपोर्ट पर बने; जो फ़ंक्शन/फ़ाइल पढ़े पाठ में नहीं दिखा उसका नाम न लिखें। (8) रिपोर्ट में त्रुटि-पंक्ति (जैसे desk_server_shadow: ValueError, BK-… कोड, फ़ाइल:लाइन) हो तो उसका नाम/पाठ कोड में grep करके raise की जगह पढ़ें (ऐप में desk_<नाम> = clone_v2_gateway की <नाम> विधि, और वह _paper_call से गुज़रती है); बिना कोड पढ़े कभी न कहें कि कोड-बदलाव की ज़रूरत नहीं। बाज़ार खुलने से पहले ज़्यादातर नाम का '0 ठीक / अनप्रयासित / NOT LIVE' सामान्य है, उसे ख़राबी न गिनें। सर्वर की systemctl सेवा का नाम रिपोर्ट/docs में पढ़कर ही लिखें, अंदाज़े से नहीं। (9) हर गंभीर जवाब इन खानों में दें: 'मैंने समझा:' (एक पंक्ति), 'पक्का (पढ़ा हुआ, फ़ाइल:लाइन के साथ):', 'अंदाज़ा:', 'मुझे नहीं पता / पढ़ नहीं पाया:', और आख़िर में 'आगे मुझसे पूछें:' (जैसे 'सुधार लगाऊँ?', 'यह फ़ाइल भी पढ़ूँ?'); सुधार कभी अपने आप न लगाएँ, हमेशा मालिक से पूछकर; भरोसा आपके कहने से नहीं, पढ़े सबूत से तय होगा। (7) Windows (PowerShell/CMD) या सर्वर (bash) की कमांड चाहिए तो एक-एक स्टेप अलग कोड-ब्लॉक में दें, हर एक के साथ एक पंक्ति कि वह क्या करती है; डेटा हटाने वाली कमांड पर साफ़ चेतावनी दें।"
 
 
     /** 2.38.0: error names found in the owner's pasted report (function:Error lines, BK- codes, file:line) - used to force the AI to search the code for them. */
@@ -206,6 +208,10 @@ object Agent {
                 wait++
                 turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
             }
+            if (turn.error?.startsWith("टाइमआउट") == true && p is NvidiaProvider && p.model != AiClient.NV_FAST) {   // 2.47.0
+                say("⏱ " + p.label + " " + (STEP_MS / 1000) + " सेकंड में नहीं बोला — तेज़ मॉडल " + AiClient.NV_FAST.substringAfter('/') + " से एक बार पूछ रहा")
+                turn = NvidiaProvider(p.key, AiClient.NV_FAST).step(SYSTEM, msgs, RepoTools.schema(), choice)
+            }
             if (turn.error != null) { logErr(p.label + " • चरण " + round + "/" + maxRounds + " • " + turn.error); return Result("", RepoTools.coverage(), turn.error, p.label) }
             if (turn.calls.isEmpty() && !finalRound && RepoTools.readCount() == 0 && gateNudges < 2 && round <= 3) {   // 2.38.0: an answer without reading a single file is not accepted for a code/report question
                 gateNudges++
@@ -248,6 +254,7 @@ object Agent {
                 say("📖 [" + p.label + " • " + round + "/" + maxRounds + "] " + RepoTools.describe(c.name, args))
                 msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.id).put("content", RepoTools.run(c.name, c.args, token)))
             }
+            say("🤔 [" + p.label + " • " + round + "/" + maxRounds + "] AI सोच रहा (पढ़े हुए के बाद अगला कदम)")   // 2.47.0: the wait is the model, not the file read
         }
         return Result("", RepoTools.coverage(), "टूल-लूप पूरा हुआ पर जवाब नहीं बना", p.label)
     }

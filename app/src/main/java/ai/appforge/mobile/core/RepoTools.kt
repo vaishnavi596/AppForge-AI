@@ -139,6 +139,39 @@ object RepoTools {
         return if (lines.isEmpty()) "इस prefix में कोई फ़ाइल नहीं" else lines.take(400).joinToString("\n") + (if (lines.size > 400) "\n… कुल ${lines.size} फ़ाइलें; prefix से छोटा करें" else "")
     }
 
+    /** 2.47.0: the newest part of the BOT KING work log and the pending-fixes list, read before a BOT KING answer, so done work is not suggested again. */
+    fun freshNote(token: String): String {
+        val r = Repo("BOT KING", BotKing.REPO, BotKing.BRANCH)
+        val sb = StringBuilder()
+        val (c, t) = fileText(r, "docs/BOT_KING_WORK_LOG.md", token)
+        if (c == 200 && t.isNotBlank()) {
+            val part = Bk1.newestPart(t, 9000)
+            readSet.add("BOT KING:docs/BOT_KING_WORK_LOG.md:newest"); fileSet.add("docs/BOT_KING_WORK_LOG.md")
+            sb.append("काम-लॉग का सबसे नया हिस्सा (सबसे बड़ा नंबर B").append(Bk1.maxB(t)).append("):\n").append(part).append("\n\n")
+        }
+        try {
+            val (tc, tt) = http("https://api.github.com/repos/${r.repo}/git/trees/" + URLEncoder.encode(r.branch, "UTF-8") + "?recursive=1", "application/vnd.github+json", token)
+            if (tc == 200) {
+                val arr = JSONObject(tt).optJSONArray("tree")
+                var path = ""
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val p = arr.getJSONObject(i).optString("path")
+                    if (p.lowercase().contains("pending") && p.endsWith(".md")) { path = p; break }
+                }
+                if (path.isNotEmpty()) {
+                    val (pc, pt) = fileText(r, path, token)
+                    if (pc == 200 && pt.isNotBlank()) {
+                        readSet.add("BOT KING:$path"); fileSet.add(path)
+                        sb.append("बाक़ी सुधारों की सूची (").append(path).append("):\n").append(pt.take(5000)).append("\n")
+                    }
+                }
+            }
+        } catch (e: Exception) { }
+        if (sb.isEmpty()) return ""
+        synchronized(evidence) { if (evidence.length < 700_000) evidence.append(sb).append('\n') }
+        return "ताज़ा बिल्ड (GitHub से अभी पढ़ा): जो इसमें हो चुका है उसे दोबारा सुझाव न बनाएँ; सुधार सुझाएँ तो पहले देखें कि वह बाक़ी सूची में है या पहले ही बन चुका।\n" + sb.toString().trimEnd()
+    }
+
     private fun readFile(r: Repo, path: String, start: Int, end: Int, token: String): String {
         val (c, t) = fileText(r, path, token)
         if (c != 200) return "फ़ाइल नहीं पढ़ी (HTTP $c): $path"

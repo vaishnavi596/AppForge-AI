@@ -1,0 +1,164 @@
+package ai.appforge.mobile.core
+
+/**
+ * 2.47.0: the BK1 health lines of a BOT KING report, read by the app itself (no AI).
+ * Line form: "BK1 d=1214-1458 tr=23/5 pnl=-575 ws=1:0.0 F=294/594 O=881/5466 C=16/21 ... qt=0 ... e=429 ..."
+ * F/O/C = median/90% data age in seconds, qt=1 = market closed, e = last error (429/502).
+ */
+object Bk1 {
+    class Row(val fields: Map<String, String>) {
+        val d: String get() = fields["d"] ?: ""
+        /** HHMM as a number (1458), or -1. */
+        val hhmm: Int get() = d.substringAfter('-', "").toIntOrNull() ?: -1
+        val market: Boolean get() = when (fields["qt"]) { "0" -> true; "1" -> false; else -> hhmm in 915..1530 }
+        fun pair(k: String): Pair<Int, Int>? {
+            val v = fields[k] ?: return null
+            val a = v.substringBefore('/').toDoubleOrNull() ?: return null
+            val b = v.substringAfter('/', "").toDoubleOrNull() ?: a
+            return Pair(a.toInt(), b.toInt())
+        }
+        val err: String get() = (fields["e"] ?: "").trim()
+        val time: String get() = if (hhmm >= 0) "%02d:%02d".format(hhmm / 100, hhmm % 100) else ""
+        val day: String get() = d.substringBefore('-').let { if (it.length == 4) it.substring(2) + "/" + it.substring(0, 2) else it }
+    }
+
+    fun parse(text: String): List<Row> = text.lines().mapNotNull { raw ->
+        val l = raw.trim()
+        val i = l.indexOf("BK1 ")
+        if (i < 0) return@mapNotNull null
+        val m = LinkedHashMap<String, String>()
+        for (tok in l.substring(i + 4).trim().split(Regex("\\s+"))) {
+            val k = tok.substringBefore('=', "")
+            if (k.isNotEmpty() && k.matches(Regex("[a-zA-Z]{1,4}"))) m[k] = tok.substringAfter('=')
+        }
+        if (m.containsKey("d")) Row(m) else null
+    }
+
+    /** A pasted BOT KING report or BK1 lines inside the owner's message. */
+    fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text)
+
+    /** The time the pasted report rests on (newest BK1 row, else the report's own header line). */
+    fun baseTime(text: String): String {
+        val r = parse(text).lastOrNull()
+        if (r != null) return r.day + " " + r.time
+        val h = text.lines().firstOrNull { it.contains("BOT KING सर्वर रिपोर्ट") || it.trim().startsWith("अपडेट:") } ?: return "समय नहीं लिखा"
+        return h.trim().take(60)
+    }
+
+    private fun mins(s: Int): String = if (s < 120) "$s सेकंड" else "%.0f मिनट".format(s / 60.0)
+
+    /** The app's own count, in plain Hindi, sure (no guessing). */
+    fun summary(rows: List<Row>): String {
+        if (rows.isEmpty()) return ""
+        val mk = rows.filter { it.market }
+        val sb = StringBuilder("ऐप ने BK1 लाइनें ख़ुद गिनीं (पक्का, AI का अंदाज़ा नहीं):\n")
+        sb.append("• कुल ").append(rows.size).append(" लाइनें: बाज़ार के समय ").append(mk.size).append(", बाज़ार बंद के बाद ").append(rows.size - mk.size).append("\n")
+        val last = mk.lastOrNull()
+        if (last != null) {
+            sb.append("• बाज़ार की आख़िरी लाइन (").append(last.time).append("): ")
+            val parts = ArrayList<String>()
+            last.pair("F")?.let { parts.add("फ्यूचर्स डेटा ${mins(it.first)} पुराना (90%: ${mins(it.second)})") }
+            last.pair("O")?.let { parts.add("ऑप्शन ${mins(it.first)} (90%: ${mins(it.second)})") }
+            last.pair("C")?.let { parts.add("कैंडल ${mins(it.first)}") }
+            last.fields["ws"]?.let { parts.add("WS " + (if (it.startsWith("1")) "चालू" else "बंद")) }
+            sb.append(parts.joinToString(", ")).append("\n")
+            val worst = mk.mapNotNull { it.pair("F")?.first }.maxOrNull()
+            if (worst != null) sb.append("• बाज़ार में फ्यूचर्स डेटा की सबसे ज़्यादा उम्र: ").append(mins(worst)).append("\n")
+        } else sb.append("• इनमें बाज़ार के समय की कोई लाइन नहीं (सब बाज़ार बंद के बाद की): डेटा का पुराना होना तब सामान्य है\n")
+        val e429 = rows.count { it.err == "429" }
+        val e502 = rows.count { it.err == "502" }
+        val m429 = mk.count { it.err == "429" }
+        if (e429 + e502 > 0) sb.append("• गड़बड़ी: 429 (बहुत ज़्यादा माँग) ").append(e429).append(" लाइनों में (बाज़ार में ").append(m429).append("), 502 (सर्वर) ").append(e502).append(" लाइनों में\n")
+        else sb.append("• किसी लाइन में 429/502 गड़बड़ी नहीं\n")
+        sb.append("जवाब में डेटा की उम्र और गड़बड़ी इन्हीं गिनतियों से बताएँ।")
+        return sb.toString()
+    }
+
+    /** Where the answer disagrees with the app's own count. Empty = no mismatch found. */
+    fun check(answer: String, rows: List<Row>): List<String> {
+        val mk = rows.filter { it.market }
+        val out = ArrayList<String>()
+        val last = mk.lastOrNull() ?: return out
+        val fMed = last.pair("F")?.first ?: last.pair("O")?.first ?: return out
+        val actualMin = fMed / 60.0
+        if (fMed >= 180) {
+            // minute claims near a freshness word: "1-3 मिनट", "2 मिनट पुराना"
+            val claims = Regex("(\\d+(?:\\.\\d+)?)\\s*(?:[–-]\\s*(\\d+(?:\\.\\d+)?))?\\s*(?:मिनट|min)").findAll(answer).mapNotNull { m ->
+                val around = answer.substring(maxOf(0, m.range.first - 60), minOf(answer.length, m.range.last + 60))
+                if (Regex("ताज़ा|ताजा|पुरान|उम्र|डेटा|देर|fresh|age|lag", RegexOption.IGNORE_CASE).containsMatchIn(around))
+                    (m.groupValues[2].ifEmpty { m.groupValues[1] }).toDoubleOrNull() else null
+            }.toList()
+            val maxClaim = claims.maxOrNull()
+            if (maxClaim != null && maxClaim < actualMin * 0.6)
+                out.add("जवाब में डेटा ${"%.0f".format(maxClaim)} मिनट तक पुराना बताया, पर ${last.time} की BK1 लाइन में फ्यूचर्स डेटा ${mins(fMed)} पुराना है")
+            else if (maxClaim == null && Regex("डेटा[^।\\n]{0,30}(ताज़ा|ताजा)|(ताज़ा|ताजा)[^।\\n]{0,15}डेटा|fresh data|data is fresh", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+                out.add("जवाब में डेटा ताज़ा बताया, पर ${last.time} की BK1 लाइन में फ्यूचर्स डेटा ${mins(fMed)} पुराना है")
+        }
+        if (mk.any { it.err == "429" } && !answer.contains("429")) out.add("बाज़ार के समय 429 गड़बड़ी (बहुत ज़्यादा माँग) आई, जवाब में उसका ज़िक्र नहीं")
+        return out
+    }
+
+    // ---- 2.47.0: the newest part of the BOT KING work log ----
+
+    private val B = Regex("\\bB(\\d{3,4})\\b")
+    fun maxB(text: String): Int = B.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+
+    /** The newest part of a log: the end with the higher B-numbers (top or bottom), cut at a "## " heading when one is near. */
+    fun newestPart(text: String, maxChars: Int = 9000): String {
+        if (text.length <= maxChars) return text
+        val head = text.take(maxChars)
+        val tail = text.takeLast(maxChars)
+        return if (maxB(head) > maxB(tail)) {
+            val j = head.lastIndexOf("\n## ")
+            if (j > maxChars / 2) head.substring(0, j) else head
+        } else {
+            val i = tail.indexOf("\n## ")
+            if (i in 0 until maxChars / 2) tail.substring(i + 1) else tail
+        }
+    }
+}
+
+/** 2.47.0: the confidence line and the change commands of a BOT KING answer come from what the app really read, not from the AI's own words. */
+object Evidence {
+    const val ASK = "(यह सुधार करवाना हो तो आप कहें)"
+    private val CMD = Regex("^\\s*[`*>\\-•]*\\s*(बॉट|ऐप|टीवी) बदलो:")
+    private val FILE_LINE = Regex("\\b[A-Za-z0-9_./-]+\\.(py|kt|sh|md|yml|yaml|json|toml|js|ts):\\d+")
+
+    /** "बॉट बदलो:" style commands stay only when the answer cites a file:line and rests on a report; otherwise they become a plain offer. */
+    fun gateCommands(answer: String, hasReport: Boolean): String {
+        if (!answer.lines().any { CMD.containsMatchIn(it) }) return answer
+        if (hasReport && FILE_LINE.containsMatchIn(answer)) return answer
+        val noBlocks = Regex("```[^\\n]*\\n((?:[ \\t]*(?:बॉट|ऐप|टीवी) बदलो:[^\\n]*\\n)+)```").replace(answer) { ASK }
+        val out = ArrayList<String>()
+        for (l in noBlocks.lines()) {
+            val nl = if (CMD.containsMatchIn(l)) ASK else l
+            if (nl == ASK && out.lastOrNull()?.trim() == ASK) continue
+            out.add(nl)
+        }
+        return out.joinToString("\n")
+    }
+
+    /** Drops the AI's own "भरोसा" lines and check marks, adds any mismatch, and writes the app's own confidence with its reason. */
+    fun finish(answer: String, pasted: Boolean, logRead: Boolean, codeRead: Boolean, twice: Boolean, unverified: Boolean, mismatch: List<String>): String {
+        val body = answer.lines()
+            .filter { !it.trim().trimStart('*', '•', '-', ' ').startsWith("भरोसा") }
+            .joinToString("\n").replace("(✔ कोड से दो बार जाँचा)", "").trimEnd()
+        val sb = StringBuilder(body)
+        if (mismatch.isNotEmpty()) sb.append("\n\n⚠ ऐप की अपनी गिनती से मेल नहीं:\n").append(mismatch.joinToString("\n") { "• $it" })
+        val why = ArrayList<String>()
+        if (!pasted) why.add("इस सवाल में रिपोर्ट नहीं चिपकाई, सेव/पुरानी रिपोर्ट पर टिका")
+        if (!logRead) why.add("काम-लॉग का ताज़ा हिस्सा नहीं पढ़ पाया")
+        if (!codeRead) why.add("कोड नहीं पढ़ा")
+        if (unverified) why.add("कुछ नाम पढ़े कोड में नहीं मिले")
+        if (mismatch.isNotEmpty()) why.add("AI का दावा ऐप की गिनती से अलग")
+        val level = when {
+            why.isEmpty() -> "ऊँचा"
+            mismatch.isNotEmpty() || !codeRead || unverified -> "कम"
+            else -> "मध्यम"
+        }
+        sb.append("\n\nभरोसा: ").append(level).append(" — ")
+        if (why.isEmpty()) sb.append("चिपकाई रिपोर्ट और ताज़ा काम-लॉग पढ़े, आँकड़े मेल खाए").append(if (twice) " (✔ कोड से दो बार जाँचा)" else "")
+        else sb.append(why.joinToString("; "))
+        return sb.toString()
+    }
+}

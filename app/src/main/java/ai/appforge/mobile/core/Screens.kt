@@ -265,6 +265,7 @@ internal fun AppCore.renderJournal() {
         val c = card(GOLD)
         c.addView(label("ताज़ा काम का सारांश (याद में भी सेव)", 14f, GOLD, true))
         c.addView(label(sum, 12f))
+        c.addView(row(action("📋 कॉपी") { copyText("जर्नल सारांश", sum) }))   // 2.47.0
         content.addView(c)
     }
     content.addView(label("✍ अपना नोट (जर्नल में लिखें)", 14f, GOLD, true))

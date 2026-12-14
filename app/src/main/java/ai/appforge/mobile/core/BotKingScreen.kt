@@ -137,6 +137,7 @@ internal fun AppCore.renderBotKing() {
         val c = card(GOLD)
         c.addView(label("सर्वर (रिपोर्ट की ख़ास लाइनें)", 14f, GOLD, true))
         BotKing.keyLines(report).take(18).forEach { c.addView(label(it, 12f)) }
+        c.addView(row(action("📋 पूरी रिपोर्ट कॉपी") { copyText("BOT KING रिपोर्ट", report) }))   // 2.47.0
         content.addView(c)
         val f = card()
         f.addView(label("📘 हल-किताब की जाँच", 14f, GOLD, true))

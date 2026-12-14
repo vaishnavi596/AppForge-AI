@@ -117,7 +117,7 @@ internal fun AppCore.bubble(m: Msg): View {
     box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
     if (!mine) {   // 2.44.0: all actions small, in one row (sideways scroll if needed)
         val btns = row()
-        btns.addView(mini("कॉपी") { copyText("AppForge", m.text) })
+        btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text) })
         if (m.q.isNotEmpty()) {
             if (m.src == "ai" || m.src == "web") btns.addView(mini("याद") { notebook.add(m.q, m.text); toast("याद में सेव हुआ") })
             if (m.src == "ai") btns.addView(mini("सही") {   // 2.41.0: a sure answer is used by the app itself next time (no AI)
@@ -224,7 +224,8 @@ internal fun AppCore.makeStatusStrip(): LinearLayout {
             try { add(Msg("model", workLog("⏹ आपने रोका"), "info")) } catch (e: Exception) { }
         }
     }
-    r.addView(sp); r.addView(tv); r.addView(rb); r.addView(stopBtn)   // 2.44.0: one row: spinner, what it is doing, retry, stop
+    val copyBtn = action("📋") { copyText("काम का लॉग", workLog("⏳ अभी चल रहा")) }   // 2.47.0: the live step log can be copied while it runs
+    r.addView(sp); r.addView(tv); r.addView(rb); r.addView(copyBtn); r.addView(stopBtn)   // 2.44.0: one row: spinner, what it is doing, retry, stop
     statusStop = stopBtn
     val st = label("", 11f, MUTED)
     col.addView(r); col.addView(st)
@@ -360,7 +361,12 @@ internal fun AppCore.chatTopBar(): LinearLayout {
         val names = arrayOf("अपने-आप: पहले ऐप, फिर मुख्य AI", "सिर्फ़ ऐप: AI से अपने-आप न पूछे", "चारों से: AI का हर सवाल चारों NVIDIA मॉडल से")
         AlertDialog.Builder(act).setTitle("जवाब कौन दे?").setItems(names) { _, w -> prefs.edit().putString("ai_mode", keys[w]).apply(); renderChat() }.show()
     })
-    bar.addView(chip("नई बात") { chat.clear(); saveChat(); renderChat() })
+    bar.addView(chip("🧹 चैट साफ़") {   // 2.47.0: clears the chat page only (memory, lists and keys stay)
+        if (busy) { toast("पहले काम पूरा होने दें या ⏹ रोकें"); return@chip }
+        AlertDialog.Builder(act).setTitle("चैट साफ़ करें?").setMessage("इस पन्ने की सारी बातचीत हट जाएगी। याद (नोटबुक), सूचियाँ और चाबियाँ वैसी ही रहेंगी।")
+            .setPositiveButton("साफ़ करें") { _, _ -> chat.clear(); lastPacket = ""; prefs.edit().remove("pending_q").putInt("pending_n", 0).apply(); saveChat(); renderChat(); toast("चैट साफ़ हो गई") }
+            .setNegativeButton("रहने दें", null).show()
+    })
     val sp = View(this); sp.layoutParams = LinearLayout.LayoutParams(0, 1, 1f); bar.addView(sp)
     bar.addView(TextView(this).apply { text = "v" + VERSION; textSize = 10f; setTextColor(MUTED); setPadding(0, 0, dp(6), 0) })
     bar.addView(chip("सेटिंग") { renderSettings() })

@@ -216,7 +216,8 @@ internal fun AppCore.askAll(question: String) {
         var truthNote = ""
         if (bkQ && ghTok.isNotBlank()) {
             val sb = StringBuilder()
-            for (path in listOf("docs/BOT_KING_DECISIONS_20261209.md", "docs/BOT_KING_WORK_LOG.md")) {
+            try { val fn = RepoTools.freshNote(ghTok); if (fn.isNotEmpty()) sb.append(fn.take(12000)).append("\n\n") } catch (e: Exception) { }   // 2.47.0: the newest log part, not lines 1-300
+            for (path in listOf("docs/BOT_KING_DECISIONS_20261209.md")) {
                 val t = try { RepoTools.run("read_file", JSONObject().put("repo", "vaishnavi596/volume-king").put("path", path).put("start", 1).put("end", 300).toString(), ghTok) } catch (e: Exception) { "" }
                 if (t.isNotBlank() && !t.startsWith("फ़ाइल नहीं")) sb.append(t.take(9000)).append("\n\n")
             }
@@ -295,6 +296,14 @@ internal fun AppCore.askAi(rawQuestion: String) {
     if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
     val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
     history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "। जवाब सीधे काम की बात से शुरू करें (कोई भूमिका नहीं, 'मैंने समझा' नहीं), सरल हिंदी में।"))
+    val bkRows = Bk1.parse(question)   // 2.47.0: a report pasted in this question is the base, not the old saved one
+    val pastedRep = question.length > 150 && Bk1.pasted(question)
+    if (pastedRep) {
+        val at = Bk1.baseTime(question)
+        prefs.edit().putString("bk_report", question).putLong("bk_report_at", System.currentTimeMillis()).apply()
+        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने इसी सवाल में BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'।"))
+        if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
+    }
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
         val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
         if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
@@ -308,7 +317,8 @@ internal fun AppCore.askAi(rawQuestion: String) {
     try { val kc = Knowledge.contextFor(question); if (kc.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", kc)) } catch (e: Exception) { }   // 2.37.0: the AI is asked last, with the best knowledge entries as context
     val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
     val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
-    val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    val codeQ = pastedRep || Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    var logRead = false
     var codeRead = false
     val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
     var ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल|एरर|\\berror\\b|फेल|\\bfail|बिल्ड|\\bbuild\\b|ऐप बदलो|सुधार|कमी|दिक्कत", RegexOption.IGNORE_CASE).containsMatchIn(question)
@@ -376,6 +386,14 @@ internal fun AppCore.askAi(rawQuestion: String) {
             } catch (e: Exception) {
             }
         })
+        if (codeQ && (secrets.get("github") ?: "").isNotBlank()) readers.add(Thread {   // 2.47.0: the newest builds and the pending list, so done work is not suggested again
+            try {
+                stage("BOT KING का ताज़ा काम-लॉग और बाक़ी सुधार पढ़ रहा")
+                val fn = RepoTools.freshNote(secrets.get("github") ?: "")
+                if (fn.isNotEmpty()) { synchronized(history) { history.add(history.size - 1, ChatTurn("user", fn)) }; logRead = true }
+            } catch (e: Exception) {
+            }
+        })
         readers.forEach { it.start() }
         readers.forEach { try { it.join(120_000L) } catch (e: Exception) { } }
         fun packed(): List<ChatTurn> = synchronized(history) { packHistory(ArrayList(history), chatCount) }
@@ -398,7 +416,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
                 stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                 val rep = (prefs.getString("bk_report", "") ?: "")
                 val histA = ArrayList(packed())
-                if (rep.length > 200 && codeQ) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
+                if (rep.length > 200 && codeQ && !pastedRep) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
                 val ar = Agent.runLane(nvKey, histA, ghTok) { m -> runOnUiThread { stage(m) } }
                 if (ar.error == null) {
                     bump("nv_ok"); usedSource = "NVIDIA " + ar.model.substringAfter('/') + " (टूल)"
@@ -466,6 +484,8 @@ internal fun AppCore.askAi(rawQuestion: String) {
             }
         }
         val serious = codeQ || tvQ || ciQ
+        var twice = false
+        var unver = false
         if (ans.error == null && serious && codeRead && nvKey.isNotBlank() && ans.text.length > 400 && RepoTools.readCount() > 0) {   // 2.4/2.9: second NVIDIA pass cross-checks the draft against the real code and states its confidence
             stage("NVIDIA • " + AiClient.nvModel.substringAfter('/') + " से कोड-मिलान (दूसरी जाँच)")
             try {
@@ -474,7 +494,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
                 h2.add(ChatTurn("user", "ऊपर के जवाब को जाँचो। पहले देखो कि मालिक ने असल में क्या पूछा था और जवाब ठीक उसी का है या नहीं; सवाल कोड का न हो तो कोड की बातें हटाकर सीधा जवाब दो। जो फ़ाइल या फ़ंक्शन ऊपर दिए कोड और सूची में नहीं मिलता उसे हटाओ। अंतिम जवाब सरल बोलचाल की हिंदी में, छोटा, बिना तालिका और बिना भारी चिह्नों के लिखो। कोड के बदलाव की बात हो तभी फ़ाइल, फ़ंक्शन और क्या बदलना है बताओ। जो पक्का नहीं उसे साफ़ कहो। सबसे आख़िर में अलग पंक्ति में सिर्फ़ यह लिखो: 'भरोसा: ऊँचा' या 'भरोसा: मध्यम' या 'भरोसा: कम', फिर ' — ' और 5-8 शब्दों में आधार (जैसे 'कोड की फ़ाइल से मिलान हुआ' या 'सिर्फ़ अंदाज़ा')।"))
                 val r2 = AiClient.nvidiaDirect(nvKey, h2)
                 bump(if (r2.error == null) "nv_ok" else "nv_err")
-                if (r2.error == null && r2.text.length > 30) ans = AiAnswer(r2.text.trim() + "\n(✔ कोड से दो बार जाँचा)", ans.sources)
+                if (r2.error == null && r2.text.length > 30) { ans = AiAnswer(r2.text.trim() + "\n(✔ कोड से दो बार जाँचा)", ans.sources); twice = true }
             } catch (e: Exception) {
             }
         } else if (ans.error == null && serious && !codeRead) {
@@ -483,6 +503,7 @@ internal fun AppCore.askAi(rawQuestion: String) {
         if (ans.error == null && serious && codeRead) {   // 2.23.0: names that were not in the code the AI was given are flagged, and the confidence is lowered
             val miss = try { unverifiedNames(ans.text, history) } catch (e: Exception) { emptyList() }
             if (miss.isNotEmpty()) {
+                unver = true
                 val body = ans.text.lines().filter { !it.trim().startsWith("भरोसा:") && !it.contains("कोड से दो बार जाँचा") }.joinToString("\n").trimEnd()
                 ans = AiAnswer(body + "\n\n⚠ अनजाँचे नाम (पढ़े गए कोड में नहीं मिले, ग़लत हो सकते हैं): " + miss.joinToString(", ") + "\nभरोसा: कम — ऊपर के कुछ नाम पढ़े कोड से मेल नहीं खाए", ans.sources)
             }
@@ -492,6 +513,13 @@ internal fun AppCore.askAi(rawQuestion: String) {
             val pk = packed()
             ans = AiAnswer(checkAnswer(ans.text, pk, question) { h -> if (clPrimary) AiClient.claude(clKey, h) else if (nvKey.isNotBlank()) AiClient.nvidiaDirect(nvKey, h, false) else AiClient.ask(key, model, h, false) }, ans.sources)
             brainPlan = null
+        }
+        if (ans.error == null && codeQ) {   // 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
+            try {
+                val mism = Bk1.check(ans.text, bkRows)
+                val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
+                ans = AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
+            } catch (e: Exception) { }
         }
         if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
             val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
