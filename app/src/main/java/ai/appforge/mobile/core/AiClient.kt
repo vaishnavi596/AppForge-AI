@@ -570,8 +570,9 @@ object AiClient {
             }
             val pro = names.filter { it.contains("pro") && it.startsWith("gemini") }.take(2)
             val bad = listOf("tts", "image", "live", "audio", "native", "robotics", "computer", "embedding", "thinking-exp", "vision")
-            val flash = gen.filter { it.startsWith("gemini") && it.contains("flash") && bad.none { b -> it.contains(b) } }
-            val cands = (listOf(DEFAULT_MODEL) + flash.sortedBy { if (it.contains("lite")) 0 else 1 }).distinct().take(5)
+            val flash = gen.filter { it.startsWith("gemini") && (it.contains("flash") || it.startsWith("gemini-4")) && bad.none { b -> it.contains(b) } }   // 2.49.1: the new Gemini 4 family (e.g. gemini-4-hydrogen) is tried too
+            val g4 = flash.filter { it.startsWith("gemini-4") }
+            val cands = (g4.take(2) + listOf(DEFAULT_MODEL) + flash.filter { !it.startsWith("gemini-4") }.sortedBy { if (it.contains("lite")) 0 else 1 }).distinct().take(6)
             val tests = ArrayList<String>()
             lastBestGemini = ""
             var bestMs = Long.MAX_VALUE
