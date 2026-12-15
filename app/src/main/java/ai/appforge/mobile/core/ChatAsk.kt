@@ -260,13 +260,27 @@ internal fun AppCore.fixLang(q: String): String {
     return t
 }
 
-/** 2.23.0: names the answer uses (`func()` or file.py) that appear in NONE of the code/context given to the AI = probably invented. */
+/** 2.23.0 / 2.49.0: names and numbers the answer uses that are NOT in what was really given or read = probably invented. Files must have been read by the tools (a mention in a log is not reading), or be written by the owner himself. */
 internal fun AppCore.unverifiedNames(answer: String, history: List<ChatTurn>): List<String> {
     val ctx = history.joinToString("\n") { it.text }
-    val names = LinkedHashSet<String>()
-    Regex("`([A-Za-z_][A-Za-z0-9_]{3,})\\(\\)`").findAll(answer).forEach { names.add(it.groupValues[1]) }
-    Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,}\\.py)\\b").findAll(answer).forEach { names.add(it.groupValues[1]) }
-    return names.filter { !ctx.contains(it) }.take(8)
+    val ownerText = history.filter { it.role == "user" && !it.text.startsWith("आधार-नियम") && !it.text.startsWith("पिछले संदेश") }.joinToString("\n") { it.text }
+    val read = RepoTools.readFileNames()
+    val evid = RepoTools.evidenceText()
+    val out = LinkedHashSet<String>()
+    Regex("`([A-Za-z_][A-Za-z0-9_]{3,})\\(\\)`").findAll(answer).forEach { val n = it.groupValues[1]; if (!ctx.contains(n) && !evid.contains(n)) out.add(n + "()") }
+    Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,}\\.(?:py|kt|sh))\\b").findAll(answer).forEach { val n = it.groupValues[1]; if (n !in read && !ownerText.contains(n)) out.add(n + " (पढ़ी नहीं)") }
+    // numbers: 3+ digits or a number with %, मिनट, MB, सेकंड, बार, ₹ that appears nowhere in the report/facts/files given
+    val src = (ctx + "\n" + evid).replace(",", "")
+    val clean = answer.lines().filter { !it.trim().startsWith("भरोसा") }.joinToString("\n").replace(",", "")
+    val numRe = Regex("(?<![\\w.:/-])(\\d{3,}(?:\\.\\d+)?|\\d+(?:\\.\\d+)?(?=\\s*(?:%|मिनट|MB|सेकंड|बार|रुपये|₹)))")
+    val bad = LinkedHashSet<String>()
+    numRe.findAll(clean).forEach { m ->
+        val n = m.groupValues[1]
+        val asYear = n.length == 4 && n.startsWith("20")
+        if (!asYear && !Regex("(?<![\\d.])" + Regex.escape(n) + "(?![\\d])").containsMatchIn(src)) bad.add(n)
+    }
+    if (bad.size >= 2) out.add("संख्याएँ रिपोर्ट/फ़ाइल में नहीं मिलीं: " + bad.take(6).joinToString(" "))
+    return out.take(8).toList()
 }
 
 internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
@@ -558,7 +572,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
-                val mism = Bk1.check(ans.text, bkRows)
+                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
                 ans = AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
             } catch (e: Exception) { }

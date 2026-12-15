@@ -229,6 +229,19 @@ object Slip {
         } catch (e: Exception) { -1 }
     }
 
+    /** 2.49.0: where the AI contradicts the slip's own numbers (e.g. "डिस्क 36% खाली" when the slip says 36% भरी). */
+    fun check(answer: String, slip: String): List<String> {
+        if (!detect(slip)) return emptyList()
+        val out = ArrayList<String>()
+        val disk = Regex("(\\d{1,3})%\\s+/\\s*$", RegexOption.MULTILINE).find(slip)?.groupValues?.get(1)
+        if (disk != null) {
+            val wrong = Regex("डिस्क[^।\\n]{0,30}" + disk + "\\s*%\\s*(खाली|free)", RegexOption.IGNORE_CASE).containsMatchIn(answer) ||
+                Regex(disk + "\\s*%\\s*(खाली|free)[^।\\n]{0,15}डिस्क", RegexOption.IGNORE_CASE).containsMatchIn(answer)
+            if (wrong) out.add("पर्ची में डिस्क $disk% भरी है, जवाब में $disk% खाली लिखा")
+        }
+        return out
+    }
+
     class Read(val text: String, val problems: List<String>)
 
     fun read(text: String, now: java.time.LocalDateTime): Read {

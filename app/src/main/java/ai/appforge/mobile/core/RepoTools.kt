@@ -40,6 +40,8 @@ object RepoTools {
     private val fileSet = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     /** 2.24.0: everything the tools really returned (capped) - the answer's names are checked against it. */
     private val evidence = StringBuilder()
+    /** 2.49.0: base names of files the tools really returned (not merely listed or mentioned in a log). */
+    fun readFileNames(): Set<String> = synchronized(fileSet) { fileSet.map { it.substringAfterLast('/') }.toSet() }
     fun readCount(): Int = readSet.size   // 2.38.0: how many pieces the tools really returned (0 = the AI answered without reading)
     fun evidenceText(): String = synchronized(evidence) { evidence.toString() }
     /** 2.47.1: set when the app has already read something for this question; the next Agent.run keeps it instead of clearing. */
