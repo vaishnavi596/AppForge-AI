@@ -148,7 +148,7 @@ object AiClient {
         } catch (e: Exception) { Pair(null, "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
-    private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM): AiAnswer {
+    private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()
         history.takeLast(20).forEach { t ->
@@ -164,7 +164,7 @@ object AiClient {
         return try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 20000
-            conn.readTimeout = 90000
+            conn.readTimeout = readMs
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
@@ -563,12 +563,15 @@ object AiClient {
             val names = ArrayList<String>()
             if (arr != null) for (i in 0 until arr.length()) names.add(arr.getJSONObject(i).optString("name").removePrefix("models/"))
             val pro = names.filter { it.contains("pro") && it.startsWith("gemini") }.take(2)
-            val t0 = System.currentTimeMillis()
-            val test = gemini(k, DEFAULT_MODEL, listOf(ChatTurn("user", "एक शब्द में उत्तर दो: ठीक?")), false)
-            val ms = System.currentTimeMillis() - t0
-            "✔ चाबी चलती है • " + names.size + " मॉडल दिखे • Pro: " + (if (pro.isEmpty()) "नहीं दिखा" else pro.joinToString(", ")) + " • परीक्षण-सवाल: " +
-                (if (test.error == null) "ठीक (" + ms + " ms)" else "फेल " + (test.error ?: "").take(60)) +
-                "\nध्यान: Google AI Plus ऑफ़र खाते का है; API चाबी की सीमा (प्रति मिनट/दिन) उससे नहीं बदलती — वह Google AI Studio में चाबी के प्रोजेक्ट से तय होती है।"
+            val tests = ArrayList<String>()
+            for (m in listOf(DEFAULT_MODEL, "gemini-2.5-flash", "gemini-2.0-flash")) {   // 2.48.2: each model gets 30 s; the timings show which one is slow
+                val t0 = System.currentTimeMillis()
+                val test = gemini(k, m, listOf(ChatTurn("user", "एक शब्द में उत्तर दो: ठीक?")), false, SYSTEM, 30000)
+                val ms = System.currentTimeMillis() - t0
+                tests.add(m + ": " + (if (test.error == null) "ठीक " + ms + " ms" else "फेल " + (test.error ?: "").take(70) + " (" + ms + " ms)"))
+            }
+            "✔ चाबी चलती है • " + names.size + " मॉडल दिखे • Pro: " + (if (pro.isEmpty()) "नहीं दिखा" else pro.joinToString(", ")) + "\n\nपरीक्षण-सवाल:\n" + tests.joinToString("\n") +
+                "\n\nध्यान: Google AI Plus ऑफ़र खाते का है; API चाबी की सीमा (प्रति मिनट/दिन) उससे नहीं बदलती — वह Google AI Studio में चाबी के प्रोजेक्ट से तय होती है।"
         } catch (e: Exception) {
             "Gemini जाँच नहीं हो पाई: " + e.javaClass.simpleName
         }
