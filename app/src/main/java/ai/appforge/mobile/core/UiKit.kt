@@ -73,7 +73,7 @@ internal fun AppCore.textBox(value: String): android.widget.ScrollView = android
 }
 
 /** 2.48.4: info dialog with selectable text + "कॉपी सारा" + "ठीक". */
-internal fun AppCore.showText(title: String, value: String, act: android.app.Activity = this) {
+internal fun AppCore.showText(title: String, value: String, act: android.content.Context = this) {
     android.app.AlertDialog.Builder(act).setTitle(title).setView(textBox(value))
         .setPositiveButton("ठीक", null).setNeutralButton("📋 सारा कॉपी") { _, _ -> copyText(title, value) }.show()
 }
