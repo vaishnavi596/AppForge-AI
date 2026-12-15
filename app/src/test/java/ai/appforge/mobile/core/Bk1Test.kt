@@ -68,4 +68,39 @@ class Bk1Test {
         val low = Evidence.finish("जवाब", true, true, true, true, false, listOf("डेटा ताज़ा बताया"))
         assertTrue(low, low.contains("भरोसा: कम") && low.contains("⚠ ऐप की अपनी गिनती"))
     }
+
+    // 2.47.5
+    private val preOpen = """
+        छोटी रिपोर्ट: BK1 d=1215-0905 tr=0/0 ws=1:0.0 F=61733/61913 O=32606/35410 C=1201/1218 qt=1 ox=TMCV:502
+        छोटी रिपोर्ट: BK1 d=1215-0912 tr=0/0 ws=1:0.1 F=61809/62289 O=32982/35786 C=38/48 qt=0
+    """.trimIndent()
+
+    @Test fun preOpenIsNotClosedNorMarket() {
+        val rows = Bk1.parse(preOpen)
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it.preOpen } && rows.none { it.market })
+        val sm = Bk1.summary(rows)
+        assertTrue(sm, sm.contains("pre-open") && sm.contains("09:12"))
+        val mm = Bk1.check("बाज़ार बंद है इसलिए सब सामान्य है", rows)
+        assertTrue(mm.toString(), mm.any { it.contains("pre-open") })
+        assertTrue(Bk1.check("बाज़ार खुलने से पहले (pre-open) की लाइन है", rows).isEmpty())
+    }
+
+    @Test fun followUpAndKeyLines() {
+        assertTrue(Bk1.FOLLOW.containsMatchIn("BOT KING V3 रिपोर्ट की जाँच"))
+        assertFalse(Bk1.FOLLOW.containsMatchIn("आज मौसम कैसा है"))
+        val big = "BOT KING V3 • पूरी रिपोर्ट\n" + (1..300).joinToString("\n") { "पंक्ति $it" } + "\n" + preOpen
+        val k = Bk1.keyLines(big)
+        assertTrue(k.startsWith("BOT KING V3") && k.contains("d=1215-0912") && !k.contains("पंक्ति 200"))
+    }
+
+    @Test fun agentMarksUnreadNames() {
+        val t = Agent.markUnread("देखें `refresh_all()` और server.py", listOf("refresh_all"))
+        assertTrue(t, t.contains("`refresh_all()` (⚠ अनपढ़ा)") && t.contains("⚠ अनजाँचे नाम") && !t.contains("server.py (⚠"))
+    }
+
+    @Test fun scanPutsCodeFirst() {
+        val o = RepoTools.scanOrder(listOf("docs/LOG.md", "a/__pycache__/x.py", "conf.json", "ops/report.sh", "server.py", "img.png"))
+        assertEquals(listOf("ops/report.sh", "server.py", "conf.json", "docs/LOG.md"), o)
+    }
 }

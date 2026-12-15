@@ -87,7 +87,7 @@ object RepoTools {
             .put(tool("tree", "List files of a repo (optionally only under a path prefix) with sizes. Use this first to find the right file.", JSONObject().put("repo", s("repo name or owner/repo")).put("prefix", s("optional path prefix, e.g. backend/")), listOf("repo")))
             .put(tool("read_file", "Read numbered lines of one file (max about 250 lines per call; call again with a later start to continue).", JSONObject().put("repo", s("repo name")).put("path", s("file path from tree")).put("start", n("first line, default 1")).put("end", n("last line, default start+249")), listOf("repo", "path")))
             .put(tool("grep", "Find lines matching a text in ONE file (case-insensitive). Returns line numbers so you can read_file around them.", JSONObject().put("repo", s("repo name")).put("path", s("file path")).put("pattern", s("text to find")), listOf("repo", "path", "pattern")))
-            .put(tool("search", "Search code across a repo (GitHub code search; only the default branch is indexed, so prefer tree+grep for non-default branches).", JSONObject().put("repo", s("repo name")).put("query", s("words to search")), listOf("repo", "query")))
+            .put(tool("search", "Search a text across ALL files of a repo (.py, .sh, .kt, configs). Use it to find where a line or key is built, e.g. \"BK1 \" or \"छोटी रिपोर्ट\", instead of grepping file after file. If GitHub's index has nothing, the app reads every code file itself.", JSONObject().put("repo", s("repo name")).put("query", s("words to search")), listOf("repo", "query")))
             .put(tool("ci", "Latest GitHub Actions status of the owner's repos.", JSONObject(), emptyList()))
             .put(tool("clock", "The phone clock now: time, day and date (India time). Use it for any question about now / today.", JSONObject(), emptyList()))
             .put(tool("calc", "Exact calculator on the phone (no guessing): + - * / ^ % sqrt and brackets, e.g. (1200-450)*12/100. Use it for every number you state.", JSONObject().put("expr", s("arithmetic expression")), listOf("expr")))
@@ -196,12 +196,44 @@ object RepoTools {
         return "[" + path + " में " + hits.size + " मिलान" + (if (hits.size > 40) ", पहले 40" else "") + "]\n" + hits.take(40).joinToString("\n") { (it + 1).toString() + ": " + lines[it].take(200) }
     }
 
+    /** 2.47.5: every code/script file of the repo read by the app and searched for the text (code first, docs last). */
+    internal fun scanOrder(paths: List<String>): List<String> {
+        val code = listOf(".py", ".sh", ".kt", ".kts", ".java", ".js", ".ts")
+        val conf = listOf(".yml", ".yaml", ".toml", ".json", ".txt", ".gradle", ".xml", ".html")
+        fun rank(p: String) = if (code.any { p.endsWith(it) }) 0 else if (conf.any { p.endsWith(it) }) 1 else 2
+        return paths.filter { p -> TEXT.any { p.endsWith(it) } && !p.contains("__pycache__") && !p.contains("node_modules") }.sortedBy { rank(it) }
+    }
+
+    private fun scanAll(r: Repo, query: String, token: String): String {
+        if (query.length < 2) return ""
+        val (tc, tt) = http("https://api.github.com/repos/${r.repo}/git/trees/" + URLEncoder.encode(r.branch, "UTF-8") + "?recursive=1", "application/vnd.github+json", token)
+        if (tc != 200) return ""
+        val arr = JSONObject(tt).optJSONArray("tree") ?: return ""
+        val paths = ArrayList<String>()
+        for (i in 0 until arr.length()) { val o = arr.getJSONObject(i); if (o.optString("type") == "blob" && o.optInt("size") in 1..400_000) paths.add(o.optString("path")) }
+        val pick = scanOrder(paths).take(120)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val jobs = pick.map { p -> pool.submit<List<String>> {
+            val (fc, ft) = fileText(r, p, token)
+            if (fc != 200) emptyList() else ft.lines().withIndex().filter { it.value.contains(query, ignoreCase = true) }.take(4).map { p + ":" + (it.index + 1) + ": " + it.value.trim().take(180) }
+        } }
+        val hits = ArrayList<String>()
+        val end = System.currentTimeMillis() + 40_000
+        for (j in jobs) { try { hits.addAll(j.get(maxOf(1L, end - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS)) } catch (e: Exception) { } }
+        pool.shutdownNow()
+        if (hits.isEmpty()) return ""
+        hits.map { it.substringBefore(':') }.distinct().forEach { readSet.add(r.name + ":" + it + ":scan:" + query.take(20)); fileSet.add(it) }
+        return "[ऐप ने पूरी repo की ${pick.size} फ़ाइलें ख़ुद खोजीं: “$query” " + hits.size + " जगह]\n" + hits.take(30).joinToString("\n")
+    }
+
     private fun search(r: Repo, query: String, token: String): String {
         if (query.isBlank()) return "query ख़ाली है"
         val (c, t) = http("https://api.github.com/search/code?per_page=8&q=" + URLEncoder.encode(query + " repo:" + r.repo, "UTF-8"), "application/vnd.github.text-match+json", token)
-        if (c != 200) return "कोड-खोज नहीं चली (HTTP $c). tree + grep इस्तेमाल करें"
-        val items = JSONObject(t).optJSONArray("items") ?: return "कुछ नहीं मिला"
-        if (items.length() == 0) return "कुछ नहीं मिला (ध्यान: सिर्फ़ मुख्य शाखा खोजी जाती है)"
+        val items = if (c == 200) JSONObject(t).optJSONArray("items") else null
+        if (items == null || items.length() == 0) {   // 2.47.5: GitHub's index misses files or new code; the app reads every code file itself
+            val own = scanAll(r, query.trim().trim('"'), token)
+            return if (own.isNotEmpty()) own else "कुछ नहीं मिला: GitHub खोज" + (if (c != 200) " (HTTP $c)" else "") + " और ऐप की पूरी-repo खोज (सभी कोड फ़ाइलें), दोनों में नहीं"
+        }
         val sb = StringBuilder()
         for (i in 0 until items.length()) {
             val it = items.getJSONObject(i)

@@ -300,13 +300,31 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
     val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
     history.add(history.size - 1, ChatTurn("user", "भाषा-नियम: मालिक बोलकर/जल्दी में लिखते हैं, इसलिए वर्तनी या नाम बिगड़ सकते हैं। उनका असली मतलब समझें (BOT KING V3 = रेपो volume-king; 4G AI = AppForge-AI; Dhan = ब्रोकर)" + (if (langFixed) " (ऐप ने सवाल में नाम सुधारे: \"" + rawQuestion.take(80) + "\" → \"" + question.take(80) + "\")" else "") + "। जवाब सीधे काम की बात से शुरू करें (कोई भूमिका नहीं, 'मैंने समझा' नहीं), सरल हिंदी में।"))
-    val bkRows = Bk1.parse(question)   // 2.47.0: a report pasted in this question is the base, not the old saved one
-    val pastedRep = (question.length > 150 || Slip.detect(question)) && Bk1.pasted(question)
+    val hereRep = (question.length > 150 || Slip.detect(question)) && Bk1.pasted(question)
+    // 2.47.5: a report pasted (or attached) just before this follow-up question is the base too, not "no report"
+    var prevDoc = false
+    val prevRep = if (hereRep || !Bk1.FOLLOW.containsMatchIn(question)) "" else run {
+        val recent = chat.takeLast(10).filter { it.role == "user" && it.text != question }
+        var found = ""
+        for (m in recent.reversed()) {
+            if ((m.text.length > 150 || Slip.detect(m.text)) && Bk1.pasted(m.text)) { found = m.text; break }
+            if (m.text.startsWith("📎")) {
+                val d = lastDoc()
+                if (d != null && System.currentTimeMillis() - lastDocFile().lastModified() < 3 * 3600_000L && Bk1.pasted(d.second)) { found = d.second; prevDoc = true; break }
+            }
+        }
+        found
+    }
+    val repText = if (hereRep) question else prevRep
+    val bkRows = Bk1.parse(repText)   // 2.47.0: a report pasted in this question is the base, not the old saved one
+    val pastedRep = repText.isNotEmpty()
     if (pastedRep) {
-        val at = Bk1.baseTime(question)
-        prefs.edit().putString("bk_report", question).putLong("bk_report_at", System.currentTimeMillis()).apply()
-        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने इसी सवाल में BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
-        if (Slip.detect(question)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(question, java.time.LocalDateTime.now()).text))
+        val at = Bk1.baseTime(repText)
+        if (hereRep) prefs.edit().putString("bk_report", question).putLong("bk_report_at", System.currentTimeMillis()).apply()
+        if (prevDoc) history.add(history.size - 1, ChatTurn("user", "पिछले संदेश में जोड़ी गई रिपोर्ट-फ़ाइल (BK1 लाइनें और शुरुआत):\n" + Bk1.keyLines(repText)))
+        val where = if (hereRep) "इसी सवाल में" else "ठीक पिछले संदेश में"
+        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने $where BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
+        if (Slip.detect(repText)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(repText, java.time.LocalDateTime.now()).text))
         if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
     }
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
@@ -508,7 +526,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         if (ans.error == null && serious && codeRead) {   // 2.23.0: names that were not in the code the AI was given are flagged, and the confidence is lowered
             val miss = try { unverifiedNames(ans.text, history) } catch (e: Exception) { emptyList() }
-            if (miss.isNotEmpty()) {
+            if (ans.text.contains("⚠ अनजाँचे नाम")) unver = true   // 2.47.5: already marked by the agent; no second list
+            else if (miss.isNotEmpty()) {
                 unver = true
                 val body = ans.text.lines().filter { !it.trim().startsWith("भरोसा:") && !it.contains("कोड से दो बार जाँचा") }.joinToString("\n").trimEnd()
                 ans = AiAnswer(body + "\n\n⚠ अनजाँचे नाम (पढ़े गए कोड में नहीं मिले, ग़लत हो सकते हैं): " + miss.joinToString(", ") + "\nभरोसा: कम — ऊपर के कुछ नाम पढ़े कोड से मेल नहीं खाए", ans.sources)

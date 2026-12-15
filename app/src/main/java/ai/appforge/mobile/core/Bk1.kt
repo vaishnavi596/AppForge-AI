@@ -10,7 +10,14 @@ object Bk1 {
         val d: String get() = fields["d"] ?: ""
         /** HHMM as a number (1458), or -1. */
         val hhmm: Int get() = d.substringAfter('-', "").toIntOrNull() ?: -1
-        val market: Boolean get() = when (fields["qt"]) { "0" -> true; "1" -> false; else -> hhmm in 915..1530 }
+        /** 2.47.5: 09:00–09:14 on a weekday is the pre-open session, not "market closed" and not live market. */
+        val preOpen: Boolean get() = hhmm in 900..914 && weekday
+        private val weekday: Boolean get() = try {
+            val md = d.substringBefore('-')
+            val dow = java.time.LocalDate.of(java.time.LocalDate.now().year, md.substring(0, 2).toInt(), md.substring(2, 4).toInt()).dayOfWeek
+            dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
+        } catch (e: Exception) { true }
+        val market: Boolean get() = if (preOpen) false else when (fields["qt"]) { "0" -> true; "1" -> false; else -> hhmm in 915..1530 }
         fun pair(k: String): Pair<Int, Int>? {
             val v = fields[k] ?: return null
             val a = v.substringBefore('/').toDoubleOrNull() ?: return null
@@ -34,6 +41,17 @@ object Bk1 {
         if (m.containsKey("d")) Row(m) else null
     }
 
+    /** 2.47.5: a short follow-up about a report ("रिपोर्ट की जाँच") may rest on the report pasted just before it. */
+    val FOLLOW = Regex("रिपोर्ट|report|BK1|बॉट|बोट|\\bbot|किंग|king|लाइन|डेटा|जाँच|जांच|पर्ची", RegexOption.IGNORE_CASE)
+
+    /** 2.47.5: the BK1 lines and the opening of a long report, so a follow-up question still sees them. */
+    fun keyLines(text: String, maxChars: Int = 9000): String {
+        val ls = text.lines()
+        val bk = ls.filter { it.contains("BK1 ") }
+        val head = ls.take(40).filter { !it.contains("BK1 ") }
+        return (head + listOf("…") + bk).joinToString("\n").take(maxChars)
+    }
+
     /** A pasted BOT KING report or BK1 lines inside the owner's message. */
     fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text) || Slip.detect(text)
 
@@ -51,8 +69,13 @@ object Bk1 {
     fun summary(rows: List<Row>): String {
         if (rows.isEmpty()) return ""
         val mk = rows.filter { it.market }
+        val pre = rows.filter { it.preOpen }
         val sb = StringBuilder("ऐप ने BK1 लाइनें ख़ुद गिनीं (पक्का, AI का अंदाज़ा नहीं):\n")
-        sb.append("• कुल ").append(rows.size).append(" लाइनें: बाज़ार के समय ").append(mk.size).append(", बाज़ार बंद के बाद ").append(rows.size - mk.size).append("\n")
+        sb.append("• कुल ").append(rows.size).append(" लाइनें: बाज़ार के समय ").append(mk.size)
+        if (pre.isNotEmpty()) sb.append(", बाज़ार खुलने से पहले (pre-open 09:00–09:15) ").append(pre.size)
+        sb.append(", बाज़ार बंद ").append(rows.size - mk.size - pre.size).append("\n")
+        val newest = rows.last()
+        if (newest.preOpen) sb.append("• सबसे नई लाइन (").append(newest.time).append(") pre-open की है, बाज़ार बंद की नहीं: बाज़ार 09:15 पर खुलता है, तब तक डेटा पुराना होना सामान्य है। जवाब में 'बाज़ार बंद' न लिखें, 'बाज़ार खुलने से पहले' लिखें; असली जाँच 09:15 के बाद की लाइन/रिपोर्ट से होगी (09:20–09:30 वाली), 09:16 वाली नहीं क्योंकि खुलते ही डेटा भरने में कुछ मिनट लगते हैं\n")
         val last = mk.lastOrNull()
         if (last != null) {
             sb.append("• बाज़ार की आख़िरी लाइन (").append(last.time).append("): ")
@@ -64,7 +87,7 @@ object Bk1 {
             sb.append(parts.joinToString(", ")).append("\n")
             val worst = mk.mapNotNull { it.pair("F")?.first }.maxOrNull()
             if (worst != null) sb.append("• बाज़ार में फ्यूचर्स डेटा की सबसे ज़्यादा उम्र: ").append(mins(worst)).append("\n")
-        } else sb.append("• इनमें बाज़ार के समय की कोई लाइन नहीं (सब बाज़ार बंद के बाद की): डेटा का पुराना होना तब सामान्य है\n")
+        } else sb.append("• इनमें बाज़ार के समय की कोई लाइन नहीं (सब बाज़ार बंद या खुलने से पहले की): डेटा का पुराना होना तब सामान्य है\n")
         val e429 = rows.count { it.err == "429" }
         val e502 = rows.count { it.err == "502" }
         val m429 = mk.count { it.err == "429" }
@@ -78,6 +101,9 @@ object Bk1 {
     fun check(answer: String, rows: List<Row>): List<String> {
         val mk = rows.filter { it.market }
         val out = ArrayList<String>()
+        val newest = rows.lastOrNull()
+        if (newest != null && newest.preOpen && Regex("बाज़ार\\s*बंद|बाजार\\s*बंद|market (is )?closed", RegexOption.IGNORE_CASE).containsMatchIn(answer) && !Regex("pre-?open|खुलने से पहले|प्री-?ओपन", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+            out.add("जवाब ने 'बाज़ार बंद' कहा, पर सबसे नई लाइन (${newest.time}) बाज़ार खुलने से पहले (pre-open, 09:00–09:15) की है; असली जाँच 09:15 के बाद की लाइन से (09:20–09:30)")
         val last = mk.lastOrNull() ?: return out
         val fMed = last.pair("F")?.first ?: last.pair("O")?.first ?: return out
         val actualMin = fMed / 60.0
