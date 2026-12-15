@@ -128,7 +128,10 @@ private fun AppCore.setAi() {
     }))
     content.addView(action("🔎 Gemini चाबी जाँचें") {
         toast("Gemini चाबी जाँच रहा…")
-        Thread { val r = AiClient.geminiCheck(secrets.get("gemini") ?: ""); runOnUiThread { toast(r) } }.start()
+        Thread {
+            val r = try { AiClient.geminiCheck(secrets.get("gemini") ?: "") } catch (e: Throwable) { "Gemini जाँच नहीं हो पाई: " + e.javaClass.simpleName }
+            runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Gemini चाबी जाँच").setMessage(r).setPositiveButton("ठीक", null).show() }   // 2.48.1: a dialog stays until closed (the toast vanished too fast)
+        }.start()
     })
     content.addView(label("कैसे काम करे:", 13f, GOLD, true))
     listOf(
