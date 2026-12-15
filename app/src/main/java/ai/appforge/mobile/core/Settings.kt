@@ -130,7 +130,9 @@ private fun AppCore.setAi() {
         toast("Gemini चाबी जाँच रहा…")
         Thread {
             val r = try { AiClient.geminiCheck(secrets.get("gemini") ?: "") } catch (e: Throwable) { "Gemini जाँच नहीं हो पाई: " + e.javaClass.simpleName }
-            runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Gemini चाबी जाँच").setMessage(r).setPositiveButton("ठीक", null).show() }   // 2.48.1: a dialog stays until closed (the toast vanished too fast)
+            val best = AiClient.lastBestGemini
+            if (best.isNotEmpty()) { prefs.edit().putString("ai_model", best).putString("ai_provider", "Gemini").apply(); AiClient.gemModel = best }   // 2.48.3: auto-select the fastest working model
+            runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Gemini चाबी जाँच").setMessage(r + if (best.isNotEmpty()) "\n\n✔ ऐप का Gemini मॉडल अपने-आप बदला: $best" else "\n\n✘ कोई मॉडल जवाब नहीं दे पाया — NVIDIA ही चलेगा").setPositiveButton("ठीक", null).show() }   // 2.48.1: a dialog stays until closed (the toast vanished too fast)
         }.start()
     })
     content.addView(label("कैसे काम करे:", 13f, GOLD, true))

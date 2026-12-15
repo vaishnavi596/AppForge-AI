@@ -549,6 +549,7 @@ object AiClient {
     }
 
     /** 2.48.0: one tap check of the Gemini key: does it work, which models it sees. NOTE: a Google AI Plus subscription is a consumer plan; it does not change an API key's limits. */
+    @Volatile var lastBestGemini: String = ""
     fun geminiCheck(apiKey: String): String {
         val k = cleanKey(apiKey)
         if (k.length < 20) return "Gemini चाबी ख़ाली या अधूरी"
@@ -561,15 +562,27 @@ object AiClient {
             if (code1 !in 200..299) return "Gemini चाबी नहीं चली: HTTP $code1 " + raw1.take(80)
             val arr = JSONObject(raw1).optJSONArray("models")
             val names = ArrayList<String>()
-            if (arr != null) for (i in 0 until arr.length()) names.add(arr.getJSONObject(i).optString("name").removePrefix("models/"))
-            val pro = names.filter { it.contains("pro") && it.startsWith("gemini") }.take(2)
-            val tests = ArrayList<String>()
-            for (m in listOf(DEFAULT_MODEL, "gemini-2.5-flash", "gemini-2.0-flash")) {   // 2.48.2: each model gets 30 s; the timings show which one is slow
-                val t0 = System.currentTimeMillis()
-                val test = gemini(k, m, listOf(ChatTurn("user", "एक शब्द में उत्तर दो: ठीक?")), false, SYSTEM, 30000)
-                val ms = System.currentTimeMillis() - t0
-                tests.add(m + ": " + (if (test.error == null) "ठीक " + ms + " ms" else "फेल " + (test.error ?: "").take(70) + " (" + ms + " ms)"))
+            val gen = ArrayList<String>()   // 2.48.3: models of THIS key that support generateContent
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i); val n = o.optString("name").removePrefix("models/"); names.add(n)
+                val ms = o.optJSONArray("supportedGenerationMethods")
+                if (ms != null && (0 until ms.length()).any { ms.getString(it) == "generateContent" }) gen.add(n)
             }
+            val pro = names.filter { it.contains("pro") && it.startsWith("gemini") }.take(2)
+            val bad = listOf("tts", "image", "live", "audio", "native", "robotics", "computer", "embedding", "thinking-exp", "vision")
+            val flash = gen.filter { it.startsWith("gemini") && it.contains("flash") && bad.none { b -> it.contains(b) } }
+            val cands = (listOf(DEFAULT_MODEL) + flash.sortedBy { if (it.contains("lite")) 0 else 1 }).distinct().take(5)
+            val tests = ArrayList<String>()
+            lastBestGemini = ""
+            var bestMs = Long.MAX_VALUE
+            for (m in cands) {   // 2.48.3: only models this key really has; 20 s each; the fastest working one becomes the app's Gemini model
+                val t0 = System.currentTimeMillis()
+                val test = gemini(k, m, listOf(ChatTurn("user", "एक शब्द में उत्तर दो: ठीक?")), false, SYSTEM, 20000)
+                val ms = System.currentTimeMillis() - t0
+                if (test.error == null && ms < bestMs) { bestMs = ms; lastBestGemini = m }
+                tests.add(m + ": " + (if (test.error == null) "ठीक " + ms + " ms" else "फेल " + (test.error ?: "").take(50) + " (" + ms + " ms)"))
+            }
+            if (lastBestGemini.isNotEmpty()) tests.add("→ सबसे तेज़: " + lastBestGemini)
             "✔ चाबी चलती है • " + names.size + " मॉडल दिखे • Pro: " + (if (pro.isEmpty()) "नहीं दिखा" else pro.joinToString(", ")) + "\n\nपरीक्षण-सवाल:\n" + tests.joinToString("\n") +
                 "\n\nध्यान: Google AI Plus ऑफ़र खाते का है; API चाबी की सीमा (प्रति मिनट/दिन) उससे नहीं बदलती — वह Google AI Studio में चाबी के प्रोजेक्ट से तय होती है।"
         } catch (e: Exception) {
