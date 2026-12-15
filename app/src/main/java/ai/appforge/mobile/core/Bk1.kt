@@ -17,7 +17,7 @@ object Bk1 {
             val dow = java.time.LocalDate.of(java.time.LocalDate.now().year, md.substring(0, 2).toInt(), md.substring(2, 4).toInt()).dayOfWeek
             dow != java.time.DayOfWeek.SATURDAY && dow != java.time.DayOfWeek.SUNDAY
         } catch (e: Exception) { true }
-        val market: Boolean get() = if (preOpen) false else when (fields["qt"]) { "0" -> true; "1" -> false; else -> hhmm in 915..1530 }
+        val market: Boolean get() = if (preOpen) false else when (fields["qt"]) { "1" -> false; else -> hhmm in 915..1530 }   // 2.48.5: qt=0 can linger after 15:30 (a 15:39 row had qt=0 and a 41-min-old feed), so the clock decides too
         fun pair(k: String): Pair<Int, Int>? {
             val v = fields[k] ?: return null
             val a = v.substringBefore('/').toDoubleOrNull() ?: return null
@@ -93,6 +93,7 @@ object Bk1 {
         val m429 = mk.count { it.err == "429" }
         if (e429 + e502 > 0) sb.append("• गड़बड़ी: 429 (बहुत ज़्यादा माँग) ").append(e429).append(" लाइनों में (बाज़ार में ").append(m429).append("), 502 (सर्वर) ").append(e502).append(" लाइनों में\n")
         else sb.append("• किसी लाइन में 429/502 गड़बड़ी नहीं\n")
+        sb.append("BK1 कोड-अर्थ: qt=1 बाज़ार बंद (तब F/O/C/ws की उम्र बेमतलब, 15:30 के बाद फ़ीड रुकना सामान्य); e=429 केवल 'आख़िरी गड़बड़ी का कोड' है (Dhan की माँग-सीमा, सर्वर पहले से सँभालता है), भारी माँग का सबूत नहीं; tr=सौदे/जीत; pnl=आज का P&L (₹); rs=गेटवे RAM MB; av=खाली RAM MB।\n")
         sb.append("जवाब में डेटा की उम्र और गड़बड़ी इन्हीं गिनतियों से बताएँ।")
         return sb.toString()
     }
