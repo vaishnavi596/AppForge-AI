@@ -129,7 +129,7 @@ internal fun AppCore.bubble(m: Msg): View {
                 AlertDialog.Builder(act).setTitle("AI को भेजा गया सवाल-पैकेट").setMessage(pk.take(20000))
                     .setPositiveButton("कॉपी") { _, _ -> copyText("पैकेट", pk) }.setNegativeButton("बंद", null).show()
             })
-            if (m.src != "ai") btns.addView(mini("AI से") { askAi(m.q) })
+            if (m.src != "ai") btns.addView(mini("AI से") { askAi(m.q, forceAi = true) })   // 2.47.3: always the AI, never the app's own shortcut again
         }
         box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(btns) })
     }

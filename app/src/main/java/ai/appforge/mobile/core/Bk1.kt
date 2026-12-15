@@ -206,6 +206,7 @@ object Slip {
 
     fun read(text: String, now: java.time.LocalDateTime): Read {
         val probs = ArrayList<String>()
+        val attn = ArrayList<String>()   // 2.47.3: not broken, but not finished either (updater waiting)
         val ok = ArrayList<String>()
         val svcs = SVC.findAll(text).map { it.groupValues[1] to it.groupValues[2] }.distinctBy { it.first }.toList()
         val bad = svcs.filter { it.second != "active" }
@@ -219,6 +220,7 @@ object Slip {
             when {
                 res.isEmpty() -> {}
                 Regex("FAIL|ERROR|STUCK|ROLLBACK", RegexOption.IGNORE_CASE).containsMatchIn(res) -> probs.add("updater का नतीजा $res")
+                Regex("WAIT|PENDING|RUNNING|QUEUED", RegexOption.IGNORE_CASE).containsMatchIn(res) -> attn.add("updater रुका इंतज़ार में: $res" + (if (applied.isNotEmpty()) " (आख़िरी बदलाव $applied पर लगा था)" else ""))
                 else -> ok.add("updater $res" + (if (applied.isNotEmpty()) " (आख़िरी बदलाव $applied पर लगा)" else ""))
             }
         }
@@ -232,11 +234,12 @@ object Slip {
         val load = Regex("load average:\\s*([0-9.]+)").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
         if (load != null && load > 2.0) probs.add("सर्वर पर भार ज़्यादा ($load)")
         val sb = StringBuilder()
-        sb.append(if (probs.isEmpty()) "✅ सर्वर ठीक है" else "⚠ सर्वर में ${probs.size} गड़बड़").append(" (ऐप ने पर्ची ख़ुद पढ़ी, AI नहीं)\n")
+        sb.append(if (probs.isNotEmpty()) "⚠ सर्वर में ${probs.size} गड़बड़" else if (attn.isNotEmpty()) "⏳ ध्यान दें" else "✅ सर्वर ठीक है").append(" (ऐप ने पर्ची ख़ुद पढ़ी, AI नहीं)\n")
         probs.forEach { sb.append("• ").append(it).append("\n") }
+        attn.forEach { sb.append("• ").append(it).append("\n") }
         if (ok.isNotEmpty()) sb.append("• ").append(ok.joinToString(", ")).append("\n")
         val age = ageMinutes(text, now)
         if (age > 30) sb.append("• यह पर्ची ").append(if (age >= 120) "${age / 60} घंटे ${age % 60} मिनट" else "$age मिनट").append(" पुरानी है; अभी की हालत के लिए 'स्थिति देखें' दोबारा चलाएँ\n")
-        return Read(sb.toString().trimEnd(), probs)
+        return Read(sb.toString().trimEnd(), probs + attn)
     }
 }

@@ -45,4 +45,10 @@ class SlipTest {
         assertEquals("docs/BOT_KING_PENDING_FIXES.md", Bk1.pendingPath(listOf("docs/BOT_KING_DECISIONS.md", "docs/V3_PENDING_FIXES.md", "docs/BOT_KING_PENDING_FIXES.md")))
         assertEquals("", Bk1.pendingPath(listOf("docs/V3_PENDING_FIXES.md")))
     }
+
+    @Test fun waitingUpdaterNeedsAttention() {
+        val r = Slip.read(slip.replace("UP_TO_DATE", "WAITING_FOR_CI_STATUS"), now)
+        assertEquals(1, r.problems.size)
+        assertTrue(r.text, r.text.startsWith("⏳ ध्यान दें") && r.text.contains("WAITING_FOR_CI_STATUS"))
+    }
 }

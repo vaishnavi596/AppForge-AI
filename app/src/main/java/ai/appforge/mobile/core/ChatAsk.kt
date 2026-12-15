@@ -269,13 +269,13 @@ internal fun AppCore.unverifiedNames(answer: String, history: List<ChatTurn>): L
     return names.filter { !ctx.contains(it) }.take(8)
 }
 
-internal fun AppCore.askAi(rawQuestion: String) {
+internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     if (busy) return
     val question = fixLang(rawQuestion)
     if (Cmd.askAllEmpty(question)) { askAllNext = true; add(Msg("model", "कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा।", "info", question)); return }   // 2.46.2
     val allPre = Cmd.askAllPrefix(question)   // 2.42.0: "चारों से", "charon se", "ask all:"
     if (allPre > 0) { askAll(question.substring(allPre).trim()); return }
-    if (Slip.detect(question) && !Slip.hasOwnWords(question)) {   // 2.47.1: a pasted server status slip is read by the app itself; the AI only when something is wrong
+    if (!forceAi && Slip.detect(question) && !Slip.hasOwnWords(question)) {   // 2.47.1: a pasted server status slip is read by the app itself; the AI only when something is wrong
         val r = Slip.read(question, java.time.LocalDateTime.now())
         if (r.problems.isEmpty() || ((secrets.get("nvidia") ?: "").isBlank() && (secrets.get("gemini") ?: "").isBlank())) { add(Msg("model", r.text, "calc", question)); return }
     }
