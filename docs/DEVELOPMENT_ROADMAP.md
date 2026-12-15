@@ -45,3 +45,9 @@ All versions below are planned milestones, not claims of completed functionality
 - End-to-end project lifecycle orchestration
 - Expanded specialist agents and validated cross-project knowledge
 - Release, maintenance, and rollback workflows
+
+## 2.48.0 (15 Dec 2026) — Gemini मुख्य AI, NVIDIA दूसरा
+- मालिक को Google AI Plus का 1 साल का ऑफ़र। Gemini पहले (सवाल, कोड/CI/रिपोर्ट पढ़ने का टूल-रास्ता Gemini के OpenAI-संगत endpoint से, जवाब की दूसरी जाँच, सुधार-जाँच), NVIDIA दूसरा। एक बार `primary_nv` बंद होती है (`gem_primary_set`); बाद में सेटिंग के चिप (NVIDIA/Gemini/Claude) से बदल सकते हैं। "सभी मॉडलों से तुलना" NVIDIA ही। Claude मुख्य हो तो पुराना रास्ता।
+- सेटिंग में "🔎 Gemini चाबी जाँचें": चाबी चलती है या नहीं, कौन से मॉडल (Pro)। Google AI Plus खाते का ऑफ़र है; API चाबी की सीमा AI Studio के प्रोजेक्ट से तय होती है।
+## भविष्य (सुधार-सूची)
+- मिनी पीसी (32 GB RAM) आने पर स्थानीय मॉडल "पहली सीढ़ी" (आसान/निजी सवाल), कठिन सवाल क्लाउड को। ताकत ऐप की अपनी समझ/नियम/मेमोरी से, सिर्फ़ RAM से नहीं।

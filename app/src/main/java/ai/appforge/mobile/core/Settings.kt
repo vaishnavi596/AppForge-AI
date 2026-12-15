@@ -126,6 +126,10 @@ private fun AppCore.setAi() {
     content.addView(row(modelField, action("सेव") {
         prefs.edit().putString("ai_model", modelField.text.toString().trim().ifEmpty { AiClient.DEFAULT_MODEL }).putString("ai_provider", "Gemini").apply(); toast("Gemini मॉडल सेव")
     }))
+    content.addView(action("🔎 Gemini चाबी जाँचें") {
+        toast("Gemini चाबी जाँच रहा…")
+        Thread { val r = AiClient.geminiCheck(secrets.get("gemini") ?: ""); runOnUiThread { toast(r) } }.start()
+    })
     content.addView(label("कैसे काम करे:", 13f, GOLD, true))
     listOf(
         Triple("auto_ai", "हल न मिले तो अपने-आप AI से पूछें", true),

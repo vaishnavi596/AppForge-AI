@@ -338,6 +338,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         if (mem.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", "आपकी याद (पहले की बातों से सीखा), ज़रूरी लगे तो ही काम में लें:\n" + mem.joinToString("\n") { "• " + it.a.take(220) }))
     }
     try { val kc = Knowledge.contextFor(question); if (kc.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", kc)) } catch (e: Exception) { }   // 2.37.0: the AI is asked last, with the best knowledge entries as context
+    if (!prefs.getBoolean("gem_primary_set", false)) prefs.edit().putBoolean("primary_nv", false).putBoolean("gem_primary_set", true).apply()   // 2.48.0 (owner 15 Dec): Gemini is the main AI, NVIDIA the second
     val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
     val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
     val codeQ = pastedRep || Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
@@ -351,6 +352,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     val journalQ = ciQ || codeQ || Regex("जर्नल|journal|लॉग|काम-लॉग", RegexOption.IGNORE_CASE).containsMatchIn(question)
     val clKey = secrets.get("claude") ?: ""
     val clPrimary = clKey.isNotBlank() && prefs.getBoolean("primary_claude", false)
+    AiClient.gemKey = key; AiClient.gemModel = model; AiClient.geminiFirst = !nvPrimary && key.isNotBlank() && !clPrimary; AiClient.gemSkip = false   // 2.48.0
     Thread {
         try {   // 2.46.0: the phone's own small AI first picks the right tool / source; the app runs it and adds the result
             if (phoneAiReady()) {
@@ -433,6 +435,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             return r
         }
         fun viaNv(): AiAnswer {
+            AiClient.gemSkip = true   // 2.48.0: this is the NVIDIA route (main, or the second try after Gemini failed)
             val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
             stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
             val ghTok = secrets.get("github") ?: ""
@@ -475,9 +478,23 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 if (ans.error != null && key.isNotBlank()) { val r = viaGem(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(NVIDIA रुका था: जवाब Gemini से)", r.sources) }
             }
         } else {
-            ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
-            if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+            var agG: AiAnswer? = null
+            val ghG = secrets.get("github") ?: ""
+            if (key.isNotBlank() && (codeQ || tvQ || ciQ) && ghG.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.48.0: Gemini reads the repos through the tools first
+                stage("Gemini ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
+                val repG = (prefs.getString("bk_report", "") ?: "")
+                val histG = ArrayList(packed())
+                if (repG.length > 200 && codeQ && !pastedRep) histG.add(maxOf(0, histG.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + repG.take(9000)))
+                val arG = Agent.runGemini(key, model, histG, ghG) { m -> runOnUiThread { stage(m) } }
+                if (arG.error == null) { bump("gemini_ok"); usedSource = "Gemini " + arG.model + " (टूल)"; agG = AiAnswer(arG.text + "\n\n📚 " + arG.coverage, emptyList()) }
+                else stage("Gemini टूल-रास्ता नहीं चला (" + (arG.error ?: "").take(40) + ") — सीधा सवाल")
+            }
+            if (agG != null) { ans = agG } else {
+                ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
+                if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+            }
         }
+        AiClient.gemSkip = false
         return ans
         }
         var ans = if (clPrimary) viaClaude().let { c -> if (c.error == null) c else compute().let { r -> if (r.error == null) AiAnswer(r.text + "\n\n(Claude रुका था: " + c.error.take(60) + ")", r.sources) else r } } else compute()
