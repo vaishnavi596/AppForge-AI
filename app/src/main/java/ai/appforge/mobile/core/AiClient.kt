@@ -301,8 +301,33 @@ object AiClient {
         return if (nvModel == NVIDIA_MODEL) l else listOf(nvModel) + l.filter { it != nvModel }
     }
 
+    // ---------- 2.40.0: Gemini first (owner has Google AI Plus), NVIDIA second - for every question, fix check and report read that goes through nvidiaChain ----------
+    @Volatile var gemKey: String = ""
+    @Volatile var gemModel: String = ""
+    @Volatile var geminiFirst: Boolean = false
+    @Volatile var gemSkip: Boolean = false   // true while the NVIDIA lane is the fallback after Gemini already failed (do not ask Gemini twice)
+    @Volatile var chainSrc: String = ""
+
+    private fun geminiChainAsk(history: List<ChatTurn>, system: String): AiAnswer {
+        var a = gemini(gemKey, gemModel, history, false, system)
+        var n = 0
+        while (a.error != null && a.error!!.contains("503") && n < 2) {
+            try { Thread.sleep(if (n == 0) 2500L else 5000L) } catch (e: Exception) { }
+            a = gemini(gemKey, gemModel, history, false, system)
+            n++
+        }
+        return a
+    }
+
     /** One question through the lane: the first model that answers wins; a failed one rests for 5 minutes. */
     fun nvidiaChain(nvKey: String, history: List<ChatTurn>, system: String, fast: Boolean): AiAnswer {
+        if (geminiFirst && gemKey.isNotBlank() && !gemSkip) {
+            nvNote?.invoke("Gemini • " + gemModel.trim().ifEmpty { DEFAULT_MODEL } + " से पूछ रहा (मुख्य)")
+            val g = geminiChainAsk(history, system)
+            if (g.error == null) { chainSrc = "Gemini " + gemModel.trim().ifEmpty { DEFAULT_MODEL }; return g }
+            nvNote?.invoke("Gemini फेल (" + (g.error ?: "").take(40) + ") → NVIDIA")
+        }
+        chainSrc = "NVIDIA"
         if (!nvFallbackOn) { val r = nvidia(nvKey, history, system, nvModel); if (r.error == null) nvUsed = nvModel; return r }
         var last = AiAnswer("", emptyList(), "कोई NVIDIA मॉडल उपलब्ध नहीं")
         val now = System.currentTimeMillis()
@@ -424,5 +449,31 @@ object AiClient {
         val r = nvidia(nvKey, listOf(ChatTurn("user", "सवाल: " + question.take(600) + "\n\nजवाब: " + answer.take(1500))), sys)
         if (r.error != null || r.text.trim().equals("NONE", ignoreCase = true)) return emptyList()
         return r.text.lines().map { it.trim() }.filter { it.length >= 12 && !it.contains("NONE") }.take(2)
+    }
+
+    /** 2.40.0: one tap check of the Gemini key: does it work, which models it sees. NOTE: a Google AI Plus subscription is a consumer plan; it does not change an API key's limits. */
+    fun geminiCheck(apiKey: String): String {
+        val k = cleanKey(apiKey)
+        if (k.length < 20) return "Gemini चाबी ख़ाली या अधूरी"
+        return try {
+            val c1 = URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100").openConnection() as HttpURLConnection
+            c1.connectTimeout = 15000; c1.readTimeout = 20000; c1.setRequestProperty("x-goog-api-key", k)
+            val code1 = c1.responseCode
+            val raw1 = (if (code1 in 200..299) c1.inputStream else c1.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            c1.disconnect()
+            if (code1 !in 200..299) return "Gemini चाबी नहीं चली: HTTP $code1 " + raw1.take(80)
+            val arr = JSONObject(raw1).optJSONArray("models")
+            val names = ArrayList<String>()
+            if (arr != null) for (i in 0 until arr.length()) names.add(arr.getJSONObject(i).optString("name").removePrefix("models/"))
+            val pro = names.filter { it.contains("pro") && it.startsWith("gemini") }.take(2)
+            val t0 = System.currentTimeMillis()
+            val test = gemini(k, DEFAULT_MODEL, listOf(ChatTurn("user", "एक शब्द में उत्तर दो: ठीक?")), false)
+            val ms = System.currentTimeMillis() - t0
+            "✔ चाबी चलती है • " + names.size + " मॉडल दिखे • Pro: " + (if (pro.isEmpty()) "नहीं दिखा" else pro.joinToString(", ")) + " • परीक्षण-सवाल: " +
+                (if (test.error == null) "ठीक (" + ms + " ms)" else "फेल " + (test.error ?: "").take(60)) +
+                "\nध्यान: Google AI Plus ऑफ़र खाते का है; API चाबी की सीमा (प्रति मिनट/दिन) उससे नहीं बदलती — वह Google AI Studio में चाबी के प्रोजेक्ट से तय होती है।"
+        } catch (e: Exception) {
+            "Gemini जाँच नहीं हो पाई: " + e.javaClass.simpleName
+        }
     }
 }

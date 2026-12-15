@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.39.0"
+        const val VERSION = "2.40.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -841,7 +841,9 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             if (mem.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", "आपकी याद (पहले की बातों से सीखा), ज़रूरी लगे तो ही काम में लें:\n" + mem.joinToString("\n") { "• " + it.a.take(220) }))
         }
         try { val kc = Knowledge.contextFor(question); if (kc.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", kc)) } catch (e: Exception) { }   // 2.37.0: the AI is asked last, with the best knowledge entries as context
-        val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
+        if (!prefs.getBoolean("gem_primary_set", false)) prefs.edit().putBoolean("primary_nv", false).putBoolean("gem_primary_set", true).apply()   // 2.40.0 (owner 15 Dec): Gemini is the main AI, NVIDIA the second
+        val nvPrimary = prefs.getBoolean("primary_nv", false) && nvKey.isNotBlank()
+        AiClient.gemKey = key; AiClient.gemModel = model; AiClient.geminiFirst = !nvPrimary && key.isNotBlank(); AiClient.gemSkip = false
         val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
         val codeQ = Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
         var codeRead = false
@@ -883,22 +885,27 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                 } catch (e: Exception) {
                 }
             }
-            fun viaNv(): AiAnswer {
-                val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
-                stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
+            fun agentTry(gemFirst: Boolean): AiAnswer? {   // 2.40.0: the tool-reading route (code / CI / report questions), Gemini first or NVIDIA first
                 val ghTok = secrets.get("github") ?: ""
-                if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
+                if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && (nvKey.isNotBlank() || (gemFirst && key.isNotBlank())) && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
                     stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                     val rep = (prefs.getString("bk_report", "") ?: "")
                     val histA = ArrayList(history)
                     if (rep.length > 200 && codeQ) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
-                    val ar = Agent.runLane(nvKey, histA, ghTok) { m -> runOnUiThread { stage(m) } }
+                    val ar = Agent.runLane(nvKey, histA, ghTok, { m -> runOnUiThread { stage(m) } }, if (gemFirst) key else "", model)
                     if (ar.error == null) {
-                        bump("nv_ok"); usedSource = "NVIDIA " + ar.model.substringAfter('/') + " (टूल)"
+                        bump(if (ar.model.startsWith("gemini")) "gemini_ok" else "nv_ok"); usedSource = (if (ar.model.startsWith("gemini")) "Gemini " else "NVIDIA ") + ar.model.substringAfter('/') + " (टूल)"
                         return AiAnswer(ar.text + "\n\n📚 " + ar.coverage, emptyList())
                     }
                     stage("टूल-रास्ता नहीं चला (" + ar.error.take(40) + ") — पुराना रास्ता")
                 }
+                return null
+            }
+            fun viaNv(): AiAnswer {
+                val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
+                stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
+                AiClient.gemSkip = true   // 2.40.0: this is the NVIDIA route (primary, or the second try after Gemini failed)
+                agentTry(false)?.let { return it }
                 AiClient.nvNote = { m -> runOnUiThread { stage(m) } }
                 val r = try { if (prefs.getBoolean("nv_english", false) && key.isNotBlank()) AiClient.nvidiaViaEnglish(nvKey, key, model, history) else AiClient.nvidiaDirect(nvKey, history, fastOk) } finally { AiClient.nvNote = null }
                 bump(if (r.error == null) "nv_ok" else "nv_err")
@@ -925,9 +932,13 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
                     if (ans.error != null && key.isNotBlank()) { val r = viaGem(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(NVIDIA रुका था: जवाब Gemini से)", r.sources) }
                 }
             } else {
+                val ag = if (key.isNotBlank()) agentTry(true) else null   // 2.40.0: code / CI / report questions: Gemini reads the repos through the tools first (NVIDIA lane is its second try inside)
+                if (ag != null) { ans = ag } else {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
                 if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+                }
             }
+            AiClient.gemSkip = false
             return ans
             }
             var ans = compute()
@@ -1301,7 +1312,11 @@ class AppCore(private val act: Activity) : ContextWrapper(act), CoreApi {
             toast(parsed.size.toString() + " ऐप जुड़े • AI अब इन्हें भी पढ़ सकता है")
             renderAiSettings()
         })
-        content.addView(check("primary_nv", "NVIDIA मुख्य AI (Gemini सिर्फ़ बैकअप और आज की ताज़ा जानकारी के लिए)", true))
+        content.addView(check("primary_nv", "NVIDIA मुख्य AI (बंद = Gemini मुख्य, NVIDIA दूसरा; अभी Gemini मुख्य है)", false))
+        content.addView(action("🔎 Gemini चाबी जाँचें") {
+            toast("Gemini चाबी जाँच रहा…")
+            Thread { val r = AiClient.geminiCheck(secrets.get("gemini") ?: ""); runOnUiThread { toast(r) } }.start()
+        })
         content.addView(check("learn", "ऐप हमारी बातचीत से सीखकर याद बनाए (हर जवाब के बाद छोटा सीखना)", true))
         content.addView(check("nv_english", "Nemotron को हिंदी → अंग्रेज़ी → हिंदी रास्ते से पूछें (Gemini अनुवाद करे; परीक्षण में सीधा रास्ता ही बेहतर निकला)", false))
         content.addView(check("free_web", "पहले मुफ़्त नेट-खोज (DuckDuckGo / Wikipedia)", true))

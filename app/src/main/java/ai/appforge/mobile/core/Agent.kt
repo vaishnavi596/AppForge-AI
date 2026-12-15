@@ -54,6 +54,43 @@ object Agent {
         }
     }
 
+    /** 2.40.0: Gemini through Google's OpenAI-compatible endpoint (same tool loop as NVIDIA). */
+    class GeminiProvider(private val key: String, private val model: String) : Provider {
+        override val label: String get() = model.trim().ifEmpty { AiClient.DEFAULT_MODEL }
+        override fun step(system: String, msgs: JSONArray, tools: JSONArray, toolChoice: String): Turn {
+            val all = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+            for (i in 0 until msgs.length()) all.put(msgs.get(i))
+            val body = JSONObject().put("model", label).put("messages", all).put("max_tokens", 3500).put("temperature", 0.2)
+            if (tools.length() > 0) body.put("tools", tools).put("tool_choice", toolChoice)
+            val k = AiClient.cleanKey(key)
+            if (k.length < 20) return Turn("", emptyList(), null, "Gemini चाबी ख़ाली या अधूरी (चाबी)")
+            val conn = URL("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions").openConnection() as HttpURLConnection
+            return try {
+                conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 240000; conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setRequestProperty("Authorization", "Bearer $k")
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) return Turn("", emptyList(), null, "HTTP $code " + raw.take(80))
+                val msg = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return Turn("", emptyList(), null, "ख़ाली जवाब")
+                val tc = msg.optJSONArray("tool_calls")
+                val calls = ArrayList<ToolCall>()
+                if (tc != null) for (i in 0 until tc.length()) {
+                    val f = tc.getJSONObject(i).optJSONObject("function") ?: continue
+                    calls.add(ToolCall(tc.getJSONObject(i).optString("id", "call$i"), f.optString("name"), f.optString("arguments", "{}")))
+                }
+                Turn(msg.optString("content", "").let { if (it == "null") "" else it }.trim(), calls, msg, null)
+            } catch (e: java.net.SocketTimeoutException) {
+                Turn("", emptyList(), null, "टाइमआउट: Gemini 240 सेकंड में नहीं बोला")
+            } catch (e: Exception) {
+                Turn("", emptyList(), null, "नेटवर्क: " + e.javaClass.simpleName + " " + (e.message ?: "").take(50))
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
     /** Set by the chat screen: false while the app is in the background. The loop waits for the app to come back instead of failing on the cut network. */
     @Volatile var inForeground: Boolean = true
 
@@ -191,10 +228,17 @@ object Agent {
     }
 
     /** The quality lane: the first model that completes the loop wins; a model that cannot do tool calls simply fails over to the next. */
-    fun runLane(nvKey: String, history: List<ChatTurn>, token: String, say: (String) -> Unit): Result {
+    fun runLane(nvKey: String, history: List<ChatTurn>, token: String, say: (String) -> Unit, gemKey: String = "", gemModel: String = ""): Result {
         var last = Result("", "", "कोई मॉडल उपलब्ध नहीं", "")
         carry = null
         var first = true
+        if (gemKey.isNotBlank()) {   // 2.40.0: Gemini first, the NVIDIA lane is the second try
+            val g = run(GeminiProvider(gemKey, gemModel), history, token, say, 14, false)
+            first = false
+            if (g.error == null) return g
+            last = g
+            say("Gemini टूल-रास्ते पर फेल (" + g.error.take(40) + ") → NVIDIA")
+        }
         for (m in AiClient.nvQualityLane()) {
             val r = run(NvidiaProvider(nvKey, m), history, token, say, 14, !first)
             first = false
