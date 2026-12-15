@@ -137,7 +137,7 @@ internal fun AppCore.askDownloadPhoneModel() {
     }
     val left = (PhoneAi.DL_SIZE - have) / 1_048_576L
     AlertDialog.Builder(this).setTitle("फ़ोन-AI मॉडल डाउनलोड करें?")
-        .setMessage("Qwen2.5 1.5B (Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 1.6 GB") + "।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।")
+        .setView(textBox("Qwen2.5 1.5B (Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 1.6 GB") + "।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।"))
         .setNegativeButton("नहीं", null)
         .setPositiveButton(if (net == "mobile") "फिर भी डाउनलोड" else "डाउनलोड करें") { _, _ -> if (net != "none") downloadPhoneModel() else toast("पहले नेट जोड़ें") }
         .show()

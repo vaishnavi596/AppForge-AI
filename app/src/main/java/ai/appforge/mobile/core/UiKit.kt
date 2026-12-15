@@ -64,6 +64,20 @@ internal fun AppCore.label(value: String, size: Float = 14f, color: Int = TEXT, 
         if (bold) setTypeface(typeface, Typeface.BOLD)
     }
 
+/** 2.48.4: dialog body that can be selected (long-press / select all) — AlertDialog.setMessage text cannot. */
+internal fun AppCore.textBox(value: String): android.widget.ScrollView = android.widget.ScrollView(this).apply {
+    setPadding(dp(20), dp(8), dp(20), dp(4))
+    addView(TextView(this@textBox).apply {
+        text = value; textSize = 14f; setTextColor(TEXT); setTextIsSelectable(true)
+    })
+}
+
+/** 2.48.4: info dialog with selectable text + "कॉपी सारा" + "ठीक". */
+internal fun AppCore.showText(title: String, value: String, act: android.app.Activity = this) {
+    android.app.AlertDialog.Builder(act).setTitle(title).setView(textBox(value))
+        .setPositiveButton("ठीक", null).setNeutralButton("📋 सारा कॉपी") { _, _ -> copyText(title, value) }.show()
+}
+
 internal fun AppCore.action(text: String, primary: Boolean = false, onClick: () -> Unit): Button =
     Button(this).apply {
         this.text = text

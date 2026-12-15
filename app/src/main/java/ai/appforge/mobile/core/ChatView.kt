@@ -126,7 +126,7 @@ internal fun AppCore.bubble(m: Msg): View {
             })
             if (m.src == "ai" && lastPacket.isNotEmpty()) btns.addView(mini("पैकेट") {
                 val pk = lastPacket
-                AlertDialog.Builder(act).setTitle("AI को भेजा गया सवाल-पैकेट").setMessage(pk.take(20000))
+                AlertDialog.Builder(act).setTitle("AI को भेजा गया सवाल-पैकेट").setView(textBox(pk.take(20000)))
                     .setPositiveButton("कॉपी") { _, _ -> copyText("पैकेट", pk) }.setNegativeButton("बंद", null).show()
             })
             if (m.src != "ai") btns.addView(mini("AI से") { askAi(m.q, forceAi = true) })   // 2.47.3: always the AI, never the app's own shortcut again
