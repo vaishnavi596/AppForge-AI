@@ -181,7 +181,7 @@ object Agent {
                 val firstLine = pl.text.lines().firstOrNull { it.isNotBlank() }?.trim() ?: ""
                 val askedBefore = history.takeLast(4).any { it.role != "user" && it.text.contains("❓ पहले यह बताइए") }
                 val ask = pl.text.lines().firstOrNull { it.trim().startsWith("पूछना:") }?.substringAfter("पूछना:")?.trim() ?: ""
-                val reportPasted = history.any { it.text.startsWith("आधार-नियम:") }   // 2.47.1: a pasted report is never answered with a question back
+                val reportPasted = history.any { it.text.contains("आधार-नियम:") || Bk1.pasted(it.text) }   // 2.47.4: the note sits inside the packed evidence, not at a turn's start   // 2.47.1: a pasted report is never answered with a question back
                 if (firstLine.replace(" ", "").contains("साफ़:नहीं") && ask.length > 8 && !askedBefore && !reportPasted) {
                     say("❓ सवाल अधूरा लगा — अंदाज़ा लगाने की जगह आपसे पूछ रहा")
                     return Result("❓ पहले यह बताइए:\n" + ask + "\n\n(आप जवाब देंगे तो मैं कोड/रिपोर्ट पढ़कर आगे बढ़ूँगा; अगर चाहें तो लिखें 'जो ठीक लगे वही देखो'।)", RepoTools.coverage(), null, p.label)

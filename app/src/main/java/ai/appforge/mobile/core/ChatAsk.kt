@@ -520,7 +520,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             ans = AiAnswer(checkAnswer(ans.text, pk, question) { h -> if (clPrimary) AiClient.claude(clKey, h) else if (nvKey.isNotBlank()) AiClient.nvidiaDirect(nvKey, h, false) else AiClient.ask(key, model, h, false) }, ans.sources)
             brainPlan = null
         }
-        if (ans.error == null && codeQ) {   // 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
+        if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
                 val mism = Bk1.check(ans.text, bkRows)
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
