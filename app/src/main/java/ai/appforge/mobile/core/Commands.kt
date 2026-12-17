@@ -68,6 +68,25 @@ object Cmd {
         return r("^(?:(?:हाँ|हां|हा|ठीक है|ठीक|ओके|ok|okay|जी|अच्छा)\\s*)?(?:(?:इसे|इसको|यह|ये|वो|इसको भी)\\s*)?(?:अभी\\s*)?(?:लगा दें|लगा दो|लगाओ|लगा दीजिए|लागू करें|लागू करो|लागू कर दो|लागू कर दें|लागू कीजिए|कर दें|कर दो|कीजिए|कर दीजिए|बनाओ|बना दो|बना दें|जोड़ दो|जोड़ दें|शुरू करें|शुरू करो|सुधार लगा दें|सुधार करें)$").matches(t)
     }
 
+    /** 2.51.0: "सुधार कर दो" / "सब सुधार लगा दो" / the owner's own short code (kept only on the phone). Returns null = not this command;
+     *  empty list = apply ALL items of the latest saved list; numbers = only those items ("कोड 3 5", "5530 3 5"). */
+    fun fixAsk(text: String, code: String): List<Int>? {
+        val t = norm(text).replace(",", " ").replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty() || t.length > 70) return null
+        val c = norm(code)
+        if (c.length >= 3) {
+            val tk = t.split(" ")
+            val rest = when {
+                tk[0] == c -> tk.drop(1)
+                tk.size >= 2 && tk[0] in setOf("कोड", "code", "पिन", "pin", "सुधार-कोड") && tk[1] == c -> tk.drop(2)
+                else -> null
+            }
+            if (rest != null) { val n = rest.mapNotNull { it.toIntOrNull() }; if (n.size == rest.size) return n }
+        }
+        val plain = r("^(?:(?:हाँ|हां|हा|ठीक है|ठीक|ओके|ok|okay|जी|अच्छा)\\s*)?(?:(?:ये|यह|इन|इन सब|सब|सारे|सभी|सारी|पूरे|सब के सब|सबको|सब को|सबकुछ|सब कुछ)\\s*)?(?:(?:पेंडिंग|बाक़ी|बाकी|ऊपर के|ऊपर वाले|सभी|सारे|सब)\\s*)?(?:सुधार|सुधारों|फिक्स|fixes?|बदलाव|सूची|लिस्ट|काम)?\\s*(?:को\\s*)?(?:अभी\\s*)?(?:सब\\s*)?(?:लगा दो|लगा दें|लगाओ|लगा दीजिए|लागू कर दो|लागू कर दें|लागू करो|लागू करें|लागू कीजिए|कर दो|कर दें|करो|कीजिए)$").matches(t)
+        return if (plain && (t.contains("सुधार") || t.contains("फिक्स") || t.contains("fix") || t.contains("सब") || t.contains("सारे") || t.contains("सभी") || t.contains("बदलाव") || t.contains("सूची") || t.contains("लिस्ट"))) emptyList() else null
+    }
+
     /** 2.50.0: "ठीक है, चेक कर लें", "जाँच लें", "देख लें" with nothing else. */
     fun confirmCheck(text: String): Boolean {
         val t = norm(text).replace(",", " ").replace(Regex("\\s+"), " ").trim()

@@ -28,6 +28,7 @@ object SelfEdit {
     class Pending(val branch: String, val summary: String, val files: List<String>, val target: Target)
 
     private var store: android.content.SharedPreferences? = null
+    internal fun storeOrNull() = store
     @Volatile private var pend: Pending? = null
     var pending: Pending?
         get() = pend

@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""AI-fix agent: runs ON A GITHUB RUNNER (full checkout, real build/tests), never on the phone.
+
+The owner's request comes in through the `ai-fix` workflow (workflow_dispatch). A model reads the code, edits it, runs the repo's own
+validation (the same commands as CI) and fixes what fails, up to a few rounds. Only when validation is green are the edits committed to a
+separate branch `self/<tag>` and pushed. The phone app then merges that branch (so the normal CI / OTA / server update starts).
+
+Safety: edits only inside config "allow" folders and extensions; never `.github/`, `tools/ai_fix/`, `.git/`; the model keys are NOT given to the
+validation commands; nothing is pushed to the base branch from here. Python 3, standard library only.
+"""
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(os.environ.get("AIFIX_ROOT", ".")).resolve()
+DENY = (".github/", "tools/ai_fix/", ".git/")
+KEY_VARS = ("GEMINI_API_KEY", "NVIDIA_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")
+MAX_STEPS = int(os.environ.get("AIFIX_MAX_STEPS", "90"))
+TOTAL_SECONDS = int(os.environ.get("AIFIX_TOTAL_SECONDS", str(50 * 60)))
+
+SYSTEM = """You are a careful senior engineer changing the code of ONE repository on the owner's request.
+You work through JSON actions, ONE per reply, and nothing else in the reply (no prose, no markdown fences). Actions:
+{"action":"list","path":"dir/"}                                  list files (recursive, max 300)
+{"action":"read","file":"path","start":1,"end":200}                numbered lines of a file (max 400 lines per read)
+{"action":"search","regex":"pattern","path":"dir/"}               matching lines with file:line (max 60)
+{"action":"edit","file":"path","old":"exact text","new":"text"}    replace text that occurs EXACTLY ONCE in the file
+{"action":"create","file":"path","content":"full text"}            new file
+{"action":"validate"}                                             run the repo's real build/tests; returns pass/fail with the errors
+{"action":"finish","summary":"1-2 sentences in Hindi: what changed"}
+Rules: read before you edit; keep changes small and in the style of the code; fix the cause, not the symptom; add or update tests when behaviour changes;
+after your edits ALWAYS run validate and fix every error it shows before finish; never touch files outside the allowed folders; never print or look for secrets or keys.
+If the request cannot be done safely, reply {"action":"finish","summary":"NOT DONE: reason"}."""
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def annotate(kind, title, msg):
+    msg = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print("::%s title=%s::%s" % (kind, title, msg[:3000]), flush=True)
+
+
+def load_cfg():
+    return json.loads((ROOT / "tools/ai_fix/config.json").read_text(encoding="utf-8"))
+
+
+def safe_path(rel, cfg, write=False):
+    """Relative posix path inside ROOT, or None. For write=True it must be in an allowed folder/extension and not denied."""
+    rel = str(rel).replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return None
+    p = (ROOT / rel).resolve()
+    if ROOT not in p.parents and p != ROOT:
+        return None
+    if any(rel.startswith(d) or rel == d.rstrip("/") for d in DENY):
+        return None
+    if write:
+        if not any(rel.startswith(a) for a in cfg["allow"]):
+            return None
+        if not any(rel.endswith(e) for e in cfg["allow_ext"]):
+            return None
+    return rel
+
+
+# ---------------------------------------------------------------- model calls
+def _post(url, key, body, timeout=180):
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def providers():
+    out = []
+    if os.environ.get("GEMINI_API_KEY"):
+        out.append(("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", os.environ["GEMINI_API_KEY"],
+                    os.environ.get("AI_FIX_MODEL") or "gemini-3.1-flash-lite"))
+    if os.environ.get("NVIDIA_API_KEY"):
+        out.append(("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", os.environ["NVIDIA_API_KEY"], "nvidia/nemotron-3-ultra-550b-a55b"))
+        out.append(("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", os.environ["NVIDIA_API_KEY"], "nvidia/llama-3.1-nemotron-ultra-253b-v1"))
+    return out
+
+
+def chat(messages):
+    """One model answer, trying each provider in turn; raises RuntimeError when all fail."""
+    last = "no model key"
+    for name, url, key, model in providers():
+        for attempt in range(3):
+            try:
+                j = _post(url, key, {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 8000})
+                txt = (j["choices"][0]["message"].get("content") or "").strip()
+                if txt:
+                    return txt
+                last = "%s: empty answer" % model
+            except urllib.error.HTTPError as e:
+                last = "%s: HTTP %s" % (model, e.code)
+                if e.code in (400, 401, 403, 404):
+                    break
+            except Exception as e:   # timeouts, resets
+                last = "%s: %s" % (model, type(e).__name__)
+            time.sleep(4 * (attempt + 1))
+    raise RuntimeError(last)
+
+
+def parse_action(text):
+    """First JSON object in the reply (models sometimes add words or fences)."""
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?|```$", "", t, flags=re.M).strip()
+    i = t.find("{")
+    while i != -1:
+        depth, in_s, esc = 0, False, False
+        for j in range(i, len(t)):
+            c = t[j]
+            if in_s:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif c == '"':
+                    in_s = False
+            elif c == '"':
+                in_s = True
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(t[i:j + 1])
+                    except ValueError:
+                        break
+        i = t.find("{", i + 1)
+    return None
+
+
+# ---------------------------------------------------------------- actions
+def act_list(a, cfg):
+    rel = safe_path(a.get("path") or ".", cfg) if (a.get("path") or ".") not in (".", "./") else "."
+    if rel is None:
+        return "ERROR: path not allowed"
+    base = ROOT if rel == "." else ROOT / rel
+    if not base.exists():
+        return "ERROR: no such path"
+    files = []
+    for p in sorted(base.rglob("*")):
+        if p.is_file() and ".git/" not in p.as_posix() and "/build/" not in p.as_posix() and "__pycache__" not in p.as_posix():
+            files.append(p.relative_to(ROOT).as_posix())
+        if len(files) >= 300:
+            break
+    return "\n".join(files) or "(empty)"
+
+
+def act_read(a, cfg):
+    rel = safe_path(a.get("file", ""), cfg)
+    if rel is None or not (ROOT / rel).is_file():
+        return "ERROR: file not found or not allowed"
+    lines = (ROOT / rel).read_text(encoding="utf-8", errors="replace").split("\n")
+    s = max(1, int(a.get("start") or 1))
+    e = min(len(lines), int(a.get("end") or s + 199), s + 399)
+    return "%s (%d lines)\n" % (rel, len(lines)) + "\n".join("%d: %s" % (i + 1, lines[i]) for i in range(s - 1, e))
+
+
+def act_search(a, cfg):
+    try:
+        rx = re.compile(a.get("regex", ""))
+    except re.error as e:
+        return "ERROR: bad regex: %s" % e
+    base = a.get("path") or "."
+    rel = "." if base in (".", "./") else safe_path(base, cfg)
+    if rel is None:
+        return "ERROR: path not allowed"
+    out = []
+    root = ROOT if rel == "." else ROOT / rel
+    for p in sorted(root.rglob("*") if root.is_dir() else [root]):
+        if not p.is_file() or ".git/" in p.as_posix() or "/build/" in p.as_posix() or p.stat().st_size > 2_000_000:
+            continue
+        try:
+            for i, ln in enumerate(p.read_text(encoding="utf-8", errors="strict").split("\n")):
+                if rx.search(ln):
+                    out.append("%s:%d: %s" % (p.relative_to(ROOT).as_posix(), i + 1, ln.strip()[:200]))
+                    if len(out) >= 60:
+                        return "\n".join(out)
+        except (UnicodeDecodeError, OSError):
+            continue
+    return "\n".join(out) or "(no match)"
+
+
+def act_edit(a, cfg, changed):
+    rel = safe_path(a.get("file", ""), cfg, write=True)
+    if rel is None:
+        return "ERROR: that file is outside the allowed folders/extensions (allowed: %s)" % ", ".join(cfg["allow"])
+    p = ROOT / rel
+    if not p.is_file():
+        return "ERROR: file not found (use create for a new file)"
+    old, new = a.get("old", ""), a.get("new", "")
+    cur = p.read_text(encoding="utf-8")
+    n = cur.count(old) if old else 0
+    if n != 1:
+        return "ERROR: 'old' text found %d times (need exactly 1). Read the file again and copy the text exactly." % n
+    p.write_text(cur.replace(old, new), encoding="utf-8")
+    changed.add(rel)
+    return "OK: edited %s" % rel
+
+
+def act_create(a, cfg, changed):
+    rel = safe_path(a.get("file", ""), cfg, write=True)
+    if rel is None:
+        return "ERROR: that file is outside the allowed folders/extensions"
+    p = ROOT / rel
+    if p.exists():
+        return "ERROR: file exists (use edit)"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(a.get("content", ""), encoding="utf-8")
+    changed.add(rel)
+    return "OK: created %s" % rel
+
+
+def run_validate(cfg):
+    """(ok, text). The model keys are not passed to the commands."""
+    env = {k: v for k, v in os.environ.items() if k not in KEY_VARS}
+    outs = []
+    for cmd in cfg["validate"]:
+        log("$ " + cmd)
+        try:
+            r = subprocess.run(cmd, shell=True, cwd=str(ROOT), env=env, capture_output=True, text=True,
+                               timeout=int(cfg.get("validate_timeout", 1500)))
+            txt = (r.stdout or "") + (r.stderr or "")
+            ok = r.returncode == 0
+        except subprocess.TimeoutExpired:
+            txt, ok = "TIMEOUT", False
+        if not ok:
+            errs = [l for l in txt.split("\n") if re.search(r"(^e: |error:|FAILED|Error|Exception|assert|Traceback|\.py\", line)", l)]
+            return False, "FAILED: " + cmd + "\n" + "\n".join(errs[:40])[-3500:] + "\n--- tail ---\n" + txt[-2500:]
+        outs.append("ok: " + cmd)
+    return True, "\n".join(outs)
+
+
+# ---------------------------------------------------------------- main loop
+def run(request, tag, cfg, chat_fn=chat):
+    """Returns (ok, summary_or_reason, changed_files)."""
+    t_end = time.time() + TOTAL_SECONDS
+    msgs = [{"role": "system", "content": SYSTEM},
+            {"role": "user", "content": "Repository: %s\nAllowed folders: %s\nExtensions: %s\nNotes: %s\n\nOWNER'S REQUEST:\n%s" % (
+                cfg.get("name", ""), ", ".join(cfg["allow"]), ", ".join(cfg["allow_ext"]), cfg.get("hint", ""), request[:6000])}]
+    changed, dirty, validates, bad_replies = set(), False, 0, 0
+    for step in range(MAX_STEPS):
+        if time.time() > t_end:
+            return False, "समय सीमा (%d मिनट) पूरी हो गई" % (TOTAL_SECONDS // 60), changed
+        try:
+            reply = chat_fn(msgs)
+        except RuntimeError as e:
+            return False, "AI से जवाब नहीं मिला (%s)" % e, changed
+        a = parse_action(reply)
+        msgs.append({"role": "assistant", "content": reply[:6000]})
+        if not isinstance(a, dict) or "action" not in a:
+            bad_replies += 1
+            if bad_replies > 6:
+                return False, "AI सही JSON-क्रिया नहीं दे पाया", changed
+            msgs.append({"role": "user", "content": "RESULT: reply with exactly one JSON action object."})
+            continue
+        kind = a.get("action")
+        log("step %d: %s %s" % (step + 1, kind, a.get("file") or a.get("path") or ""))
+        if kind == "list":
+            res = act_list(a, cfg)
+        elif kind == "read":
+            res = act_read(a, cfg)
+        elif kind == "search":
+            res = act_search(a, cfg)
+        elif kind == "edit":
+            res = act_edit(a, cfg, changed)
+            dirty = dirty or res.startswith("OK")
+        elif kind == "create":
+            res = act_create(a, cfg, changed)
+            dirty = dirty or res.startswith("OK")
+        elif kind in ("validate", "finish"):
+            summary = str(a.get("summary", "")).strip()
+            if kind == "finish" and summary.upper().startswith("NOT DONE"):
+                return False, summary, changed
+            if kind == "finish" and not changed:
+                return False, summary or "कोई बदलाव नहीं हुआ", changed
+            if validates >= int(cfg.get("max_validate", 4)):
+                return False, "जाँच %d बार चली, फिर भी ठीक नहीं हुई" % validates, changed
+            validates += 1
+            ok, txt = run_validate(cfg)
+            dirty = False
+            if kind == "finish" and ok:
+                return True, summary or "बदलाव तैयार", changed
+            res = ("VALIDATE PASSED. Now reply with finish." if ok else txt) + "\n(validate runs used: %d of %d)" % (validates, int(cfg.get("max_validate", 4)))
+        else:
+            res = "ERROR: unknown action"
+        msgs.append({"role": "user", "content": "RESULT:\n" + str(res)[:12000]})
+        if len(msgs) > 60:   # keep the start (task) and the recent steps
+            msgs = msgs[:2] + msgs[-40:]
+    return False, "कदमों की सीमा (%d) पूरी हो गई" % MAX_STEPS, changed
+
+
+def git(*args, check=True):
+    return subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True, check=check)
+
+
+def main():
+    request = os.environ.get("AIFIX_REQUEST", "").strip()
+    tag = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("AIFIX_TAG", "")) or time.strftime("%Y%m%d-%H%M%S")
+    if not request:
+        annotate("error", "AIFIX_FAIL", "अनुरोध ख़ाली है")
+        return 1
+    if not providers():
+        annotate("error", "AIFIX_FAIL", "GitHub Secrets में NVIDIA_API_KEY या GEMINI_API_KEY नहीं है (Settings → Secrets and variables → Actions)")
+        return 1
+    cfg = load_cfg()
+    ok, summary, changed = run(request, tag, cfg)
+    if not ok:
+        annotate("error", "AIFIX_FAIL", summary)
+        return 1
+    branch = "self/" + tag
+    git("config", "user.name", "appforge-ai-fix")
+    git("config", "user.email", "ai-fix@users.noreply.github.com")
+    git("checkout", "-b", branch)
+    git("add", "--", *sorted(changed))
+    msg = "ai-fix: " + summary.split("\n")[0][:90] + "\n\n" + summary[:600] + "\n\nफ़ाइलें: " + ", ".join(sorted(changed))
+    git("commit", "-m", msg)
+    if os.environ.get("AIFIX_NO_PUSH") != "1":
+        r = git("push", "origin", branch, check=False)
+        if r.returncode != 0:
+            annotate("error", "AIFIX_FAIL", "शाखा push नहीं हुई: " + (r.stderr or "")[-300:])
+            return 1
+    annotate("notice", "AIFIX_OK", "%s | %s | %s" % (branch, summary.split("\n")[0][:200], ", ".join(sorted(changed))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

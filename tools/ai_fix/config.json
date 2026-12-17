@@ -1,0 +1,9 @@
+{
+  "name": "AppForge-AI (4G AI)",
+  "allow": ["app/src/main/java/ai/appforge/mobile/", "app/src/test/java/ai/appforge/mobile/", "kb/", "docs/"],
+  "allow_ext": [".kt", ".md", ".json", ".txt"],
+  "validate": ["gradle :app:testDebugUnitTest :app:assembleDebug --console=plain -q"],
+  "validate_timeout": 1500,
+  "max_validate": 4,
+  "hint": "Kotlin Android app, core logic in app/src/main/java/ai/appforge/mobile/core/. Tests in app/src/test. Answers shown to the owner are in simple Hindi."
+}

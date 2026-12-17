@@ -1,0 +1,48 @@
+name: AI सुधार (ai-fix)
+
+# Started from the 4G AI app (workflow_dispatch). A model edits the code on this runner, runs the real build+tests,
+# and only if they pass pushes branch self/<tag>. The app then merges it (so the normal CI + OTA start).
+# Needs repo secret NVIDIA_API_KEY and/or GEMINI_API_KEY (added by the owner in GitHub: Settings -> Secrets and variables -> Actions).
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: "क्या सुधारना है (सरल हिंदी/अंग्रेज़ी)"
+        required: true
+      tag:
+        description: "शाखा का नाम (अपने आप)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ai-fix
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    name: AI सुधार चलाओ
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: AI agent
+        env:
+          AIFIX_REQUEST: ${{ github.event.inputs.request }}
+          AIFIX_TAG: ${{ github.event.inputs.tag }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python tools/ai_fix/agent.py

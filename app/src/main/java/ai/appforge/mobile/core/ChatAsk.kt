@@ -80,6 +80,17 @@ internal fun AppCore.send() {
         return
     }
     if (Cmd.helpPack(t0)) { copyHelpPack(); return }
+    run {   // 2.51.0: "सुधार कर दो" / the owner's phone-only code -> apply the latest saved fix list (nothing goes to the chat AI)
+        val code = secrets.get("fixcode") ?: ""
+        val nums = Cmd.fixAsk(text, code) ?: return@run
+        if (code.isNotBlank() && Cmd.norm(text).contains(Cmd.norm(code))) {   // the code itself is never kept in the chat history
+            if (chat.isNotEmpty() && chat.last().role == "user") { chat[chat.size - 1] = Msg("user", "🔑 सुधार-कोड" + (if (nums.isNotEmpty()) " " + nums.joinToString(" ") else "")); saveChat() }
+        }
+        val l = savedLists().lastOrNull()
+        if (l == null) { add(Msg("model", "लगाने के लिए कोई सहेजी सुधार-सूची नहीं मिली। पहले AI से सूची बनवाएँ (नंबर वाली), फिर 'सुधार कर दो' लिखें।", "info")); return }
+        applyFixes(l, nums)
+        return
+    }
     if (workflowCommand(text)) return   // 2.41.0: start / re-run GitHub workflows
     if (Cmd.selfEdit(text) == null && Cmd.selfHint(text)) {
         add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' (4G AI), 'बॉट बदलो:' (BOT KING) या 'टीवी बदलो:' (TV ऐप) लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nबॉट बदलो: स्टॉप की सीमा बदलो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))

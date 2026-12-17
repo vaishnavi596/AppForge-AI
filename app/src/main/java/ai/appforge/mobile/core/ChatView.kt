@@ -118,6 +118,10 @@ internal fun AppCore.bubble(m: Msg): View {
     if (!mine) {   // 2.44.0: all actions small, in one row (sideways scroll if needed)
         val btns = row()
         btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text) })
+        if (m.src != "info") try {   // 2.51.0: a numbered fix list gets one green button: apply them all
+            val fl = Lists.extract(m.text, System.currentTimeMillis())
+            if (fl != null && fl.items.isNotEmpty()) btns.addView(mini("✅ सुधार लगाओ") { applyFixes(fl, emptyList()) })
+        } catch (e: Exception) { }
         if (m.q.isNotEmpty()) {
             if (m.src == "ai" || m.src == "web") btns.addView(mini("याद") { notebook.add(m.q, m.text); toast("याद में सेव हुआ") })
             if (m.src == "ai") btns.addView(mini("सही") {   // 2.41.0: a sure answer is used by the app itself next time (no AI)
@@ -424,4 +428,33 @@ internal fun AppCore.quickSend(cmd: String) {
     val old = f.text.toString()
     f.setText(cmd); send()
     if (old.isNotBlank()) { f.setText(old); f.setSelection(old.length) }
+}
+
+/** 2.51.0: apply a saved fix list (all items, or only the numbers given). The strong way is the GitHub `ai-fix` workflow; if that is not
+ *  usable (no workflow / no AI secret / BOT KING-TV not covered) the older phone-side SelfEdit does it. Parts of 6 run one after another. */
+internal fun AppCore.applyFixes(list: Lists.Saved, nums: List<Int>) {
+    val gh = secrets.get("github") ?: ""
+    if (gh.isBlank()) { add(Msg("model", "सुधार लगाने के लिए GitHub चाबी चाहिए: सेटिंग → चाबियाँ → GitHub।", "info")); return }
+    if (busy) { toast("पहले का काम चल रहा है"); return }
+    val idx = if (nums.isEmpty()) list.items.indices.toList() else nums.map { it - 1 }.filter { it in list.items.indices }
+    if (idx.isEmpty()) { add(Msg("model", "इन नंबरों का कोई सुधार सूची में नहीं है (सूची में " + list.items.size + " बातें हैं)।", "info")); return }
+    val parts = idx.chunked(6)
+    add(Msg("model", "🛠 " + idx.size + " सुधार लगा रहा हूँ" + (if (list.title.isNotBlank()) " (" + list.title.take(50) + ")" else "") + " — " + parts.size + " हिस्से। हर एक का नतीजा यहीं लिखूँगा।", "info"))
+    runSelfJob("सुधार लगाना") { say ->
+        SelfEdit.cancel = false
+        parts.forEachIndexed { pi, part ->
+            if (SelfEdit.cancel) return@forEachIndexed
+            val req = "मालिक ने सूची '" + list.title + "' के ये सुधार लगाने को कहा (नंबर वही जो सूची में हैं):\n" + part.joinToString("\n") { (it + 1).toString() + ". " + list.items[it] }
+            say("⏱ हिस्सा " + (pi + 1) + "/" + parts.size)
+            var r = FixAgent.run(gh, req, say)
+            if (r.startsWith("↪")) {
+                say(r + "\nफ़ोन वाले पुराने तरीके से कर रहा हूँ।")
+                r = ""
+                SelfEdit.auto(gh, secrets.get("nvidia") ?: "", req, SelfEdit.APP) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) }
+            } else {
+                say("हिस्सा " + (pi + 1) + ": " + r)
+                if (r.startsWith("✅")) journalNote(r.lines().first().take(200))
+            }
+        }
+    }
 }
