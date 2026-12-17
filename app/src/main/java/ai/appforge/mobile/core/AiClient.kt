@@ -60,7 +60,7 @@ object AiClient {
             .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", jpegB64))))))
         val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$DEFAULT_MODEL:generateContent").openConnection() as HttpURLConnection
         return try {
-            conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 120000; conn.doOutput = true
+            conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 45000; conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8"); conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
@@ -151,7 +151,7 @@ object AiClient {
     private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()
-        history.takeLast(20).forEach { t ->
+        history.takeLast(10).forEach { t ->
             contents.put(JSONObject().put("role", t.role).put("parts", JSONArray().put(JSONObject().put("text", t.text))))
         }
         body.put("contents", contents)

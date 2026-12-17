@@ -64,4 +64,10 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         core?.onResult(requestCode, resultCode, data)
     }
+
+    /** 2.47.0: calling feature. */
+    fun call(number: String) {
+        val i = Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + number))
+        startActivity(i)
+    }
 }
