@@ -75,7 +75,7 @@ internal fun AppCore.send() {
     if (Cmd.wf(text) == null && Cmd.drawAsk(text)) { runGenJob(text.trim().trimEnd('।', '.', '?', ' ')); return }   // 2.30.0: "एक car का चित्र बनाओ तो" works too
     // 0a. 2.6: CI view, help pack, and a hint for loose "change yourself" talk
     val t0 = text.trim('।', '.', ' ', '?')
-    if (Cmd.ciView(t0)) {
+    if (Cmd.ciView(t0) || (Cmd.confirmCheck(t0) && chat.dropLast(1).takeLast(4).any { Regex("\\bCI\\b|workflow|वर्कफ़्लो|वर्कफ्लो|बिल्ड|build|गिटहब|github", RegexOption.IGNORE_CASE).containsMatchIn(it.text) })) {   // 2.50.0: plain "चेक कर लें" after a CI talk
         Thread { val r = try { CiStatus.report(secrets.get("github") ?: "") } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
         return
     }
@@ -117,6 +117,22 @@ internal fun AppCore.send() {
         if (Cmd.yes(t0)) {
             val tgt = when (work.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
             runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", work.second, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
+            return
+        }
+    }
+    if (pendingWork == null && Cmd.confirmDo(t0)) {   // 2.50.0: "ठीक है, लगा दें" / "इसको लागू करें" = go ahead with what the AI's LAST answer proposed
+        val prevAns = chat.dropLast(1).lastOrNull { it.role == "model" && it.src == "ai" }
+        val prop = prevAns?.let { Brain.proposalOf(it.text) }
+        if (prop != null) {
+            if (ghTok.isBlank()) { add(Msg("model", "यह बदलाव करने के लिए GitHub चाबी चाहिए: सेटिंग → चाबियाँ → GitHub।", "info")); return }
+            val tgt = when (prop.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
+            if (prop.third) {   // the AI named one of the app's own commands: run it
+                runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", prop.second, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
+                return
+            }
+            pendingWork = prop.first to prop.second   // a guess from plain words: say what will change, and wait for one more "हाँ"
+            add(Msg("model", "🛠 मैंने पिछले जवाब से यह काम समझा (" + tgt.key + "):\n" + prop.second.lines().first().take(300) +
+                "\n\nबदलाव अलग शाखा में बनेगा, CI जाँचेगी, और आपके 'लगाओ' पर ही जुड़ेगा। सही हो तो 'हाँ' लिखें।", "info"))
             return
         }
     }
@@ -572,7 +588,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
-                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList())
+                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
                 ans = AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
             } catch (e: Exception) { }

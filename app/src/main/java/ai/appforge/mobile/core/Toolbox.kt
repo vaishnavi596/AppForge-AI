@@ -56,7 +56,7 @@ object Toolbox {
         .joinToString("\n") { "• " + it.first + ": " + it.second }
 
     /** The question the AI is told for a workflow request: it is never started from here. */
-    fun workflowText(name: String): String = "वर्कफ़्लो अपने-आप नहीं चलता। मालिक लिखें: \"" + (name.ifBlank { "<नाम>" }) +
+    fun workflowText(name: String): String = "[कुछ चला नहीं — यह टूल सिर्फ़ जानकारी देता है] वर्कफ़्लो अपने-आप नहीं चलता। मालिक लिखें: \"" + (name.ifBlank { "<नाम>" }) +
         " वर्कफ़्लो चलाओ\" — ऐप नाम मिलाकर पूछेगा, और 'हाँ' पर ही चलेगा।"
 
     /** Parts of a long file that fit the question best (from LongRead's pieces), each with its piece number. */

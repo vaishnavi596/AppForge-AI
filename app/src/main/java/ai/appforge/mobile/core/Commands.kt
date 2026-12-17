@@ -60,6 +60,21 @@ object Cmd {
         return r("^(?:(?:हाँ|हां|हा|हाँजी|हां जी|haan|haa|han|ha|haanji|haan ji|yes|y|ok|okay|ओके|ठीक है|theek hai|thik hai|ji|जी)\\s*)?(?:$RUN)?\\s*(?:करो|karo|kar do|कर दो)?$").matches(t)
     }
 
+    /** 2.50.0: a plain go-ahead in everyday words: "ठीक है, लगा दें", "इसको लागू करें", "कर दो", "हाँ". */
+    fun confirmDo(text: String): Boolean {
+        val t = norm(text).replace(",", " ").replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty() || t.length > 40) return false
+        if (yes(text)) return true
+        return r("^(?:(?:हाँ|हां|हा|ठीक है|ठीक|ओके|ok|okay|जी|अच्छा)\\s*)?(?:(?:इसे|इसको|यह|ये|वो|इसको भी)\\s*)?(?:अभी\\s*)?(?:लगा दें|लगा दो|लगाओ|लगा दीजिए|लागू करें|लागू करो|लागू कर दो|लागू कर दें|लागू कीजिए|कर दें|कर दो|कीजिए|कर दीजिए|बनाओ|बना दो|बना दें|जोड़ दो|जोड़ दें|शुरू करें|शुरू करो|सुधार लगा दें|सुधार करें)$").matches(t)
+    }
+
+    /** 2.50.0: "ठीक है, चेक कर लें", "जाँच लें", "देख लें" with nothing else. */
+    fun confirmCheck(text: String): Boolean {
+        val t = norm(text).replace(",", " ").replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty() || t.length > 40) return false
+        return r("^(?:(?:हाँ|हां|ठीक है|ठीक|ओके|ok|okay|जी|अच्छा)\\s*)?(?:एक बार\\s*)?(?:चेक कर लें|चेक कर लो|चेक करो|चेक करें|जाँच लें|जांच लें|जाँच लो|जांच लो|जाँचो|जांचो|देख लें|देख लो|देखो)$").matches(t)
+    }
+
     /** after a self-edit is ready: "check", "apply" or "discard"; null otherwise. */
     fun selfFollow(text: String): String? {
         val t = norm(text)

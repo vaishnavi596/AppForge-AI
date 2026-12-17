@@ -97,16 +97,32 @@ object Brain {
     }
 
     /** Older turns become one line each; the last few stay as they were. */
-    fun oldTalk(turns: List<ChatTurn>, keep: Int = 4): Pair<String, List<ChatTurn>> {
+    fun oldTalk(turns: List<ChatTurn>, keep: Int = 8): Pair<String, List<ChatTurn>> {   // 2.50.0: 4 -> 8 recent turns in full, 16 -> 40 older ones as lines
         if (turns.size <= keep) return Pair("", turns)
-        val old = turns.dropLast(keep).takeLast(16)
+        val old = turns.dropLast(keep).takeLast(40)
         val s = old.joinToString("\n") { t ->   // 2.45.0: a numbered list keeps all its items, so "5 नंबर" still means something later
-            val head = (if (t.role == "user") "मालिक: " else "AI: ") + t.text.lines().firstOrNull { l -> l.isNotBlank() }.orEmpty().take(200)
+            val head = (if (t.role == "user") "मालिक: " else "AI: ") + t.text.lines().firstOrNull { l -> l.isNotBlank() }.orEmpty().take(300)
             val l = Lists.extract(t.text)
             if (l == null) head else head + "\n" + l.items.take(12).mapIndexed { i, it -> "   " + (i + 1) + ". " + it.take(120) }.joinToString("\n")
         }
-        return Pair(s, turns.takeLast(keep).map { ChatTurn(it.role, if (it.text.length > 1500) it.text.take(1500) + " …" else it.text) })
+        return Pair(s, turns.takeLast(keep).map { ChatTurn(it.role, if (it.text.length > 2500) it.text.take(2500) + " …" else it.text) })
     }
+
+    /** 2.50.0: what the AI's last answer proposed to do: ("APP|BK|TV", request, explicit). explicit = it named one of the app's own commands. */
+    fun proposalOf(answer: String): Triple<String, String, Boolean>? {
+        val m = Regex("(ऐप|बॉट|टीवी)\\s*बदलो\\s*[:：]\\s*([^`\"”\\n]{6,300})").find(answer)
+        if (m != null) return Triple(when (m.groupValues[1]) { "बॉट" -> "BK"; "टीवी" -> "TV"; else -> "APP" }, m.groupValues[2].trim(), true)
+        val body = answer.lines().filter { !it.trim().startsWith("भरोसा") && !it.trim().startsWith("आधार") && !it.contains("⚠") }.joinToString("\n").trim()
+        val tail = body.takeLast(260)
+        if (!Regex("(बनाऊँ|लगाऊँ|जोड़ दूँ|बदल दूँ|कर दूँ|करूँ|लगा दूँ|ठीक कर दूँ)\\s*[?？]\\s*[^\\n]{0,40}$").containsMatchIn(tail)) return null
+        if (!Regex("बदलाव|सुधार|कोड|फ़ाइल|फिक्स|नियम|बिल्ड|ऐप|बॉट|सर्वर").containsMatchIn(body)) return null
+        val kind = when { Regex("टीवी|\\bTV\\b").containsMatchIn(body) -> "TV"; Regex("बॉट|BOT KING|सर्वर|volume-king|रिपोर्ट").containsMatchIn(body) -> "BK"; else -> "APP" }
+        return Triple(kind, body.takeLast(900), false)
+    }
+
+    /** 2.50.0: the AI says "I did it" (applied, started, pushed) - it cannot; only the owner's commands do things. */
+    fun falseDoneClaim(text: String): Boolean = text.lines().any { l ->
+        Regex("मैंने|मैं ").containsMatchIn(l) && Regex("लागू\\s*कर\\s*(दिए|दिया|दी|दीं)|शुरू\\s*कर\\s*(रहा|दिया)\\s*(हूँ|हूं|है)?|चला\\s*(रहा|दिया)\\s*(हूँ|हूं)|पुश\\s*कर\\s*(दिया|रहा)|बना\\s*दिया|बदल\\s*दिया|ठीक\\s*कर\\s*दिया|जोड़\\s*दिया|लगा\\s*दिया|कर\\s*दिए\\s*हैं|निगरानी\\s*चालू").containsMatchIn(l) }
 
     /** Parts of the packet the answer did not answer (no "n." line for them). */
     fun missingParts(answer: String, plan: Plan): List<Part> {

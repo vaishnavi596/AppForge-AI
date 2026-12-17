@@ -71,6 +71,8 @@ internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, userQ:
         stage("AI का हिसाब-कोड फ़ोन पर चला रहा (बिना नेट)")
         js.forEachIndexed { i, code -> text += "\n\n🧮 ऐप ने हिसाब-कोड " + (i + 1) + " ख़ुद चलाया, असली नतीजा:\n" + JsBox.run(this, code) }
     }
+    if (Brain.falseDoneClaim(text) && !text.contains("⚠ झूठा दावा"))   // 2.50.0
+        text += "\n\n⚠ झूठा दावा: ऊपर AI ने कोई काम \"कर दिया/चला दिया\" लिखा है — AI कोड बदल या कुछ चला नहीं सकता, असल में कुछ नहीं हुआ। असली काम ये आदेश करते हैं: \"workflow चलाओ <नाम>\", \"ऐप बदलो: …\", \"बॉट बदलो: …\"।"
     val wrong = try { Calc.checkText(text) } catch (e: Exception) { emptyList() }
     if (wrong.isNotEmpty()) text += "\n\n🧮 ऐप की हिसाब-जाँच (AI की ग़लती):\n" + wrong.joinToString("\n") { "• " + it }
     val fake = try { Brain.fakeCommands(text) } catch (e: Exception) { emptyList() }
