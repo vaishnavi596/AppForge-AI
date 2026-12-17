@@ -139,6 +139,9 @@ object Cmd {
         if (t.length < 6 || t.length > 400) return null
         if (selfEdit(text) != null || selfFollow(text) != null || wf(text) != null) return null
         if (r("(?:कैसे|kaise|kese|\\bhow\\b|क्यों|kyon|kyun|\\bwhy\\b|क्या होता|kya hota|मतलब|matlab|समझाओ|samjhao|बताओ कि|batao ki)").containsMatchIn(t)) return null
+        // 2.52.4: "और कितने सुधारों की ज़रूरत है, एक बार चेक करें" is a QUESTION / check, not an order to change code
+        if (r("(?:कितने|कितना|कितनी|kitne|kitna|क्या|kya|\\?|ज़रूरत है|जरूरत है|चेक करें|चेक करो|जाँचें|जांचें|जाँच करें|जांच करें|देखें|देखो|बताइए|बताएँ|बताओ|check)").containsMatchIn(text.lowercase()) &&
+            !r("(?:कर दो|कर दें|करो|लगाओ|लगा दो|लगा दें|बना दो|बनाओ|बदलो|जोड़ दो|हटा दो|ठीक करो|लागू)").containsMatchIn(t)) return null
         if (!r(DO).containsMatchIn(t)) return null
         val hasRef = Lists.ref(text) != null
         if (!hasRef && !r(THING).containsMatchIn(t)) return null

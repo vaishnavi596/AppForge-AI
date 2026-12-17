@@ -29,5 +29,9 @@ class FixAskTest {
         assertNull(Cmd.fixAsk("9999", "1234"))
         assertNull(Cmd.fixAsk("1234", ""))   // no code set -> never a command
     }
+    @Test fun questionsAreNotWorkOrders() {
+        assertNull(Cmd.workAsk("4G अप में और कितने सुधारो की जरूरत है एक बार चेक करें"))
+        assertNull(Cmd.workAsk("ऐप में कितने सुधार बाक़ी हैं बताइए"))
+    }
     @Test fun codeShorterThan3Ignored() { assertNull(Cmd.fixAsk("12", "12")) }
 }
