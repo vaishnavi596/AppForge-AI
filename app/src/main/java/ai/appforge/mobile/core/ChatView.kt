@@ -120,7 +120,10 @@ internal fun AppCore.bubble(m: Msg): View {
         btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text) })
         if (m.src != "info") try {   // 2.51.0: a numbered fix list gets one green button: apply them all
             val fl = Lists.extract(m.text, System.currentTimeMillis())
-            if (fl != null && fl.items.isNotEmpty()) btns.addView(mini("✅ सुधार लगाओ") { applyFixes(fl, emptyList()) })
+            if (fl != null && fl.items.isNotEmpty()) {
+                btns.addView(mini("✅ सुधार लगाओ") { applyFixes(fl, emptyList()) })
+                btns.addView(mini("🛠️ सुधार लगाओ (सीधे)") { applyFixes(fl, emptyList()) })
+            }
         } catch (e: Exception) { }
         if (m.q.isNotEmpty()) {
             if (m.src == "ai" || m.src == "web") btns.addView(mini("याद") { notebook.add(m.q, m.text); toast("याद में सेव हुआ") })
