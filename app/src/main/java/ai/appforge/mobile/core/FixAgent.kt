@@ -125,6 +125,8 @@ object FixAgent {
             val sm = note.substringAfter("| ", note).substringBefore(" | ").take(160)
             return "✅ 4G AI: सुधार (बिल्ड+टेस्ट हरे) main में पहुँच गया: " + sm + "\nबिल्ड/OTA चल रहा है; ~6 मिनट बाद ऐप दोबारा खोलें।"
         }
+        if (note.contains("अपने-आप नहीं जुड़ी") || note.contains("push नहीं हुआ") || note.contains("मिलाना नहीं हुआ"))   // 2.52.1: the runner said why it did not merge: never merge behind its back
+            return "⚠ सुधार बन गया (बिल्ड+टेस्ट हरे) पर GitHub उसे main में मिला नहीं पाया। शाखा $branch बची है।\nकारण: " + note.substringAfterLast(" | ").take(220)
         val (rc, rt) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/git/ref/heads/main", gh)
         val prev = if (rc == 200) try { JSONObject(rt).getJSONObject("object").getString("sha") } catch (e: Exception) { "" } else ""
         val summary = note.substringAfter("| ", note).substringBefore(" | ").take(160)

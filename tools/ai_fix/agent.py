@@ -336,11 +336,12 @@ def main():
         # The runner itself puts the green change on main, so nothing depends on the phone staying open.
         try:
             git("fetch", "origin", "main")
-            r = git("rebase", "origin/main", check=False)
-            if r.returncode != 0:
-                git("rebase", "--abort", check=False)
-                annotate("notice", "AIFIX_OK", "%s | %s | शाखा तैयार पर main से टकराव, अपने-आप नहीं जुड़ी" % (branch, summary.split("\n")[0][:200]))
-                return 0
+            if git("merge-base", "--is-ancestor", "origin/main", "HEAD", check=False).returncode != 0:   # main moved meanwhile: put our commit on top of it
+                r = git("rebase", "origin/main", check=False)
+                if r.returncode != 0:
+                    git("rebase", "--abort", check=False)
+                    annotate("notice", "AIFIX_OK", "%s | %s | शाखा तैयार पर main से टकराव, अपने-आप नहीं जुड़ी: %s" % (branch, summary.split("\n")[0][:150], ((r.stdout or "") + (r.stderr or ""))[-160:].replace("\n", " ")))
+                    return 0
             r = git("push", "origin", "HEAD:main", check=False)
             merged = "MERGED" if r.returncode == 0 else ""
             if not merged:
