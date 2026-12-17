@@ -461,6 +461,6 @@ internal fun AppCore.fixOutcome(gh: String, out: Pair<String, List<String>>, say
         left.forEach { req -> SelfEdit.auto(gh, secrets.get("nvidia") ?: "", req, SelfEdit.APP) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
     } else if (res.isNotBlank()) {
         say(res)
-        if (res.startsWith("✅")) journalNote(res.lines().first().take(200))
+        if (res.startsWith("⚠") || res.startsWith("❌")) journalNote(res.lines().first().take(200))   // ✅ is written by the GitHub run itself
     }
 }

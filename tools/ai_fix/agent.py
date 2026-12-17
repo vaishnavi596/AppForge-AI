@@ -305,6 +305,28 @@ def git(*args, check=True):
     return subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True, check=check)
 
 
+def journal(text):
+    """Writes one line to JOURNAL.md on branch `journal` (the 4G AI's memory/journal the app reads), so every outcome is remembered even when the phone is off.
+    Never raises: a failed note must not fail the run."""
+    if os.environ.get("AIFIX_NO_PUSH") == "1":
+        return
+    import tempfile
+    d = tempfile.mkdtemp(prefix="jrnl")
+    try:
+        if git("fetch", "origin", "journal", check=False).returncode != 0:
+            return
+        git("worktree", "add", "-f", "-B", "journal-tmp", d, "origin/journal")
+        f = pathlib.Path(d) / "JOURNAL.md"
+        old = f.read_text(encoding="utf-8") if f.exists() else "# 4G AI जर्नल\n"
+        when = time.strftime("%d %b %H:%M", time.gmtime(time.time() + 19800))
+        f.write_text(old.rstrip() + "\n\n## " + when + " IST\n🤖 (GitHub ai-fix ने लिखा) " + text.strip()[:900] + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "JOURNAL.md"], cwd=d, check=True)
+        subprocess.run(["git", "-c", "user.name=appforge-ai-fix", "-c", "user.email=ai-fix@users.noreply.github.com", "commit", "-qm", "journal: ai-fix"], cwd=d, check=True)
+        subprocess.run(["git", "push", "-q", "origin", "journal-tmp:journal"], cwd=d, check=True)
+    except Exception as e:   # noqa
+        log("journal note failed: %s" % e)
+
+
 def main():
     request = os.environ.get("AIFIX_REQUEST", "").strip()
     tag = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("AIFIX_TAG", "")) or time.strftime("%Y%m%d-%H%M%S")
@@ -318,6 +340,7 @@ def main():
     ok, summary, changed = run(request, tag, cfg)
     if not ok:
         annotate("error", "AIFIX_FAIL", summary)
+        journal("❌ सुधार नहीं बना (%s): %s | अनुरोध: %s" % (tag, summary[:300], request.strip().split("\n")[0][:150]))
         return 1
     branch = "self/" + tag
     git("config", "user.name", "appforge-ai-fix")
@@ -341,6 +364,7 @@ def main():
                 if r.returncode != 0:
                     git("rebase", "--abort", check=False)
                     annotate("notice", "AIFIX_OK", "%s | %s | शाखा तैयार पर main से टकराव, अपने-आप नहीं जुड़ी: %s" % (branch, summary.split("\n")[0][:150], ((r.stdout or "") + (r.stderr or ""))[-160:].replace("\n", " ")))
+                    journal("⚠ सुधार बना पर main में नहीं जुड़ा (टकराव), शाखा %s: %s" % (branch, summary[:300]))
                     return 0
             r = git("push", "origin", "HEAD:main", check=False)
             merged = "MERGED" if r.returncode == 0 else ""
@@ -351,6 +375,7 @@ def main():
             annotate("notice", "AIFIX_OK", "%s | %s | मिलाना नहीं हुआ" % (branch, summary.split("\n")[0][:150]))
             return 0
     annotate("notice", "AIFIX_OK", "%s | %s | %s%s" % (branch, summary.split("\n")[0][:200], ", ".join(sorted(changed)), (" | " + merged) if merged else ""))
+    journal(("✅ main में गया" if merged else "⚠ शाखा तैयार, main में नहीं गया") + " (%s): %s | फ़ाइलें: %s | अनुरोध: %s" % (branch, summary[:300], ", ".join(sorted(changed)), request.strip().split("\n")[0][:150]))
     return 0
 
 
