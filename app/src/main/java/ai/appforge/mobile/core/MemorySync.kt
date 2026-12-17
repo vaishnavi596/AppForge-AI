@@ -88,7 +88,11 @@ object MemorySync {
 
     fun chatBackup(tok: String, json: String): String {
         if (tok.isBlank()) return ""
-        val clean = if (SECRET.containsMatchIn(json.replace(Regex("\\s+"), " ")) ) json.replace(Regex("nvapi-[A-Za-z0-9_\\-]+|AIza[A-Za-z0-9_\\-]+|github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+"), "[छिपा]") else json
+        val arr = try { JSONArray(json) } catch (e: Exception) { JSONArray() }
+        val limited = JSONArray()
+        val start = (arr.length() - 10).coerceAtLeast(0)
+        for (i in start until arr.length()) limited.put(arr.get(i))
+        val clean = if (SECRET.containsMatchIn(limited.toString().replace(Regex("\\s+"), " ")) ) limited.toString().replace(Regex("nvapi-[A-Za-z0-9_\\-]+|AIza[A-Za-z0-9_\\-]+|github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+"), "[छिपा]") else limited.toString()
         val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$CHAT_PATH", tok)
         val sha = if (c == 200) try { JSONObject(t).optString("sha") } catch (e: Exception) { null } else null
         val body = JSONObject().put("message", "chat backup").put("content", Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))

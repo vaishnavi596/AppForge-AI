@@ -5,9 +5,11 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
 
 /** The frozen shell. Everything the owner sees lives in ai.appforge.mobile.core (downloaded from GitHub or built in). */
 class MainActivity : Activity() {
+    fun dial(number: String) { try { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number"))) } catch (e: Exception) {} }
     private var core: CoreApi? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -52,6 +52,11 @@ object SelfEdit {
         } catch (_: Exception) {}
     }
 
+    fun triggerWorkflow(gh: String, repo: String, branch: String): String {
+        val (c, _) = call("POST", "https://api.github.com/repos/$repo/actions/workflows/ci.yml/dispatches", gh, JSONObject().put("ref", branch).toString())
+        return if (c in 200..299) "वर्कफ़्लो शुरू हुआ (CI)" else "वर्कफ़्लो शुरू नहीं हुआ (HTTP $c)"
+    }
+
     internal fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
