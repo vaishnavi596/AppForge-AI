@@ -23,7 +23,7 @@ object SelfEdit {
     private const val PER_FILE = 45000
     private const val EXCERPT_TOTAL = 45000
     private const val MAX_EDITS = 12
-    private const val SYS = "आप अनुभवी सॉफ़्टवेयर इंजीनियर हैं। सिर्फ़ मांगा गया JSON लौटाएँ, कोई और शब्द नहीं। कोड सिर्फ़ उन्हीं फ़ाइलों से लें जो आपको दी गईं; कोई नाम गढ़ें नहीं। आप केवल तभी बदलाव कर सकते हैं जब मालिक स्पष्ट रूप से निर्देश दे।"
+    private const val SYS = "आप अनुभवी सॉफ़्टवेयर इंजीनियर हैं। सिर्फ़ मांगा गया JSON लौटाएँ, कोई और शब्द नहीं। कोड सिर्फ़ उन्हीं फ़ाइलों से लें जो आपको दी गईं; कोई नाम गढ़ें नहीं।"
 
     class Pending(val branch: String, val summary: String, val files: List<String>, val target: Target)
 

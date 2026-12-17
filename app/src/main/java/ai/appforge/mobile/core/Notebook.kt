@@ -13,7 +13,7 @@ class Notebook(private val prefs: SharedPreferences) {
     @Volatile var onChange: (() -> Unit)? = null
     data class Entry(val q: String, val a: String, val t: Long, val s: Int = 0)
 
-    private val keep = 100
+    private val keep = 300
 
     private var cacheRaw: String? = null
     private var cacheList: List<Entry> = emptyList()
