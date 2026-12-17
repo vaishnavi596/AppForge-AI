@@ -84,6 +84,8 @@ object Cmd {
             if (rest != null) { val n = rest.mapNotNull { it.toIntOrNull() }; if (n.size == rest.size) return n }
         }
         val plain = r("^(?:(?:हाँ|हां|हा|ठीक है|ठीक|ओके|ok|okay|जी|अच्छा)\\s*)?(?:(?:ये|यह|इन|इन सब|सब|सारे|सभी|सारी|पूरे|सब के सब|सबको|सब को|सबकुछ|सब कुछ)\\s*)?(?:(?:पेंडिंग|बाक़ी|बाकी|ऊपर के|ऊपर वाले|सभी|सारे|सब)\\s*)?(?:सुधार|सुधारों|फिक्स|fixes?|बदलाव|सूची|लिस्ट|काम)?\\s*(?:को\\s*)?(?:अभी\\s*)?(?:सब\\s*)?(?:लगा दो|लगा दें|लगाओ|लगा दीजिए|लागू कर दो|लागू कर दें|लागू करो|लागू करें|लागू कीजिए|कर दो|कर दें|करो|कीजिए)$").matches(t)
+        if (!plain && t.length <= 80 && !t.contains(":") && !t.contains("?") && !Regex("workflow|वर्कफ़्लो|वर्कफ्लो|ci |क्यों|कैसे|क्या|कौन|कब|नहीं|मत ").containsMatchIn(t) &&
+            Regex("सुधार|फिक्स|fix|बदलाव").containsMatchIn(t) && Regex("लगा|लागू|कर दो|कर दें|करो|कीजिए|कर दीजिए|चला|शुरू").containsMatchIn(t)) return emptyList()   // 2.51.1: loose plain words ("सुधार लागू करो ना", "अब सुधार शुरू करो")
         return if (plain && (t.contains("सुधार") || t.contains("फिक्स") || t.contains("fix") || t.contains("सब") || t.contains("सारे") || t.contains("सभी") || t.contains("बदलाव") || t.contains("सूची") || t.contains("लिस्ट"))) emptyList() else null
     }
 

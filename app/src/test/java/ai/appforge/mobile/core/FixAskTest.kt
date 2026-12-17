@@ -10,6 +10,13 @@ class FixAskTest {
         for (s in listOf("सुधार कर दो", "सब सुधार लगा दो", "सारे सुधार लागू करो", "ठीक है, सब सुधार लगा दें", "सब लगा दो", "सुधार लगाओ"))
             assertEquals(s, emptyList<Int>(), Cmd.fixAsk(s, ""))
     }
+    @Test fun loosePlainWords() {
+        for (x in listOf("सुधार लागू करो ना", "अब सभी सुधार शुरू करो", "ठीक है सुधार लागू कर दीजिए", "सुधार चला दो"))
+            assertEquals(x, emptyList<Int>(), Cmd.fixAsk(x, ""))
+        assertNull(Cmd.fixAsk("सुधार क्यों नहीं लगा?", ""))
+        assertNull(Cmd.fixAsk("ऐप बदलो: सुधार करो", ""))
+        assertNull(Cmd.fixAsk("workflow चलाओ ai-fix सुधार", ""))
+    }
     @Test fun bareGoAheadIsNotThis() {
         assertNull(Cmd.fixAsk("कर दो", ""))
         assertNull(Cmd.fixAsk("ठीक है", ""))
