@@ -148,7 +148,7 @@ object AiClient {
         } catch (e: Exception) { Pair(null, "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
-    private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
+    private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 45000): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()
         history.takeLast(20).forEach { t ->

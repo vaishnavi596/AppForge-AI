@@ -49,6 +49,9 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         deliver(intent)
+        if (intent?.action == "android.intent.action.DIAL" || intent?.action == "android.intent.action.CALL") {
+            try { core?.javaClass?.getMethod("onCall", Intent::class.java)?.invoke(core, intent) } catch (e: Exception) {}
+        }
     }
 
     @Deprecated("plain Activity back handling")
