@@ -2,6 +2,7 @@ package ai.appforge.mobile.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,10 +40,28 @@ class BrainTest {
     }
 
     @Test fun oldTalkKeepsRecentTurns() {
-        val turns = (1..10).map { ChatTurn(if (it % 2 == 1) "user" else "model", "बात $it") }
+        val turns = (1..14).map { ChatTurn(if (it % 2 == 1) "user" else "model", "बात $it") }
         val (sum, keep) = Brain.oldTalk(turns)
-        assertEquals(4, keep.size)
+        assertEquals(8, keep.size)   // 2.50.0: 4 -> 8
         assertTrue(sum.contains("बात 1"))
+    }
+
+    @Test fun plainGoAheadWords() {   // 2.50.0
+        assertTrue(Cmd.confirmDo("ठीक है, लगा दें"))
+        assertTrue(Cmd.confirmDo("इसको लागू करें"))
+        assertTrue(Cmd.confirmDo("हाँ"))
+        assertFalse(Cmd.confirmDo("ठीक है, पहले यह समझाओ कि क्यों लगाना है"))
+        assertTrue(Cmd.confirmCheck("ठीक है, चेक कर लें"))
+        assertFalse(Cmd.confirmCheck("चेक कर लें कि बाज़ार खुला है या नहीं और बताएँ"))
+    }
+
+    @Test fun proposalAndFalseClaim() {   // 2.50.0
+        assertEquals("BK", Brain.proposalOf("429 घटाने के लिए कहें \"बॉट बदलो: 429 एरर घटाओ\"")?.first)
+        assertTrue(Brain.proposalOf("बॉट बदलो: रिपोर्ट में डिस्क जोड़ो")!!.third)
+        assertNull(Brain.proposalOf("आज का नुकसान 3570 रुपये है।"))
+        assertTrue(Brain.falseDoneClaim("मैंने कोड में सभी सुधार लागू कर दिए हैं।"))
+        assertTrue(Brain.falseDoneClaim("मैं वर्कफ़्लो शुरू कर रहा हूँ।"))
+        assertFalse(Brain.falseDoneClaim("आपने सुधार लगा दिया था।"))
     }
 
     @Test fun madeUpCommandsAreCaught() {

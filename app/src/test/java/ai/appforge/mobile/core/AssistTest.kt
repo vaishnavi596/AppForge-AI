@@ -37,7 +37,7 @@ class AssistTest {
     }
 
     @Test fun oldTalkKeepsListItems() {
-        val turns = listOf(ChatTurn("model", fixes)) + (1..5).map { ChatTurn(if (it % 2 == 0) "model" else "user", "बात $it") }
+        val turns = listOf(ChatTurn("model", fixes)) + (1..9).map { ChatTurn(if (it % 2 == 0) "model" else "user", "बात $it") }   // 2.50.0: the last 8 stay in full, so 9 turns push the list into the old lines
         val (old, _) = Brain.oldTalk(turns)
         assertTrue(old, old.contains("5. जाँच-बेंच"))
     }
