@@ -33,38 +33,85 @@ object FixAgent {
         } catch (e: Exception) { "" }
     }
 
-    fun run(gh: String, request: String, say: (String) -> Unit): String {
+    private const val KEY = "fixjob_v1"
+    private fun prefs() = SelfEdit.storeOrNull()
+    private fun load(): JSONObject? = try { prefs()?.getString(KEY, "")?.takeIf { it.isNotBlank() }?.let { JSONObject(it) } } catch (e: Exception) { null }
+    private fun save(j: JSONObject) { prefs()?.edit()?.putString(KEY, j.toString())?.apply() }
+    private fun clear() { prefs()?.edit()?.remove(KEY)?.apply() }
+    fun hasJob(): Boolean = load() != null
+
+    /** 2.52.0: the job (what was sent to GitHub + the parts still to send) is kept on the phone, so a closed/killed app
+     *  carries on at the next opening: it looks at the GitHub run, reports it, and sends the next part. GitHub itself never waits for the phone. */
+    fun runAll(gh: String, reqs: List<String>, say: (String) -> Unit): Pair<String, List<String>> {
+        if (reqs.isEmpty()) return "" to emptyList()
+        return loop(gh, start(gh, reqs.first(), reqs.drop(1), say), say)
+    }
+
+    fun resume(gh: String, say: (String) -> Unit): Pair<String, List<String>>? {
+        if (load() == null) return null
+        say("⏱ GitHub पर पहले भेजा काम देख रहा हूँ…")
+        return loop(gh, waitJob(gh, say), say)
+    }
+
+    private fun loop(gh: String, first: Pair<String, List<String>>, say: (String) -> Unit): Pair<String, List<String>> {
+        var (res, rest) = first
+        var n = 1
+        while (res.startsWith("✅") && rest.isNotEmpty()) {
+            say("हिस्सा $n: $res")
+            n++
+            val nx = start(gh, rest.first(), rest.drop(1), say)
+            res = nx.first; rest = nx.second
+        }
+        if (!res.startsWith("✅") && !res.startsWith("↪") && rest.isNotEmpty()) { res += "\nबाक़ी " + rest.size + " हिस्से रुके हैं।"; rest = emptyList() }
+        return res to rest
+    }
+
+    /** Sends one part to GitHub; "↪ …" (with the part back in the list) when the workflow cannot be used. */
+    private fun start(gh: String, request: String, rest: List<String>, say: (String) -> Unit): Pair<String, List<String>> {
         val tag = tagNow()
         val t0 = System.currentTimeMillis()
         val body = JSONObject().put("ref", "main").put("inputs", JSONObject().put("request", request.take(12000)).put("tag", tag)).toString()
         val (dc, dt) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/actions/workflows/$WF/dispatches", gh, body)
-        when {
-            dc == 204 -> {}
-            dc == 404 -> return "↪ GitHub पर ai-fix वर्कफ़्लो नहीं मिला"
-            Actions.permError(dc, dt) -> return "↪ GitHub चाबी को Actions चलाने की अनुमति नहीं है"
-            else -> return "↪ वर्कफ़्लो शुरू नहीं हुआ (HTTP $dc ${dt.take(100)})"
+        val bad = when {
+            dc == 204 -> ""
+            dc == 404 -> "↪ GitHub पर ai-fix वर्कफ़्लो नहीं मिला"
+            Actions.permError(dc, dt) -> "↪ GitHub चाबी को Actions चलाने की अनुमति नहीं है"
+            else -> "↪ वर्कफ़्लो शुरू नहीं हुआ (HTTP $dc ${dt.take(100)})"
         }
-        say("▶ GitHub पर AI-सुधार चालू (पूरा कोड + असली बिल्ड/टेस्ट)। 10-40 मिनट लग सकते हैं, फ़ोन बंद रखकर भी चलेगा।")
+        if (bad.isNotEmpty()) return bad to (listOf(request) + rest)
+        save(JSONObject().put("tag", tag).put("t0", t0).put("req", request.take(300)).put("rest", org.json.JSONArray(rest)))
+        say("▶ GitHub पर AI-सुधार चालू (पूरा कोड + असली बिल्ड/टेस्ट + main में मिलाना)। 10-40 मिनट लगते हैं। फ़ोन बंद हो तो भी GitHub पर चलता रहेगा; ऐप दोबारा खुलने पर नतीजा यहीं बताएगा।")
+        return waitJob(gh, say)
+    }
+
+    private fun waitJob(gh: String, say: (String) -> Unit): Pair<String, List<String>> {
+        val j = load() ?: return "" to emptyList()
+        val t0 = j.optLong("t0"); val tag = j.optString("tag")
+        val rest = (0 until (j.optJSONArray("rest")?.length() ?: 0)).map { j.optJSONArray("rest")!!.getString(it) }
         var runId = 0L
-        var lastNote = t0
-        while (System.currentTimeMillis() - t0 < MAX_WAIT_MS) {
-            if (SelfEdit.cancel) return "⏹ ऐप ने देखना रोक दिया — GitHub पर रन चलता रह सकता है (Actions में देखें); अपने आप कुछ नहीं जुड़ेगा"
-            try { Thread.sleep(25_000) } catch (e: InterruptedException) { }
-            val (c, t) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=5", gh)
-            if (c != 200) continue
-            val runs = JSONObject(t).optJSONArray("runs") ?: continue
-            for (i in 0 until runs.length()) {
-                val r = runs.getJSONObject(i)
-                val created = try { java.time.Instant.parse(r.optString("created_at")).toEpochMilli() } catch (e: Exception) { 0L }
-                if (created >= t0 - 90_000L && (runId == 0L || r.optLong("id") == runId)) {
-                    runId = r.optLong("id")
-                    if (r.optString("status") == "completed") return finish(gh, runId, r.optString("conclusion"), tag, say)
-                    break
+        var lastNote = System.currentTimeMillis()
+        while (true) {
+            if (SelfEdit.cancel) return "⏹ ऐप ने देखना रोक दिया — GitHub पर रन चलता रहेगा; ऐप दोबारा खोलने पर फिर देखूँगा" to emptyList()
+            val c0 = System.currentTimeMillis()
+            if (c0 - t0 > MAX_WAIT_MS) { clear(); return "⏳ 80 मिनट हो गए, नतीजा नहीं मिला। GitHub → Actions → 'AI सुधार' देखें; नया 'सुधार कर दो' कह सकते हैं" to emptyList() }
+            val (c, t) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=10", gh)
+            if (c == 200) {
+                val runs = JSONObject(t).optJSONArray("runs")
+                var found = false
+                if (runs != null) for (i in 0 until runs.length()) {
+                    val r = runs.getJSONObject(i)
+                    val created = try { java.time.Instant.parse(r.optString("created_at")).toEpochMilli() } catch (e: Exception) { 0L }
+                    if (created >= t0 - 90_000L && (runId == 0L || r.optLong("id") == runId)) {
+                        runId = r.optLong("id"); found = true
+                        if (r.optString("status") == "completed") { clear(); return finish(gh, runId, r.optString("conclusion"), tag, say) to rest }
+                        break
+                    }
                 }
+                if (!found && c0 - t0 > 15 * 60_000L) { clear(); return "❌ GitHub पर वह रन नहीं मिला (शायद शुरू ही नहीं हुआ)। दोबारा 'सुधार कर दो' कहें" to emptyList() }
             }
-            if (System.currentTimeMillis() - lastNote > 8 * 60_000L) { lastNote = System.currentTimeMillis(); say("⏳ GitHub पर काम चल रहा है…") }
+            if (c0 - lastNote > 8 * 60_000L) { lastNote = c0; say("⏳ GitHub पर काम चल रहा है…") }
+            try { Thread.sleep(25_000) } catch (e: InterruptedException) { }
         }
-        return "⏳ GitHub पर अभी भी चल रहा है (80 मिनट)। Actions में 'AI सुधार' देखें; पूरा होने पर 'लगाओ' नहीं — नया 'सुधार कर दो' कहें"
     }
 
     private fun finish(gh: String, runId: Long, conclusion: String, tag: String, say: (String) -> Unit): String {

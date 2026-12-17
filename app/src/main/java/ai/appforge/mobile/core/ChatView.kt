@@ -324,6 +324,11 @@ internal fun AppCore.renderChat() {
     fitInsets(root)
     setContentView(root)
     if (busy && tickOn) { insertInChat(makeStatusStrip()); ui.post(tick) }   // work still running: show the strip again
+    else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); FixAgent.hasJob() } && (secrets.get("github") ?: "").isNotBlank()) {   // 2.52.0: a job was sent to GitHub before the app closed: look at it now
+        selfResumed = true
+        val gh0 = secrets.get("github") ?: ""
+        runSelfJob("GitHub काम देखना") { say -> FixAgent.resume(gh0, say)?.let { fixOutcome(gh0, it, say) } }
+    }
     else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null }) {   // 2.15: app reopened with a change waiting: carry on
         selfResumed = true
         runSelfJob("बदलाव जारी") { say -> SelfEdit.resume(secrets.get("github") ?: "", say) }
@@ -438,23 +443,24 @@ internal fun AppCore.applyFixes(list: Lists.Saved, nums: List<Int>) {
     if (busy) { toast("पहले का काम चल रहा है"); return }
     val idx = if (nums.isEmpty()) list.items.indices.toList() else nums.map { it - 1 }.filter { it in list.items.indices }
     if (idx.isEmpty()) { add(Msg("model", "इन नंबरों का कोई सुधार सूची में नहीं है (सूची में " + list.items.size + " बातें हैं)।", "info")); return }
+    SelfEdit.restore(prefs)   // the job is kept in the same prefs
     val parts = idx.chunked(6)
     add(Msg("model", "🛠 " + idx.size + " सुधार लगा रहा हूँ" + (if (list.title.isNotBlank()) " (" + list.title.take(50) + ")" else "") + " — " + parts.size + " हिस्से। हर एक का नतीजा यहीं लिखूँगा।", "info"))
+    val reqs = parts.map { part -> "मालिक ने सूची '" + list.title + "' के ये सुधार लगाने को कहा (नंबर वही जो सूची में हैं):\n" + part.joinToString("\n") { (it + 1).toString() + ". " + list.items[it] } }
     runSelfJob("सुधार लगाना") { say ->
         SelfEdit.cancel = false
-        parts.forEachIndexed { pi, part ->
-            if (SelfEdit.cancel) return@forEachIndexed
-            val req = "मालिक ने सूची '" + list.title + "' के ये सुधार लगाने को कहा (नंबर वही जो सूची में हैं):\n" + part.joinToString("\n") { (it + 1).toString() + ". " + list.items[it] }
-            say("⏱ हिस्सा " + (pi + 1) + "/" + parts.size)
-            var r = FixAgent.run(gh, req, say)
-            if (r.startsWith("↪")) {
-                say(r + "\nफ़ोन वाले पुराने तरीके से कर रहा हूँ।")
-                r = ""
-                SelfEdit.auto(gh, secrets.get("nvidia") ?: "", req, SelfEdit.APP) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) }
-            } else {
-                say("हिस्सा " + (pi + 1) + ": " + r)
-                if (r.startsWith("✅")) journalNote(r.lines().first().take(200))
-            }
-        }
+        fixOutcome(gh, FixAgent.runAll(gh, reqs, say), say)
+    }
+}
+
+/** 2.52.0: report what GitHub did; if the GitHub way cannot be used, the older phone-side way does the remaining parts. */
+internal fun AppCore.fixOutcome(gh: String, out: Pair<String, List<String>>, say: (String) -> Unit) {
+    val (res, left) = out
+    if (res.startsWith("↪")) {
+        say(res + "\nफ़ोन वाले पुराने तरीके से कर रहा हूँ।")
+        left.forEach { req -> SelfEdit.auto(gh, secrets.get("nvidia") ?: "", req, SelfEdit.APP) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
+    } else if (res.isNotBlank()) {
+        say(res)
+        if (res.startsWith("✅")) journalNote(res.lines().first().take(200))
     }
 }
