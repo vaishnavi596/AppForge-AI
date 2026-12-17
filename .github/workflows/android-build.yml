@@ -73,7 +73,7 @@ jobs:
           ls -la ota-out
 
       - name: Publish OTA (branch ota, only after a green build on main)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: |
           set -euo pipefail
           N=${{ github.run_number }}

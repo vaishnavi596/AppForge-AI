@@ -331,7 +331,25 @@ def main():
         if r.returncode != 0:
             annotate("error", "AIFIX_FAIL", "शाखा push नहीं हुई: " + (r.stderr or "")[-300:])
             return 1
-    annotate("notice", "AIFIX_OK", "%s | %s | %s" % (branch, summary.split("\n")[0][:200], ", ".join(sorted(changed))))
+    merged = ""
+    if os.environ.get("AIFIX_MERGE") == "1" and os.environ.get("AIFIX_NO_PUSH") != "1":
+        # The runner itself puts the green change on main, so nothing depends on the phone staying open.
+        try:
+            git("fetch", "origin", "main")
+            r = git("rebase", "origin/main", check=False)
+            if r.returncode != 0:
+                git("rebase", "--abort", check=False)
+                annotate("notice", "AIFIX_OK", "%s | %s | शाखा तैयार पर main से टकराव, अपने-आप नहीं जुड़ी" % (branch, summary.split("\n")[0][:200]))
+                return 0
+            r = git("push", "origin", "HEAD:main", check=False)
+            merged = "MERGED" if r.returncode == 0 else ""
+            if not merged:
+                annotate("notice", "AIFIX_OK", "%s | %s | main में push नहीं हुआ: %s" % (branch, summary.split("\n")[0][:150], (r.stderr or "")[-150:]))
+                return 0
+        except subprocess.CalledProcessError as e:
+            annotate("notice", "AIFIX_OK", "%s | %s | मिलाना नहीं हुआ" % (branch, summary.split("\n")[0][:150]))
+            return 0
+    annotate("notice", "AIFIX_OK", "%s | %s | %s%s" % (branch, summary.split("\n")[0][:200], ", ".join(sorted(changed)), (" | " + merged) if merged else ""))
     return 0
 
 

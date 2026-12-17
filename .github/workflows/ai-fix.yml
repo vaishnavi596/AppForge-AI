@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: ai-fix
@@ -43,6 +44,15 @@ jobs:
         env:
           AIFIX_REQUEST: ${{ github.event.inputs.request }}
           AIFIX_TAG: ${{ github.event.inputs.tag }}
+          AIFIX_MERGE: "1"
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python tools/ai_fix/agent.py
+      - name: Build + OTA on main (a push by this workflow does not start other workflows, so start it)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git fetch -q origin main && [ "$(git log -1 --format=%s origin/main)" = "$(git log -1 --format=%s HEAD)" ]; then
+            gh workflow run android-build.yml --ref main
+          fi

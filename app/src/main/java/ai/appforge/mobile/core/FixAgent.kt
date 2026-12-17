@@ -74,6 +74,10 @@ object FixAgent {
             return "❌ GitHub पर सुधार नहीं बन पाया: " + (note.ifBlank { "रन $conclusion" }).take(300) + "\nmain सुरक्षित है, कुछ नहीं बदला।"
         }
         val branch = "self/$tag"
+        if (note.contains("| MERGED")) {   // 2.51.2: the runner already put it on main and started the build; the phone is not needed
+            val sm = note.substringAfter("| ", note).substringBefore(" | ").take(160)
+            return "✅ 4G AI: सुधार (बिल्ड+टेस्ट हरे) main में पहुँच गया: " + sm + "\nबिल्ड/OTA चल रहा है; ~6 मिनट बाद ऐप दोबारा खोलें।"
+        }
         val (rc, rt) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/git/ref/heads/main", gh)
         val prev = if (rc == 200) try { JSONObject(rt).getJSONObject("object").getString("sha") } catch (e: Exception) { "" } else ""
         val summary = note.substringAfter("| ", note).substringBefore(" | ").take(160)
