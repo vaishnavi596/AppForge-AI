@@ -1,0 +1,44 @@
+name: AI सुधार वापस (ai-revert)
+
+# Started from the 4G AI app ("सुधार वापस लो"): undoes ONE earlier ai-fix commit on main and starts the build/OTA again.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "वापस लेने वाला ai-fix कमिट"
+        required: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ai-fix
+  cancel-in-progress: false
+
+jobs:
+  revert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 30
+      - name: Revert only an ai-fix commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.inputs.sha }}
+        run: |
+          set -e
+          SUBJ=$(git log -1 --format=%s "$SHA")
+          case "$SUBJ" in ai-fix:*) ;; *) echo "::error title=AIFIX_FAIL::यह ai-fix कमिट नहीं है, वापस नहीं लूँगा"; exit 1;; esac
+          git config user.name appforge-ai-fix
+          git config user.email ai-fix@users.noreply.github.com
+          git revert --no-edit "$SHA"
+          git push origin HEAD:main
+          gh workflow run android-build.yml --ref main
+          git fetch -q origin journal
+          git worktree add -f -B journal-tmp /tmp/j origin/journal
+          printf '\n## %s IST\n🤖 (GitHub ai-revert ने लिखा) ↩ वापस लिया: %s\n' "$(TZ=Asia/Kolkata date '+%d %b %H:%M')" "$SUBJ" >> /tmp/j/JOURNAL.md
+          (cd /tmp/j && git add JOURNAL.md && git commit -qm "journal: ai-revert" && git push -q origin journal-tmp:journal) || true

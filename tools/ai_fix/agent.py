@@ -33,7 +33,8 @@ You work through JSON actions, ONE per reply, and nothing else in the reply (no 
 {"action":"create","file":"path","content":"full text"}            new file
 {"action":"validate"}                                             run the repo's real build/tests; returns pass/fail with the errors
 {"action":"finish","summary":"1-2 sentences in Hindi: what changed"}
-Rules: read before you edit; keep changes small and in the style of the code; fix the cause, not the symptom; add or update tests when behaviour changes;
+Rules: FIRST confirm in the code that the problem really exists (search/read the exact place the request talks about). If the request describes something that is not in the code
+(an invented file, limit or feature), do NOT make up a change: finish with {"action":"finish","summary":"NOT DONE: कमी कोड में नहीं मिली: <what you looked for>"}. Read before you edit; keep changes small and in the style of the code; fix the cause, not the symptom; add or update tests when behaviour changes;
 after your edits ALWAYS run validate and fix every error it shows before finish; never touch files outside the allowed folders; never print or look for secrets or keys.
 If the request cannot be done safely, reply {"action":"finish","summary":"NOT DONE: reason"}."""
 
@@ -62,6 +63,8 @@ def safe_path(rel, cfg, write=False):
     if any(rel.startswith(d) or rel == d.rstrip("/") for d in DENY):
         return None
     if write:
+        if rel in cfg.get("protect", []):   # the self-change machinery itself: never edited by the agent
+            return None
         if not any(rel.startswith(a) for a in cfg["allow"]):
             return None
         if not any(rel.endswith(e) for e in cfg["allow_ext"]):
@@ -195,7 +198,7 @@ def act_search(a, cfg):
 def act_edit(a, cfg, changed):
     rel = safe_path(a.get("file", ""), cfg, write=True)
     if rel is None:
-        return "ERROR: that file is outside the allowed folders/extensions (allowed: %s)" % ", ".join(cfg["allow"])
+        return "ERROR: that file is outside the allowed folders/extensions (allowed: %s; protected files are never editable)" % ", ".join(cfg["allow"])
     p = ROOT / rel
     if not p.is_file():
         return "ERROR: file not found (use create for a new file)"

@@ -4,7 +4,7 @@ os.environ["AIFIX_ROOT"] = tempfile.mkdtemp()
 import agent
 
 ROOT = agent.ROOT
-CFG = {"name": "t", "allow": ["src/"], "allow_ext": [".kt"], "validate": ["test -f src/A.kt && grep -q fixed src/A.kt"], "max_validate": 3}
+CFG = {"name": "t", "protect": ["src/P.kt"], "allow": ["src/"], "allow_ext": [".kt"], "validate": ["test -f src/A.kt && grep -q fixed src/A.kt"], "max_validate": 3}
 
 def fake(script):
     it = iter(script)
@@ -42,6 +42,9 @@ class T(unittest.TestCase):
         s = [{"action": "edit", "file": "src/A.kt", "old": "bug", "new": "y"}] + [{"action": "validate"}] * 4
         ok, summ, _ = agent.run("fix", "t", CFG, fake(s))
         self.assertFalse(ok); self.assertIn("जाँच", summ)
+    def test_protected_file(self):
+        (ROOT / "src/P.kt").write_text("x\n")
+        self.assertIn("outside", agent.act_edit({"file": "src/P.kt", "old": "x", "new": "y"}, CFG, set()))
     def test_not_done(self):
         ok, summ, _ = agent.run("fix", "t", CFG, fake([{"action": "finish", "summary": "NOT DONE: x"}]))
         self.assertFalse(ok)

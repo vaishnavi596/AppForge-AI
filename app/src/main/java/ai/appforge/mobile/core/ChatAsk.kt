@@ -80,6 +80,15 @@ internal fun AppCore.send() {
         return
     }
     if (Cmd.helpPack(t0)) { copyHelpPack(); return }
+    if (Cmd.revertAsk(text)) {   // 2.53.0: undo the last AI change
+        val g = secrets.get("github") ?: ""
+        if (g.isBlank()) { add(Msg("model", "वापस लेने के लिए GitHub चाबी चाहिए: सेटिंग → चाबियाँ → GitHub।", "info")); return }
+        busy = true
+        Thread { val r = try { FixAgent.revertLast(g) } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }
+            if (r.startsWith("↩")) journalNote(r.lines().first().take(160))
+            runOnUiThread { busy = false; add(Msg("model", r, "info")) } }.start()
+        return
+    }
     run {   // 2.51.0: "सुधार कर दो" / the owner's phone-only code -> apply the latest saved fix list (nothing goes to the chat AI)
         val code = secrets.get("fixcode") ?: ""
         val nums = Cmd.fixAsk(text, code) ?: return@run

@@ -140,4 +140,23 @@ object FixAgent {
         } catch (e: Throwable) { }
         return "✅ 4G AI: सुधार (बिल्ड+टेस्ट हरे) main में गया: " + summary + "\nCI/OTA अपने आप चलेंगे; ~5 मिनट बाद ऐप दोबारा खोलें।"
     }
+
+    /** 2.53.0: undo the newest ai-fix commit on main through the `ai-revert` workflow (GitHub does it; the phone need not stay open). */
+    fun revertLast(gh: String): String {
+        val (c, t) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/commits?sha=main&per_page=20", gh)
+        if (c != 200) return "⚠ GitHub से कमिट-सूची नहीं मिली (HTTP $c)"
+        val arr = org.json.JSONArray(t)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val msg = o.getJSONObject("commit").optString("message")
+            if (msg.startsWith("ai-fix:")) {
+                val sha = o.optString("sha")
+                val (dc, dt) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/actions/workflows/ai-revert.yml/dispatches", gh,
+                    JSONObject().put("ref", "main").put("inputs", JSONObject().put("sha", sha)).toString())
+                return if (dc == 204) "↩ वापस लेना शुरू: \"" + msg.lines().first().take(90) + "\"\nGitHub ख़ुद पलटेगा, बिल्ड/OTA चलाएगा और जर्नल में लिखेगा (~6 मिनट)।"
+                else if (Actions.permError(dc, dt)) "⛔ " + Actions.PERM else "⚠ वापस लेना शुरू नहीं हुआ (HTTP $dc ${dt.take(100)})"
+            }
+        }
+        return "पिछले 20 कमिट में कोई ai-fix बदलाव नहीं मिला, वापस लेने को कुछ नहीं।"
+    }
 }

@@ -122,7 +122,6 @@ internal fun AppCore.bubble(m: Msg): View {
             val fl = Lists.extract(m.text, System.currentTimeMillis())
             if (fl != null && fl.items.isNotEmpty()) {
                 btns.addView(mini("✅ सुधार लगाओ") { applyFixes(fl, emptyList()) })
-                btns.addView(mini("🛠️ सुधार लगाओ (सीधे)") { applyFixes(fl, emptyList()) })
             }
         } catch (e: Exception) { }
         if (m.q.isNotEmpty()) {

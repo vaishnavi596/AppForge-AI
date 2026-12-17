@@ -1,9 +1,29 @@
 {
   "name": "AppForge-AI (4G AI)",
-  "allow": ["app/src/main/java/ai/appforge/mobile/", "app/src/test/java/ai/appforge/mobile/", "kb/", "docs/"],
-  "allow_ext": [".kt", ".md", ".json", ".txt"],
-  "validate": ["gradle :app:testDebugUnitTest :app:assembleDebug --console=plain -q"],
+  "allow": [
+    "app/src/main/java/ai/appforge/mobile/",
+    "app/src/test/java/ai/appforge/mobile/",
+    "kb/",
+    "docs/"
+  ],
+  "allow_ext": [
+    ".kt",
+    ".md",
+    ".json",
+    ".txt"
+  ],
+  "validate": [
+    "gradle :app:testDebugUnitTest :app:assembleDebug --console=plain -q"
+  ],
   "validate_timeout": 1500,
   "max_validate": 4,
-  "hint": "Kotlin Android app, core logic in app/src/main/java/ai/appforge/mobile/core/. Tests in app/src/test. Answers shown to the owner are in simple Hindi."
+  "hint": "Kotlin Android app, core logic in app/src/main/java/ai/appforge/mobile/core/. Tests in app/src/test. Answers shown to the owner are in simple Hindi.",
+  "protect": [
+    "app/src/main/java/ai/appforge/mobile/core/SelfEdit.kt",
+    "app/src/main/java/ai/appforge/mobile/core/FixAgent.kt",
+    "app/src/main/java/ai/appforge/mobile/core/Commands.kt",
+    "app/src/main/java/ai/appforge/mobile/core/Actions.kt",
+    "app/src/main/java/ai/appforge/mobile/core/Guard.kt",
+    "app/src/main/java/ai/appforge/mobile/core/Journal.kt"
+  ]
 }
