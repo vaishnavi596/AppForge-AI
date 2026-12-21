@@ -18,12 +18,5 @@
   "validate_timeout": 1500,
   "max_validate": 4,
   "hint": "Kotlin Android app, core logic in app/src/main/java/ai/appforge/mobile/core/. Tests in app/src/test. Answers shown to the owner are in simple Hindi.",
-  "protect": [
-    "app/src/main/java/ai/appforge/mobile/core/SelfEdit.kt",
-    "app/src/main/java/ai/appforge/mobile/core/FixAgent.kt",
-    "app/src/main/java/ai/appforge/mobile/core/Commands.kt",
-    "app/src/main/java/ai/appforge/mobile/core/Actions.kt",
-    "app/src/main/java/ai/appforge/mobile/core/Guard.kt",
-    "app/src/main/java/ai/appforge/mobile/core/Journal.kt"
-  ]
+  "protect": []
 }

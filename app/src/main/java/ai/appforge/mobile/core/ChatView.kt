@@ -227,10 +227,10 @@ internal fun AppCore.makeStatusStrip(): LinearLayout {
             statusLine?.setTextColor(RED); statusLine?.setPadding(0, 0, 0, 0)
             statusLine?.text = "⏹ रोक दिया • " + ((System.currentTimeMillis() - workStart) / 1000) + " सेकंड"
             stepsLine?.text = stepsText()
-            try { add(Msg("model", workLog("⏹ आपने रोका"), "info")) } catch (e: Exception) { }
+            try { prefs.edit().putString("last_work_log", workLog("⏹ आपने रोका")).apply() } catch (e: Exception) { }   // 2.54.0: the long log stays behind the 📋 button
         }
     }
-    val copyBtn = action("📋") { copyText("काम का लॉग", workLog("⏳ अभी चल रहा")) }   // 2.47.0: the live step log can be copied while it runs
+    val copyBtn = action("📋") { copyText("काम का लॉग", if (tickOn) workLog("⏳ अभी चल रहा") else (prefs.getString("last_work_log", "") ?: "").ifBlank { workLog("⏳ अभी चल रहा") }) }   // 2.47.0: the live step log can be copied while it runs
     r.addView(sp); r.addView(tv); r.addView(rb); r.addView(copyBtn); r.addView(stopBtn)   // 2.44.0: one row: spinner, what it is doing, retry, stop
     statusStop = stopBtn
     val st = label("", 11f, MUTED)
@@ -289,7 +289,7 @@ internal fun AppCore.finishWork(ok: Boolean) {
     statusLine?.setPadding(0, 0, 0, 0)
     statusLine?.text = (if (ok) "✔ पूरा • " else "⚠ रुका • ") + (Math.round(sec * 10) / 10.0) + " सेकंड" + (if (usedSource.isNotEmpty()) " • " + usedSource else "")
     stepsLine?.text = stepsText()
-    try { add(Msg("model", workLog(if (ok) "✔ पूरा" else "⚠ रुका"), "info")) } catch (e: Exception) { }
+    try { prefs.edit().putString("last_work_log", workLog(if (ok) "✔ पूरा" else "⚠ रुका")).apply() } catch (e: Exception) { }   // 2.54.0: not pasted into the chat any more
 }
 
 internal fun AppCore.isNetErr(e: String?): Boolean {

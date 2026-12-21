@@ -28,7 +28,7 @@ object AiClient {
     /** 2.46.2: the phone AI's real state right now, set by the chat before each question (so the list never calls it ready when no model is there). */
     @Volatile var phoneNow = " अभी का हाल: फ़ोन का AI — मॉडल अभी नहीं जुड़ा। इसे तैयार न बताएँ।"
     private val SYSTEM: String get() = SYSTEM_BASE + phoneNow
-    private const val SYSTEM_BASE = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
+    private const val SYSTEM_BASE = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। पहली पंक्ति में सिर्फ़ नतीजा (हुआ / नहीं हुआ / क्या मिला), कुल 3-4 पंक्ति से ज़्यादा नहीं; क्या-क्या पढ़ा, कौन-से चरण चले, कितनी रिपोर्ट देखीं — यह तभी बताएँ जब मालिक पूछे। " +
         "जहाँ ताज़ा जानकारी चाहिए वहाँ वेब-सर्च का इस्तेमाल करें और अंदाज़े को तथ्य की तरह न लिखें। " +
         "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
 

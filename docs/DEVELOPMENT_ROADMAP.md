@@ -57,3 +57,8 @@ All versions below are planned milestones, not claims of completed functionality
 - असली काम GitHub पर: `.github/workflows/ai-fix.yml` + `tools/ai_fix/agent.py` (पूरा कोड पढ़ता/बदलता, असली gradle बिल्ड+टेस्ट, ≤4 जाँच, हरा होने पर ही `self/<tag>` शाखा)। ऐप उसे main में मिलाता है → CI/OTA चलते हैं। फ़ोन-वाला SelfEdit सिर्फ़ बैकअप।
 - GitHub Secret (मालिक ख़ुद जोड़े): NVIDIA_API_KEY और/या GEMINI_API_KEY।
 - BOT KING / TV: अभी पुराना रास्ता (वहाँ ai-fix वर्कफ़्लो नहीं); अगला कदम।
+
+## 2.54.0 (21 Dec) — owner: "अपने पैर पर खड़ा"
+- The self-edit protect list is now empty: the ai-fix agent may change SelfEdit/FixAgent/Commands/Actions/Guard/Journal too. Still denied: `.github/`, `tools/ai_fix/`, `.git/` (the runner, its permissions and secrets). Every change is still gated by build + unit tests, journalled, and undoable with "सुधार वापस लो".
+- Chat shows only the result line; the long work log is kept behind the 📋 button (last_work_log) instead of being pasted after every job.
+- AI rule: result first, at most 3-4 lines; steps/files read only when asked.
