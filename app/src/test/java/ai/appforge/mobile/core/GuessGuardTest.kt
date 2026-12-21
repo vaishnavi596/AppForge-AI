@@ -44,3 +44,15 @@ class HardLockPastedTest {
         assertTrue(Evidence.lockedAnswer(q, "B651 कुछ", true) == null)
     }
 }
+
+class PhoneByteDecodeTest {
+    @Test fun rawByteCharsAreDecoded() {
+        val hi = "नमस्ते"
+        val raw = hi.toByteArray(Charsets.UTF_8).map { b -> val v = b.toInt() and 0xFF; val keep = (33..126) + (161..172) + (174..255); if (v in keep) v.toChar() else (256 + listOf(0..32, 127..160, listOf(173)).flatten().indexOf(v)).toChar() }.joinToString("")
+        assertTrue(PhoneAi.unbyte("Ġ" + raw).contains(hi))
+    }
+    @Test fun loopingTextIsNotUsable() {
+        assertTrue(!PhoneAi.usable("हहहहहहहहहहहहहहहह"))
+        assertTrue(PhoneAi.usable("आज बाज़ार बंद है और सब ठीक है।"))
+    }
+}

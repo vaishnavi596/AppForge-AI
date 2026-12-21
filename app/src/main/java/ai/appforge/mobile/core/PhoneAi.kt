@@ -61,7 +61,33 @@ object PhoneAi {
     /** Some engine builds print the reply as a message object; keep only the words. */
     fun clean(out: String): String {
         val m = Regex("text=(.*?)\\)\\]?\\)?$", RegexOption.DOT_MATCHES_ALL).find(out.trim())
-        return (if (out.trimStart().startsWith("Message(") && m != null) m.groupValues[1] else out).trim()
+        return unbyte((if (out.trimStart().startsWith("Message(") && m != null) m.groupValues[1] else out).trim())
+    }
+
+    private val BYTE_OF: Map<Char, Int> by lazy {   // GPT-2 / Qwen byte-level BPE: the text of a token is bytes written as visible characters ("Ġ" = space)
+        val keep = (33..126) + (161..172) + (174..255)
+        val m = HashMap<Char, Int>()
+        var n = 0
+        for (b in 0..255) { if (b in keep) m[b.toChar()] = b else { m[(256 + n).toChar()] = b; n++ } }
+        m
+    }
+
+    /** 2.59.0: 2.58 showed "Ġà¤¨à¤®..." - the engine returned the raw byte-characters. Turn them back into bytes and read as UTF-8. */
+    fun unbyte(t: String): String {
+        if (!(t.contains('Ġ') || t.contains("à¤") || t.contains("à¥"))) return t
+        val bytes = java.io.ByteArrayOutputStream()
+        for (c in t) { val b = BYTE_OF[c]; if (b != null) bytes.write(b) else bytes.write(c.toString().toByteArray(Charsets.UTF_8)) }
+        return String(bytes.toByteArray(), Charsets.UTF_8)
+    }
+
+    /** 2.59.0: a reply that is broken characters or one letter repeated is shown to nobody. */
+    fun usable(t: String): Boolean {
+        val s = t.trim()
+        if (s.length < 8) return false
+        if (s.count { it == '\uFFFD' } > s.length / 30) return false
+        if (Regex("(.)\\1{5,}").containsMatchIn(s)) return false
+        val letters = s.count { it.isLetter() || it in '\u0900'..'\u097F' }
+        return letters * 2 >= s.length
     }
 
     /** Fixed check for Settings → health: question and the tool it should pick. */

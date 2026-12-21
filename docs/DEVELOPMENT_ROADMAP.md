@@ -89,3 +89,6 @@ All versions below are planned milestones, not claims of completed functionality
 
 ## 2.58.1
 - ताला चिपकाई रिपोर्ट/लॉग/लंबे पाठ पर नहीं लगता, सिर्फ़ छोटे असली सवाल पर (पहले ग़लती से लग गया था)।
+
+## 2.59.0
+- फ़ोन के ऑफ़लाइन AI का टूटा-फूटा जवाब (Ġà¤… वाले अक्षर) अब बाइट से वापस पढ़ा जाता है (PhoneAi.unbyte); बेकार/दोहराता जवाब दिखाया ही नहीं जाता (PhoneAi.usable)।

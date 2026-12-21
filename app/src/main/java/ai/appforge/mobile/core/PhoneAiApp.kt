@@ -62,7 +62,7 @@ internal fun AppCore.phoneRoute(question: String, timeoutMs: Long = 15_000L): Pa
 }
 
 /** Short answer from the phone when no online AI answered. */
-internal fun AppCore.phoneAnswer(question: String): String? = if (!phoneAiReady()) null else phoneAsk(PhoneAi.answerPrompt(question), 90_000L)
+internal fun AppCore.phoneAnswer(question: String): String? = if (!phoneAiReady()) null else phoneAsk(PhoneAi.answerPrompt(question), 90_000L)?.takeIf { PhoneAi.usable(it) }   // 2.59.0: garbled/looping output is dropped
 
 internal fun AppCore.phoneAiStatus(): String {
     val f = phoneModel()
