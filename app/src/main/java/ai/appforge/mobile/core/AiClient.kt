@@ -151,7 +151,7 @@ object AiClient {
     private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()
-        history.takeLast(10).forEach { t ->
+        history.takeLast(20).forEach { t ->
             contents.put(JSONObject().put("role", t.role).put("parts", JSONArray().put(JSONObject().put("text", t.text))))
         }
         body.put("contents", contents)
@@ -286,7 +286,7 @@ object AiClient {
     /** One OpenAI-style chat call (NVIDIA hosted Nemotron). */
     fun nvidia(apiKey: String, history: List<ChatTurn>, system: String, model: String = nvModel): AiAnswer {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
-        history.takeLast(10).forEach { t ->
+        history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
         val stream = nvStream
@@ -296,7 +296,7 @@ object AiClient {
         return try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 20000
-            conn.readTimeout = 45000   // 2.12.0: was 4 minutes, then 100s - now 45s to avoid freezing
+            conn.readTimeout = 100000   // 2.12.0: was 4 minutes - a hung call now falls back to the other AI sooner
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             val k = cleanKey(apiKey)
