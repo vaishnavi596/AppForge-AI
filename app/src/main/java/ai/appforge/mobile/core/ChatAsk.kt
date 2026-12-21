@@ -626,7 +626,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 }
             }.start()
         }
-        if (ans.error == null && ans.text.length > 60 && ans.text.contains("भरोसा: ऊँचा") && !question.contains(Regex("आज|अभी|कल|अब |भाव|रेट|price|today|now|मौसम|स्कोर|ख़बर|खबर")) && !Notebook.isDenial(ans.text)) {
+        if (ans.error == null && ans.text.length > 60 && ans.sources.isNotEmpty() && ans.text.contains("भरोसा: ऊँचा") && !question.contains(Regex("सुधार|कोड|ऐप|app|workflow|सर्वर|server|timeout|सेटिंग|फ़ाइल|बग|गड़बड़|बॉट|BOT", RegexOption.IGNORE_CASE)) && !question.contains(Regex("आज|अभी|कल|अब |भाव|रेट|price|today|now|मौसम|स्कोर|ख़बर|खबर")) && !Notebook.isDenial(ans.text)) {
             try { if (notebook.all().none { it.q.trim() == question.trim() }) notebook.add(question, ans.text.take(900)) } catch (e: Exception) { }   // 2.56.0: a confident, not time-bound online answer is kept so next time the app answers it itself
         }
         if (ans.error != null) {   // 2.46.0: no online AI answered -> a short answer from the phone's own AI, clearly marked
