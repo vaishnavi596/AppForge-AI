@@ -49,5 +49,17 @@ class T(unittest.TestCase):
         ok, summ, _ = agent.run("fix", "t", CFG, fake([{"action": "finish", "summary": "NOT DONE: x"}]))
         self.assertFalse(ok)
 
+class Gate(unittest.TestCase):
+    D = "--- a/A.kt\n+++ b/A.kt\n@@ -1 +1 @@\n-        history.takeLast(20).forEach { t ->\n+        history.takeLast(10).forEach { t ->\n"
+    def test_numbers_only_without_evidence_is_held(self):
+        self.assertTrue(agent.tuning_only(self.D))
+        self.assertIn("सिर्फ़ संख्या", agent.gate("टाइमआउट घटाओ ताकि ऐप फ्रीज न हो", self.D))
+    def test_evidence_or_owner_order_lets_it_through(self):
+        self.assertIsNone(agent.gate("java.net.SocketTimeoutException at AiClient.kt:299 — 100000 बहुत है", self.D))
+        self.assertIsNone(agent.gate("[मालिक-आदेश] याददाश्त 10 करो", self.D))
+    def test_real_code_change_is_not_tuning(self):
+        d = "--- a\n+++ b\n-  if (x == null) return\n+  if (x == null || y) return\n"
+        self.assertFalse(agent.tuning_only(d)); self.assertIsNone(agent.gate("कुछ भी", d))
+
 if __name__ == "__main__":
     unittest.main()

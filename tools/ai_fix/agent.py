@@ -36,6 +36,7 @@ You work through JSON actions, ONE per reply, and nothing else in the reply (no 
 Rules: FIRST confirm in the code that the problem really exists (search/read the exact place the request talks about). If the request describes something that is not in the code
 (an invented file, limit or feature), do NOT make up a change: finish with {"action":"finish","summary":"NOT DONE: कमी कोड में नहीं मिली: <what you looked for>"}. Read before you edit; keep changes small and in the style of the code; fix the cause, not the symptom; add or update tests when behaviour changes;
 after your edits ALWAYS run validate and fix every error it shows before finish; never touch files outside the allowed folders; never print or look for secrets or keys.
+Do NOT retune numbers (timeouts, limits, history sizes, thresholds) or reduce what the app can do just because the request says it "may help": change them only if the request contains real evidence that the current value causes a problem (an error line, stack trace, HTTP code, failing test) or the owner wrote "[मालिक-आदेश]". Otherwise finish with NOT DONE.
 If the request cannot be done safely, reply {"action":"finish","summary":"NOT DONE: reason"}."""
 
 
@@ -330,6 +331,36 @@ def journal(text):
         log("journal note failed: %s" % e)
 
 
+EVIDENCE = re.compile(r"(Exception|Traceback|HTTP\s?[45]\d\d|FAILED|error:|\bANR\b|OutOfMemory|SocketTimeout|\bat [A-Za-z_.]+\([A-Za-z]+\.kt:\d+\))")
+NUM = re.compile(r"\d+(?:\.\d+)?")
+
+
+def tuning_only(diff):
+    """True when the diff only changes numbers (timeouts, limits, sizes) - a 'tuning' change, not a bug fix."""
+    minus = [l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")]
+    plus = [l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
+    if not minus or len(minus) != len(plus):
+        return False
+    return all(a != b and NUM.sub("#", a) == NUM.sub("#", b) for a, b in zip(minus, plus))
+
+
+def gate(request, diff):
+    """None = fine. Otherwise the reason a change is held back: numbers retuned with no evidence of a real problem and no owner order."""
+    if "[मालिक-आदेश]" in request or EVIDENCE.search(request or ""):
+        return None
+    if tuning_only(diff or ""):
+        return "सिर्फ़ संख्या (सीमा/समय/आकार) बदलने वाला सुधार है और अनुरोध में असली गड़बड़ी का सबूत नहीं (त्रुटि-पंक्ति / HTTP कोड / फ़ेल टेस्ट)। आप ही चाहते हैं तो अनुरोध में '[मालिक-आदेश]' लिखें।"
+    return None
+
+
+def current_diff(changed):
+    try:
+        r = subprocess.run(["git", "diff", "HEAD", "-U0", "--", *sorted(changed)], cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        return r.stdout if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
 def main():
     request = os.environ.get("AIFIX_REQUEST", "").strip()
     tag = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("AIFIX_TAG", "")) or time.strftime("%Y%m%d-%H%M%S")
@@ -341,6 +372,10 @@ def main():
         return 1
     cfg = load_cfg()
     ok, summary, changed = run(request, tag, cfg)
+    if ok:
+        held = gate(request, current_diff(changed))   # B: a build that passes is not proof that the change was needed
+        if held:
+            ok, summary = False, "NOT DONE: " + held
     if not ok:
         annotate("error", "AIFIX_FAIL", summary)
         journal("❌ सुधार नहीं बना (%s): %s | अनुरोध: %s" % (tag, summary[:300], request.strip().split("\n")[0][:150]))

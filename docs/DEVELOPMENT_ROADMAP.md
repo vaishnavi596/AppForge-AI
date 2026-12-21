@@ -62,3 +62,7 @@ All versions below are planned milestones, not claims of completed functionality
 - The self-edit protect list is now empty: the ai-fix agent may change SelfEdit/FixAgent/Commands/Actions/Guard/Journal too. Still denied: `.github/`, `tools/ai_fix/`, `.git/` (the runner, its permissions and secrets). Every change is still gated by build + unit tests, journalled, and undoable with "सुधार वापस लो".
 - Chat shows only the result line; the long work log is kept behind the 📋 button (last_work_log) instead of being pasted after every job.
 - AI rule: result first, at most 3-4 lines; steps/files read only when asked.
+
+## 2.54.1 (21 Dec) — a green build is not proof a change was needed
+- ai-fix agent: a diff that only retunes numbers (timeouts / limits / history sizes) is held back (NOT DONE) unless the request holds real evidence (error line, stack trace, HTTP code, failing test) or the owner wrote `[मालिक-आदेश]`. Prompt rule added too. Tests: tools/ai_fix/test_agent.py (Gate).
+- Reverted c01c049 (history 20→10 twice, NVIDIA read timeout 100 s→45 s): invented by the chat AI, no evidence.
