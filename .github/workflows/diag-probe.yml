@@ -1,0 +1,14 @@
+name: diag probe (temporary)
+on:
+  push:
+    branches: ["diag/**"]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 diag/probe.py
+        env:
+          NV: ${{ secrets.NVIDIA_API_KEY }}
+          GK: ${{ secrets.GEMINI_API_KEY }}
