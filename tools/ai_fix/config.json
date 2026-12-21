@@ -18,5 +18,8 @@
   "validate_timeout": 1500,
   "max_validate": 4,
   "hint": "Kotlin Android app, core logic in app/src/main/java/ai/appforge/mobile/core/. Tests in app/src/test. Answers shown to the owner are in simple Hindi.",
-  "protect": []
+  "protect": [
+    "docs/LESSONS.md"
+  ],
+  "daily_max": 10
 }

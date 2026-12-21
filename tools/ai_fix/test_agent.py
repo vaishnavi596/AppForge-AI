@@ -61,5 +61,32 @@ class Gate(unittest.TestCase):
         d = "--- a\n+++ b\n-  if (x == null) return\n+  if (x == null || y) return\n"
         self.assertFalse(agent.tuning_only(d)); self.assertIsNone(agent.gate("कुछ भी", d))
 
+class Lessons(unittest.TestCase):
+    L = ["- 21 Dec 10:00 | ai-fix: चैट की याददाश्त को 20 से घटाकर 10 संदेश और सर्वर का इंतज़ार 45 सेकंड | कारण: पलटा"]
+    def test_same_request_again_is_held(self):
+        self.assertIsNotNone(agent.repeats_a_lesson("चैट की याददाश्त को 20 से घटाकर 10 संदेश करो", self.L))
+        self.assertIsNone(agent.repeats_a_lesson("कैमरा बटन का रंग बदलो", self.L))
+    def test_daily_cap_and_owner_order(self):
+        cfg = {"daily_max": 3}
+        self.assertIn("सीमा", agent.pre_check("कुछ", cfg, [], 3))
+        self.assertIsNone(agent.pre_check("कुछ", cfg, [], 2))
+        self.assertIsNone(agent.pre_check("[मालिक-आदेश] कुछ", cfg, self.L, 99))
+    def test_no_test_warning(self):
+        self.assertIn("टेस्ट", agent.no_test_note(["app/src/main/java/a/B.kt"]))
+        self.assertEqual(agent.no_test_note(["app/src/main/java/a/B.kt", "app/src/test/java/a/BTest.kt"]), "")
+        self.assertEqual(agent.no_test_note(["docs/x.md"]), "")
+
+class Queue(unittest.TestCase):
+    def test_chain(self):
+        import queue as _q  # stdlib name clash: load ours by path
+    def test_next_job(self):
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("aifix_queue", os.path.join(os.path.dirname(__file__), "queue.py"))
+        q = importlib.util.module_from_spec(sp); sp.loader.exec_module(q)
+        self.assertEqual(q.next_job('["b","c"]', "success", "t1"), ("b", '["c"]', "t1-p2", 0))
+        self.assertEqual(q.next_job('["c"]', "success", "t1-p2"), ("c", "[]", "t1-p3", 0))
+        self.assertEqual(q.next_job('["b","c"]', "failure", "t1"), (None, "[]", "t1", 2))
+        self.assertEqual(q.next_job("", "success", "t1")[0], None)
+
 if __name__ == "__main__":
     unittest.main()

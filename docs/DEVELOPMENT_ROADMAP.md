@@ -66,3 +66,10 @@ All versions below are planned milestones, not claims of completed functionality
 ## 2.54.1 (21 Dec) — a green build is not proof a change was needed
 - ai-fix agent: a diff that only retunes numbers (timeouts / limits / history sizes) is held back (NOT DONE) unless the request holds real evidence (error line, stack trace, HTTP code, failing test) or the owner wrote `[मालिक-आदेश]`. Prompt rule added too. Tests: tools/ai_fix/test_agent.py (Gate).
 - Reverted c01c049 (history 20→10 twice, NVIDIA read timeout 100 s→45 s): invented by the chat AI, no evidence.
+
+## 2.55.0 — एजेंट को मज़बूत किया (21 Dec)
+- बाक़ी हिस्सों की क़तार GitHub पर चलती है (`queue` input + `tools/ai_fix/queue.py`); फ़ोन बंद हो तो भी चलती है, पिछला हिस्सा फ़ेल हो तो आगे रुकते हैं।
+- `ai-guard.yml`: ai-fix के बाद बिल्ड फ़ेल हो तो वह कमिट ख़ुद पलटता है + `docs/LESSONS.md` में सबक + जर्नल।
+- `ai-revert.yml` भी सबक लिखता है; एजेंट सबक पढ़ता है और लगभग वही अनुरोध रोकता है (`[मालिक-आदेश]` से छूट)।
+- रोज़ की सीमा (`daily_max` = 10), टेस्ट-पहले नियम, बिना टेस्ट की चेतावनी।
+- सूचना (नोटिफ़िकेशन) अभी नहीं बनी: ऐप खुलते ही नतीजा दिखता है।

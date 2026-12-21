@@ -36,6 +36,9 @@ jobs:
           git config user.name appforge-ai-fix
           git config user.email ai-fix@users.noreply.github.com
           git revert --no-edit "$SHA"
+          mkdir -p docs
+          printf -- '- %s | %s | कारण: मालिक ने पलटा (सुधार ग़लत/बेकार था)\n' "$(TZ=Asia/Kolkata date '+%d %b %H:%M')" "$SUBJ" >> docs/LESSONS.md
+          git add docs/LESSONS.md && git commit -qm "lesson: reverted ${SHA:0:7}"
           git push origin HEAD:main
           gh workflow run android-build.yml --ref main
           git fetch -q origin journal

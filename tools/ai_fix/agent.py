@@ -37,6 +37,7 @@ Rules: FIRST confirm in the code that the problem really exists (search/read the
 (an invented file, limit or feature), do NOT make up a change: finish with {"action":"finish","summary":"NOT DONE: कमी कोड में नहीं मिली: <what you looked for>"}. Read before you edit; keep changes small and in the style of the code; fix the cause, not the symptom; add or update tests when behaviour changes;
 after your edits ALWAYS run validate and fix every error it shows before finish; never touch files outside the allowed folders; never print or look for secrets or keys.
 Do NOT retune numbers (timeouts, limits, history sizes, thresholds) or reduce what the app can do just because the request says it "may help": change them only if the request contains real evidence that the current value causes a problem (an error line, stack trace, HTTP code, failing test) or the owner wrote "[मालिक-आदेश]". Otherwise finish with NOT DONE.
+When behaviour changes, FIRST add or adjust a unit test that fails without the fix, then fix the code (tests live in app/src/test). Past reverted changes are listed under PAST MISTAKES in the first message: never repeat one of them.
 If the request cannot be done safely, reply {"action":"finish","summary":"NOT DONE: reason"}."""
 
 
@@ -361,6 +362,58 @@ def current_diff(changed):
         return ""
 
 
+LESSONS_FILE = "docs/LESSONS.md"
+WORD = re.compile(r"[^\s\.,;:!?()\[\]{}\"'|\-]{3,}")
+
+
+def lessons_lines(limit=40):
+    try:
+        lines = [l.strip() for l in (ROOT / LESSONS_FILE).read_text(encoding="utf-8").splitlines() if l.strip().startswith("- ")]
+    except Exception:
+        return []
+    return lines[-limit:]
+
+
+def repeats_a_lesson(request, lines, threshold=0.5):
+    """A request that is (almost) the same as a change that was already reverted is held back."""
+    rq = set(w.lower() for w in WORD.findall(request or ""))
+    if not rq:
+        return None
+    for l in lines:
+        subj = l.split("|")[1] if l.count("|") >= 1 else l
+        sw = set(w.lower() for w in WORD.findall(subj))
+        if sw and len(rq & sw) >= 3 and len(rq & sw) / float(min(len(rq), len(sw))) >= threshold:
+            return l[:200]
+    return None
+
+
+def fixes_last_24h():
+    try:
+        r = subprocess.run(["git", "log", "origin/main", "--since=24 hours ago", "--format=%s"], cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        return sum(1 for l in r.stdout.splitlines() if l.startswith("ai-fix:"))
+    except Exception:
+        return 0
+
+
+def pre_check(request, cfg, lines, done_today):
+    """None = go ahead; otherwise why the request is not even tried."""
+    if "[मालिक-आदेश]" in (request or ""):
+        return None
+    cap = int(cfg.get("daily_max", 10))
+    if done_today >= cap:
+        return "आज %d सुधार लग चुके (सीमा %d) — कल या '[मालिक-आदेश]' के साथ" % (done_today, cap)
+    hit = repeats_a_lesson(request, lines)
+    if hit:
+        return "यह लगभग वही सुधार है जो पहले पलटा जा चुका है: " + hit
+    return None
+
+
+def no_test_note(changed):
+    code = [f for f in changed if f.endswith(".kt") and "/src/test/" not in f and "app/src/main" in f]
+    tests = [f for f in changed if "/src/test/" in f]
+    return " ⚠ नया टेस्ट नहीं जुड़ा" if code and not tests else ""
+
+
 def main():
     request = os.environ.get("AIFIX_REQUEST", "").strip()
     tag = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("AIFIX_TAG", "")) or time.strftime("%Y%m%d-%H%M%S")
@@ -371,9 +424,20 @@ def main():
         annotate("error", "AIFIX_FAIL", "GitHub Secrets में NVIDIA_API_KEY या GEMINI_API_KEY नहीं है (Settings → Secrets and variables → Actions)")
         return 1
     cfg = load_cfg()
+    why = pre_check(request, cfg, lessons_lines(), fixes_last_24h())
+    if why:
+        annotate("error", "AIFIX_FAIL", "NOT DONE: " + why)
+        journal("⛔ सुधार नहीं आज़माया (%s): %s | अनुरोध: %s" % (tag, why[:250], request.strip().split("\n")[0][:150]))
+        return 1
+    original_request = request
+    lessons_txt = "\n".join(lessons_lines())
+    if lessons_txt:
+        request = request + "\n\nPAST MISTAKES (reverted earlier - never repeat):\n" + lessons_txt
     ok, summary, changed = run(request, tag, cfg)
     if ok:
-        held = gate(request, current_diff(changed))   # B: a build that passes is not proof that the change was needed
+        summary += no_test_note(changed)
+    if ok:
+        held = gate(original_request, current_diff(changed))   # B: a build that passes is not proof that the change was needed
         if held:
             ok, summary = False, "NOT DONE: " + held
     if not ok:

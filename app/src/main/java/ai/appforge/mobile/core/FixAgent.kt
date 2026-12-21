@@ -70,7 +70,7 @@ object FixAgent {
     private fun start(gh: String, request: String, rest: List<String>, say: (String) -> Unit): Pair<String, List<String>> {
         val tag = tagNow()
         val t0 = System.currentTimeMillis()
-        val body = JSONObject().put("ref", "main").put("inputs", JSONObject().put("request", request.take(12000)).put("tag", tag)).toString()
+        val body = JSONObject().put("ref", "main").put("inputs", JSONObject().put("request", request.take(12000)).put("tag", tag).put("queue", org.json.JSONArray(rest.map { it.take(4000) }).toString().take(30000)))   // 2.55.0: the rest of the parts runs on GitHub itself.toString()
         val (dc, dt) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/actions/workflows/$WF/dispatches", gh, body)
         val bad = when {
             dc == 204 -> ""
@@ -79,7 +79,8 @@ object FixAgent {
             else -> "↪ वर्कफ़्लो शुरू नहीं हुआ (HTTP $dc ${dt.take(100)})"
         }
         if (bad.isNotEmpty()) return bad to (listOf(request) + rest)
-        save(JSONObject().put("tag", tag).put("t0", t0).put("req", request.take(300)).put("rest", org.json.JSONArray(rest)))
+        save(JSONObject().put("tag", tag).put("t0", t0).put("req", request.take(300)).put("rest", org.json.JSONArray()).put("queued", rest.size))   // phone keeps no parts: GitHub chains them (tools/ai_fix/queue.py)
+        if (rest.isNotEmpty()) say("➕ बाक़ी " + rest.size + " हिस्से GitHub ख़ुद एक-एक करके चलाएगा — फ़ोन बंद हो तो भी।")
         say("▶ GitHub पर AI-सुधार चालू (पूरा कोड + असली बिल्ड/टेस्ट + main में मिलाना)। 10-40 मिनट लगते हैं। फ़ोन बंद हो तो भी GitHub पर चलता रहेगा; ऐप दोबारा खुलने पर नतीजा यहीं बताएगा।")
         return waitJob(gh, say)
     }

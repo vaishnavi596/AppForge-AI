@@ -12,6 +12,9 @@ on:
       tag:
         description: "शाखा का नाम (अपने आप)"
         required: false
+      queue:
+        description: "बाक़ी हिस्सों की JSON सूची (GitHub ख़ुद एक-एक करके चलाता है)"
+        required: false
 
 permissions:
   contents: write
@@ -30,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 100
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -56,3 +60,11 @@ jobs:
           if git fetch -q origin main && [ "$(git log -1 --format=%s origin/main)" = "$(git log -1 --format=%s HEAD)" ]; then
             gh workflow run android-build.yml --ref main
           fi
+      - name: Next part of the queue (runs here on GitHub, the phone may be off)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE: ${{ github.event.inputs.queue }}
+          AIFIX_TAG: ${{ github.event.inputs.tag }}
+          OUTCOME: ${{ job.status }}
+        run: python tools/ai_fix/queue.py

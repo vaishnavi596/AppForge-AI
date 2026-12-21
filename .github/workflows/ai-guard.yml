@@ -1,0 +1,53 @@
+name: AI पहरा (ai-guard)
+
+# If the build that follows an ai-fix commit on main FAILS, that commit is undone by itself, a lesson is written
+# (docs/LESSONS.md - the agent reads it and does not repeat the mistake) and the journal gets a line. Phone may be off.
+on:
+  workflow_run:
+    workflows: ["Android Debug Build"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ai-fix
+  cancel-in-progress: false
+
+jobs:
+  undo:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && startsWith(github.event.workflow_run.head_commit.message, 'ai-fix:') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 30
+      - name: Undo the failing ai-fix commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -e
+          SUBJ=$(git log -1 --format=%s "$SHA")
+          case "$SUBJ" in ai-fix:*) ;; *) echo "not an ai-fix commit"; exit 0;; esac
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then echo "commit not on main"; exit 0; fi
+          git config user.name appforge-ai-fix
+          git config user.email ai-fix@users.noreply.github.com
+          if git revert --no-edit "$SHA"; then
+            printf -- '- %s | %s | कारण: इसके बाद बिल्ड फ़ेल हुआ, ख़ुद पलटा\n' "$(TZ=Asia/Kolkata date '+%d %b %H:%M')" "$SUBJ" >> docs/LESSONS.md
+            git add docs/LESSONS.md && git commit -qm "lesson: build failed after ${SHA:0:7}"
+            git push origin HEAD:main
+            gh workflow run android-build.yml --ref main
+            MSG="↩ बिल्ड फ़ेल होने पर ख़ुद पलटा: $SUBJ"
+          else
+            git revert --abort || true
+            MSG="⚠ बिल्ड फ़ेल हुआ पर पलट नहीं पाया (टकराव): $SUBJ — हाथ से देखना होगा"
+          fi
+          git fetch -q origin journal
+          git worktree add -f -B journal-tmp /tmp/j origin/journal
+          printf '\n## %s IST\n🤖 (GitHub ai-guard ने लिखा) %s\n' "$(TZ=Asia/Kolkata date '+%d %b %H:%M')" "$MSG" >> /tmp/j/JOURNAL.md
+          (cd /tmp/j && git add JOURNAL.md && git commit -qm "journal: ai-guard" && git push -q origin journal-tmp:journal) || true
