@@ -87,8 +87,12 @@ object Playbook {
             "चुने 8 शेयर + 3 इंडेक्स = 11 चालू। बाकी 43 शेयर 4 टोलियों में; हर ~90 सेकंड चुने नामों की तुलना एक टोली से, ज़्यादा से ज़्यादा 2 बदलाव। Watchlist में टोलियाँ दिखती हैं।"),
     )
 
+    /** 2.61.0: long or many-line text (a pasted Doctor report, a log) is not a short question for the keyword rules. */
+    fun pasted(text: String): Boolean = text.length > 240 || text.trim().lines().size > 4
+
     /** Keyword rules for an ordinary question; null when no rule fits. */
     fun answer(question: String): Pair<String, String>? {
+        if (pasted(question)) return null   // 2.61.0: a pasted report/log is read by the AI, never answered from a keyword rule
         val q = question.lowercase()
         // 2.42.0: an English keyword must be a whole word ("ota" is not inside "hota"), and a question about a crash or an
         // error gets a rule only when the rule itself is about that trouble

@@ -512,7 +512,14 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         fun viaGem(): AiAnswer {
             stage("Gemini • " + model + (if (web) " + Google खोज" else "") + " से पूछ रहा")
-            val r = AiClient.ask(key, model, packed(), web)
+            var r = AiClient.ask(key, model, packed(), web)
+            if (r.error?.contains("सीमा पूरी") == true) for (m2 in AiClient.gemQuotaFallback(model)) {   // 2.61.0: each Gemini model has its own free limit
+                stage("Gemini $model की सीमा पूरी — $m2 आज़मा रहा")
+                val r2 = AiClient.ask(key, m2, packed(), web)
+                if (r2.error == null) { usedSource = "Gemini " + m2; bump("gemini_ok"); return AiAnswer(r2.text + "\n\n($model की मुफ़्त सीमा पूरी थी, जवाब $m2 से)", r2.sources) }
+                r = r2
+                if (r2.error?.contains("सीमा पूरी") != true && r2.error?.contains("मॉडल") != true) break
+            }
             bump(if (r.error == null) "gemini_ok" else "gemini_err")
             if (r.error == null) usedSource = "Gemini " + model
             return r

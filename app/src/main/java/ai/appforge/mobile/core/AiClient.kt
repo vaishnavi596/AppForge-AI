@@ -183,6 +183,10 @@ object AiClient {
         }
     }
 
+    /** 2.61.0: other Gemini models to try when one model's free limit is used up (each has its own limit). */
+    fun gemQuotaFallback(used: String): List<String> =
+        listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite").filter { it != used }.take(3)
+
     private fun explain(code: Int, msg: String): String = when (code) {
         400 -> "अनुरोध ग़लत ($msg)"
         401, 403 -> "चाबी नहीं चली: सेटिंग में चाबी जाँचें ($msg)"

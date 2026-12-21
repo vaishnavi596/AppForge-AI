@@ -44,7 +44,7 @@ object Agent {
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-                if (code !in 200..299) return Turn("", emptyList(), null, (if (code == 410 || code == 404) "मॉडल बंद ($code)" else "HTTP $code") + " " + raw.take(80))
+                if (code !in 200..299) return Turn("", emptyList(), null, (if (code == 410 || code == 404) "मॉडल बंद ($code)" else "HTTP $code") + " " + raw.take(240))   // 2.61.0: the whole reason, not 80 chars
                 val msg = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message") ?: return Turn("", emptyList(), null, "ख़ाली जवाब")
                 val tc = msg.optJSONArray("tool_calls")
                 val calls = ArrayList<ToolCall>()
@@ -194,6 +194,25 @@ object Agent {
     }
 
     /** 2.22.0: the loop's conversation so far, kept so the next model in the lane continues from the same point instead of starting over. */
+    /** 2.61.0: keeps what is sent under the model's limit: older tool outputs become a short head (the newest two stay whole). */
+    fun fit(msgs: JSONArray, budget: Int = 90_000): Boolean {
+        fun total(): Int { var n = 0; for (i in 0 until msgs.length()) n += msgs.optJSONObject(i)?.optString("content")?.length ?: 0; return n }
+        if (total() <= budget) return false
+        val tools = (0 until msgs.length()).filter { msgs.optJSONObject(it)?.optString("role") == "tool" }
+        for (i in tools.dropLast(2)) {
+            val o = msgs.getJSONObject(i); val c = o.optString("content")
+            if (c.length > 700) o.put("content", c.take(600) + "\n…(पहले पढ़ा था, जगह बचाने को छोटा किया; ज़रूरत हो तो फिर पढ़ें)")
+            if (total() <= budget) return true
+        }
+        for (i in 0 until msgs.length()) {   // still too big: the long user packets get a head and a tail
+            val o = msgs.getJSONObject(i); val c = o.optString("content")
+            if (o.optString("role") != "tool" && c.length > 12000) o.put("content", c.take(8000) + "\n…(बीच का हिस्सा छोटा किया)…\n" + c.takeLast(3000))
+            if (total() <= budget) return true
+        }
+        for (i in tools) { val o = msgs.getJSONObject(i); val c = o.optString("content"); if (c.length > 8000) o.put("content", c.take(8000) + "\n…(छोटा किया)") }
+        return true
+    }
+
     @Volatile private var carry: JSONArray? = null
     @Volatile private var carryRound = 0
 
@@ -214,7 +233,7 @@ object Agent {
     fun run(p: Provider, history: List<ChatTurn>, token: String, say: (String) -> Unit, maxRounds: Int = 14, resume: Boolean = false): Result {
         val msgs: JSONArray
         var startRound = 1
-        if (resume && carry != null) { msgs = carry!!; startRound = carryRound }
+        if (resume && carry != null) { msgs = carry!!; startRound = carryRound; fit(msgs, 40_000) }   // 2.61.0: the next model gets a short version of what was read
         else {
             if (RepoTools.preserve) RepoTools.preserve = false else RepoTools.resetCoverage()   // 2.47.1
             msgs = JSONArray()
@@ -249,7 +268,12 @@ object Agent {
             val finalRound = round > maxRounds
             if (finalRound) msgs.put(JSONObject().put("role", "user").put("content", "अब और टूल नहीं चलाने हैं। अब तक जो पढ़ा उसी के आधार पर अंतिम जवाब दीजिए: जो पढ़ा वह फ़ाइल:लाइन के साथ बताइए, और जो नहीं पढ़ा वह साफ़ कहिए (अंदाज़ा पक्की बात बनाकर न कहें)।"))
             val choice = if (finalRound) "none" else "auto"
+            if (fit(msgs)) say("✂ पहले पढ़ा पाठ छोटा किया (मॉडल की हद में रखने को)")
             var turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
+            if (turn.error?.startsWith("HTTP 400") == true && fit(msgs, 40_000)) {   // 2.61.0: 400 is mostly "too long": once more, shorter
+                say("✂ HTTP 400: पाठ और छोटा करके एक बार फिर पूछ रहा")
+                turn = p.step(SYSTEM, msgs, RepoTools.schema(), choice)
+            }
             var wait = 0
             while (turn.error?.startsWith("नेटवर्क") == true && wait < 3) {   // the phone's net can drop for 5-15 s: wait and ask again instead of giving up
                 val ms = longArrayOf(3000L, 6000L, 9000L)[wait]
