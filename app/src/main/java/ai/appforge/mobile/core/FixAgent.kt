@@ -33,6 +33,47 @@ object FixAgent {
         } catch (e: Exception) { "" }
     }
 
+    /** 2.60.0: the run of this job in GitHub's run list (created after the request was sent), or null. */
+    internal fun matchRun(json: String, t0: Long, runId: Long): JSONObject? {
+        val o = try { JSONObject(json) } catch (e: Exception) { return null }
+        val runs = o.optJSONArray("workflow_runs") ?: o.optJSONArray("runs") ?: return null
+        var best: JSONObject? = null
+        for (i in 0 until runs.length()) {
+            val r = runs.getJSONObject(i)
+            if (runId != 0L) { if (r.optLong("id") == runId) return r else continue }
+            val created = try { java.time.Instant.parse(r.optString("created_at")).toEpochMilli() } catch (e: Exception) { 0L }
+            if (created >= t0 - 90_000L && (best == null || created < java.time.Instant.parse(best.optString("created_at")).toEpochMilli())) best = r
+        }
+        return best
+    }
+
+    // 2.60.0: a fix GitHub built but was not sure of waits here for the owner's "लगाओ"
+    private const val HELD = "fixheld_v1"
+    fun held(): JSONObject? = try { prefs()?.getString(HELD, "")?.takeIf { it.isNotBlank() }?.let { JSONObject(it) } } catch (e: Exception) { null }
+    fun dropHeld() { prefs()?.edit()?.remove(HELD)?.apply() }
+
+    /** "… | HELD: why" in the agent's note -> branch, summary, why. */
+    internal fun heldParts(note: String): Triple<String, String, String>? {
+        if (!note.contains("| HELD:")) return null
+        val parts = note.split(" | ")
+        return Triple(parts.firstOrNull()?.trim() ?: "", parts.getOrNull(1)?.trim() ?: "", note.substringAfter("| HELD:").trim())
+    }
+
+    fun applyHeld(gh: String): String {
+        val h = held() ?: return "कोई रुका हुआ सुधार नहीं है"
+        val branch = h.optString("branch"); val summary = h.optString("summary")
+        val (rc, rt) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/git/ref/heads/main", gh)
+        val prev = if (rc == 200) try { JSONObject(rt).getJSONObject("object").getString("sha") } catch (e: Exception) { "" } else ""
+        val (c, t) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/merges", gh,
+            JSONObject().put("base", "main").put("head", branch).put("commit_message", "ai-fix: " + summary.take(80)).toString())
+        if (c == 404) { dropHeld(); return "⚠ शाखा $branch GitHub पर नहीं मिली, सुधार हटा दिया" }
+        if (c != 201 && c != 204) return "⚠ main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा $branch बची है"
+        SelfEdit.call("DELETE", "https://api.github.com/repos/$REPO/git/refs/heads/$branch", gh)
+        dropHeld()
+        try { val sha = JSONObject(t).optString("sha"); if (prev.isNotEmpty() && sha.isNotEmpty()) Guard.record(SelfEdit.storeOrNull(), REPO, prev, sha, summary) } catch (e: Throwable) { }
+        return "✅ आपके कहने पर लगाया: " + summary + "\nCI/OTA अपने आप चलेंगे; ~5 मिनट बाद ऐप दोबारा खोलें।"
+    }
+
     private const val KEY = "fixjob_v1"
     private fun prefs() = SelfEdit.storeOrNull()
     private fun load(): JSONObject? = try { prefs()?.getString(KEY, "")?.takeIf { it.isNotBlank() }?.let { JSONObject(it) } } catch (e: Exception) { null }
@@ -97,16 +138,11 @@ object FixAgent {
             if (c0 - t0 > MAX_WAIT_MS) { clear(); return "⏳ 80 मिनट हो गए, नतीजा नहीं मिला। GitHub → Actions → 'AI सुधार' देखें; नया 'सुधार कर दो' कह सकते हैं" to emptyList() }
             val (c, t) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=10", gh)
             if (c == 200) {
-                val runs = JSONObject(t).optJSONArray("runs")
-                var found = false
-                if (runs != null) for (i in 0 until runs.length()) {
-                    val r = runs.getJSONObject(i)
-                    val created = try { java.time.Instant.parse(r.optString("created_at")).toEpochMilli() } catch (e: Exception) { 0L }
-                    if (created >= t0 - 90_000L && (runId == 0L || r.optLong("id") == runId)) {
-                        runId = r.optLong("id"); found = true
-                        if (r.optString("status") == "completed") { clear(); return finish(gh, runId, r.optString("conclusion"), tag, say) to rest }
-                        break
-                    }
+                val m = matchRun(t, t0, runId)   // 2.60.0: GitHub's list is "workflow_runs" (it was read as "runs", so no run was ever found)
+                val found = m != null
+                if (m != null) {
+                    runId = m.optLong("id")
+                    if (m.optString("status") == "completed") { clear(); return finish(gh, runId, m.optString("conclusion"), tag, say) to rest }
                 }
                 if (!found && c0 - t0 > 15 * 60_000L) { clear(); return "❌ GitHub पर वह रन नहीं मिला (शायद शुरू ही नहीं हुआ)। दोबारा 'सुधार कर दो' कहें" to emptyList() }
             }
@@ -122,6 +158,10 @@ object FixAgent {
             return "❌ GitHub पर सुधार नहीं बन पाया: " + (note.ifBlank { "रन $conclusion" }).take(300) + "\nmain सुरक्षित है, कुछ नहीं बदला।"
         }
         val branch = "self/$tag"
+        heldParts(note)?.let { (b, sm, why) ->   // 2.60.0: built and green, but not sure: never merged without the owner
+            prefs()?.edit()?.putString(HELD, JSONObject().put("branch", b.ifBlank { branch }).put("summary", sm.take(160)).put("why", why.take(200)).toString())?.apply()
+            return "❓ सुधार बना (बिल्ड+टेस्ट हरे) पर पक्का नहीं: " + why.take(200) + "\nसुधार: " + sm.take(160) + "\nलगाऊँ? 'लगाओ' लिखें; न लगाना हो तो कुछ न करें।"
+        }
         if (note.contains("| MERGED")) {   // 2.51.2: the runner already put it on main and started the build; the phone is not needed
             val sm = note.substringAfter("| ", note).substringBefore(" | ").take(160)
             return "✅ 4G AI: सुधार (बिल्ड+टेस्ट हरे) main में पहुँच गया: " + sm + "\nबिल्ड/OTA चल रहा है; ~6 मिनट बाद ऐप दोबारा खोलें।"

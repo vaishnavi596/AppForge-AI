@@ -110,7 +110,7 @@ internal fun AppCore.send() {
     val selfReq = Cmd.selfEdit(text)   // 2.42.0: "ऐप बदलो: …", "app badlo …", "fix app: …"
     SelfEdit.restore(prefs)
     val selfTarget = when (selfReq?.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
-    val selfCmd = if (SelfEdit.pending != null) Cmd.selfFollow(text) else null
+    val selfCmd = if (SelfEdit.pending != null || FixAgent.held() != null) Cmd.selfFollow(text) else null   // 2.60.0: a held GitHub fix answers "लगाओ" too
     if (selfReq != null || selfCmd != null) {
         if (selfReq != null) {   // 2.15: same status strip, stop button and resume as the normal chat
             runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", selfReq.second, selfTarget) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
@@ -120,8 +120,10 @@ internal fun AppCore.send() {
         Thread {
             val r = try {
                 when {
+                    selfCmd == "check" && SelfEdit.pending == null -> FixAgent.held()?.let { "⏸ रुका सुधार: " + it.optString("summary") + "\nकारण: " + it.optString("why") + "\n'लगाओ' लिखें या 'रद्द'।" } ?: "कोई रुका सुधार नहीं"
                     selfCmd == "check" -> SelfEdit.check(ghTok)
-                    selfCmd == "apply" -> SelfEdit.apply(ghTok)
+                    selfCmd == "apply" -> if (FixAgent.held() != null) FixAgent.applyHeld(ghTok) else SelfEdit.apply(ghTok)   // 2.60.0: a held GitHub fix first
+                    SelfEdit.pending == null && FixAgent.held() != null -> { val b = FixAgent.held()?.optString("branch").orEmpty(); FixAgent.dropHeld(); if (b.startsWith("self/")) SelfEdit.call("DELETE", "https://api.github.com/repos/" + FixAgent.REPO + "/git/refs/heads/" + b, ghTok); "🗑 रुका सुधार नहीं लगाया, हटा दिया" }
                     else -> SelfEdit.discard(ghTok)
                 }
             } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }

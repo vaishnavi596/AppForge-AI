@@ -33,6 +33,7 @@ You work through JSON actions, ONE per reply, and nothing else in the reply (no 
 {"action":"create","file":"path","content":"full text"}            new file
 {"action":"validate"}                                             run the repo's real build/tests; returns pass/fail with the errors
 {"action":"finish","summary":"1-2 sentences in Hindi: what changed"}
+Work in this order: (1) find and READ the exact place and its callers/tests, (2) a short plan, (3) a unit test that fails without the fix, (4) the fix, (5) validate.
 Rules: FIRST confirm in the code that the problem really exists (search/read the exact place the request talks about). If the request describes something that is not in the code
 (an invented file, limit or feature), do NOT make up a change: finish with {"action":"finish","summary":"NOT DONE: कमी कोड में नहीं मिली: <what you looked for>"}. Read before you edit; keep changes small and in the style of the code; fix the cause, not the symptom; add or update tests when behaviour changes;
 after your edits ALWAYS run validate and fix every error it shows before finish; never touch files outside the allowed folders; never print or look for secrets or keys.
@@ -82,11 +83,43 @@ def _post(url, key, body, timeout=180):
         return json.loads(r.read().decode("utf-8"))
 
 
+def rank_gemini(names):
+    """2.60.0: strongest first: pro, then gemini-4 / plain flash, the light "lite" ones last; preview/image/tts/embedding models dropped."""
+    bad = ("embed", "image", "tts", "audio", "live", "aqa", "learnlm", "gemma", "vision", "robotics", "computer-use")
+    ok = [n for n in names if n.startswith("gemini") and not any(b in n for b in bad)]
+    def score(n):
+        ver = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
+        v = float(ver.group(1)) if ver else 0.0
+        tier = 0 if "pro" in n else (2 if "lite" in n else 1)
+        return (tier, -v, "preview" in n or "exp" in n, n)
+    return sorted(dict.fromkeys(ok), key=score)
+
+
+_GEM = None
+
+
+def gemini_models(key):
+    """The models this key really has (ListModels), strongest first; a fixed list when the list cannot be read."""
+    global _GEM
+    if _GEM is None:
+        names = []
+        try:
+            with urllib.request.urlopen("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=" + key, timeout=30) as r:
+                for m in json.loads(r.read().decode("utf-8")).get("models", []):
+                    if "generateContent" in (m.get("supportedGenerationMethods") or []):
+                        names.append(str(m.get("name", "")).replace("models/", ""))
+        except Exception:
+            pass
+        _GEM = rank_gemini(names)[:3] or ["gemini-2.5-pro", "gemini-flash-latest", "gemini-3.1-flash-lite"]
+    return _GEM
+
+
 def providers():
     out = []
     if os.environ.get("GEMINI_API_KEY"):
-        out.append(("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", os.environ["GEMINI_API_KEY"],
-                    os.environ.get("AI_FIX_MODEL") or "gemini-3.1-flash-lite"))
+        models = [os.environ["AI_FIX_MODEL"]] if os.environ.get("AI_FIX_MODEL") else gemini_models(os.environ["GEMINI_API_KEY"])
+        for m in models:
+            out.append(("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", os.environ["GEMINI_API_KEY"], m))
     if os.environ.get("NVIDIA_API_KEY"):
         out.append(("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", os.environ["NVIDIA_API_KEY"], "nvidia/nemotron-3-ultra-550b-a55b"))
         out.append(("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", os.environ["NVIDIA_API_KEY"], "nvidia/llama-3.1-nemotron-ultra-253b-v1"))
@@ -255,6 +288,7 @@ def run(request, tag, cfg, chat_fn=chat):
             {"role": "user", "content": "Repository: %s\nAllowed folders: %s\nExtensions: %s\nNotes: %s\n\nOWNER'S REQUEST:\n%s" % (
                 cfg.get("name", ""), ", ".join(cfg["allow"]), ", ".join(cfg["allow_ext"]), cfg.get("hint", ""), request[:6000])}]
     changed, dirty, validates, bad_replies = set(), False, 0, 0
+    seen = set()   # 2.60.0: files really read; no edit before the place and its callers/tests were read
     for step in range(MAX_STEPS):
         if time.time() > t_end:
             return False, "समय सीमा (%d मिनट) पूरी हो गई" % (TOTAL_SECONDS // 60), changed
@@ -276,8 +310,13 @@ def run(request, tag, cfg, chat_fn=chat):
             res = act_list(a, cfg)
         elif kind == "read":
             res = act_read(a, cfg)
+            if not str(res).startswith("ERROR"):
+                seen.add(str(a.get("file", "")))
         elif kind == "search":
             res = act_search(a, cfg)
+        elif kind in ("edit", "create") and "/src/test/" not in str(a.get("file", "")) and (len(seen) < 2 or (kind == "edit" and str(a.get("file", "")) not in seen)):
+            res = ("ERROR: first read the file you change and at least one more related file (its callers or its test), and write a 2-line plan: "
+                   "what is wrong, where, and how the test will prove it. Files read so far: %s" % (", ".join(sorted(seen)) or "none"))
         elif kind == "edit":
             res = act_edit(a, cfg, changed)
             dirty = dirty or res.startswith("OK")
@@ -408,6 +447,56 @@ def pre_check(request, cfg, lines, done_today):
     return None
 
 
+REVIEW = """You review ONE code change for the owner of an app. Answer ONLY with JSON: {"ok": true|false, "why": "one short sentence in simple Hindi"}.
+ok=true only when ALL hold: the change does exactly what the owner asked (nothing more), the problem it fixes is visible in the diff or request,
+it does not reduce what the app can do, it does not just retune numbers without evidence, and a test in the diff checks the new behaviour."""
+
+
+def review(request, diff, chat_fn=None):
+    """2.60.0: a second model reads the request and the diff; (ok, why). Any doubt or failure = not ok."""
+    msgs = [{"role": "system", "content": REVIEW}, {"role": "user", "content": "OWNER'S REQUEST:\n" + request[:4000] + "\n\nDIFF:\n" + diff[:14000]}]
+    try:
+        txt = (chat_fn or chat_review)(msgs)
+    except Exception as e:
+        return False, "दूसरी AI से जाँच नहीं हो पाई (%s)" % type(e).__name__
+    m = re.search(r"\{.*\}", txt or "", re.S)
+    try:
+        j = json.loads(m.group(0)) if m else {}
+    except Exception:
+        j = {}
+    if j.get("ok") is True:
+        return True, str(j.get("why", ""))[:200]
+    return False, (str(j.get("why", "")) or "दूसरी AI ने साफ़ हाँ नहीं कहा")[:200]
+
+
+def chat_review(messages):
+    """The reviewer is a different model from the writer where possible: NVIDIA first, then Gemini."""
+    ps = providers()
+    order = [p for p in ps if p[0] == "nvidia"] + [p for p in ps if p[0] != "nvidia"]
+    last = "no model"
+    for name, url, key, model in order:
+        try:
+            j = _post(url, key, {"model": model, "messages": messages, "temperature": 0.0, "max_tokens": 600})
+            txt = (j["choices"][0]["message"].get("content") or "").strip()
+            if txt:
+                return txt
+        except Exception as e:
+            last = "%s: %s" % (model, type(e).__name__)
+    raise RuntimeError(last)
+
+
+def hold_reason(changed, diff, request, review_fn=review):
+    """None = sure enough to go on main by itself. Otherwise why it waits for the owner's 'लगाओ'."""
+    code = [f for f in changed if f.endswith(".kt") and "/src/test/" not in f]
+    tests = [f for f in changed if "/src/test/" in f]
+    if code and not tests:
+        return "कोड बदला पर उसे साबित करने वाला नया टेस्ट नहीं जुड़ा"
+    ok, why = review_fn(request, diff)
+    if not ok:
+        return "दूसरी AI की जाँच: " + why
+    return None
+
+
 def no_test_note(changed):
     code = [f for f in changed if f.endswith(".kt") and "/src/test/" not in f and "app/src/main" in f]
     tests = [f for f in changed if "/src/test/" in f]
@@ -444,6 +533,7 @@ def main():
         annotate("error", "AIFIX_FAIL", summary)
         journal("❌ सुधार नहीं बना (%s): %s | अनुरोध: %s" % (tag, summary[:300], request.strip().split("\n")[0][:150]))
         return 1
+    held = hold_reason(changed, current_diff(changed), original_request) if not os.environ.get("AIFIX_NO_REVIEW") else None
     branch = "self/" + tag
     git("config", "user.name", "appforge-ai-fix")
     git("config", "user.email", "ai-fix@users.noreply.github.com")
@@ -457,6 +547,10 @@ def main():
             annotate("error", "AIFIX_FAIL", "शाखा push नहीं हुई: " + (r.stderr or "")[-300:])
             return 1
     merged = ""
+    if held:   # 2.60.0: not sure enough: the branch waits, the phone asks the owner once ("लगाओ")
+        annotate("notice", "AIFIX_OK", "%s | %s | %s | HELD: %s" % (branch, summary.split("\n")[0][:200], ", ".join(sorted(changed)), held[:200]))
+        journal("⏸ सुधार बना पर पक्का नहीं, आपकी 'लगाओ' का इंतज़ार (%s): %s | कारण: %s" % (branch, summary[:200], held[:200]))
+        return 0
     if os.environ.get("AIFIX_MERGE") == "1" and os.environ.get("AIFIX_NO_PUSH") != "1":
         # The runner itself puts the green change on main, so nothing depends on the phone staying open.
         try:

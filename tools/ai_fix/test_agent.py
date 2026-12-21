@@ -22,7 +22,10 @@ class T(unittest.TestCase):
         self.assertIsNone(agent.safe_path("other/A.kt", CFG, write=True)); self.assertIsNone(agent.safe_path("src/a.sh", CFG, write=True))
         self.assertEqual(agent.safe_path("src/A.kt", CFG, write=True), "src/A.kt")
     def test_success_after_failed_validate(self):
+        (ROOT / "src/B.kt").write_text("calls A\n")
         s = [{"action": "read", "file": "src/A.kt"},
+             {"action": "edit", "file": "src/A.kt", "old": "bug", "new": "x"},   # 2.60.0: refused, only one file read
+             {"action": "read", "file": "src/B.kt"},
              {"action": "edit", "file": "src/A.kt", "old": "bug", "new": "x"},
              {"action": "validate"},
              {"action": "edit", "file": "src/A.kt", "old": "x", "new": "fixed"},
@@ -87,6 +90,19 @@ class Queue(unittest.TestCase):
         self.assertEqual(q.next_job('["c"]', "success", "t1-p2"), ("c", "[]", "t1-p3", 0))
         self.assertEqual(q.next_job('["b","c"]', "failure", "t1"), (None, "[]", "t1", 2))
         self.assertEqual(q.next_job("", "success", "t1")[0], None)
+
+    def test_rank_gemini_strongest_first(self):
+        r = agent.rank_gemini(["gemini-3.1-flash-lite", "gemini-2.5-pro", "gemini-3-flash", "text-embedding-004", "gemini-2.5-flash-image"])
+        self.assertEqual(r, ["gemini-2.5-pro", "gemini-3-flash", "gemini-3.1-flash-lite"])
+    def test_hold_reasons(self):
+        yes = lambda req, diff: (True, "ठीक")
+        no = lambda req, diff: (False, "अनुरोध से ज़्यादा बदला")
+        self.assertIn("टेस्ट", agent.hold_reason({"app/src/main/x/A.kt"}, "d", "r", yes))
+        self.assertIsNone(agent.hold_reason({"app/src/main/x/A.kt", "app/src/test/x/AT.kt"}, "d", "r", yes))
+        self.assertIn("दूसरी AI", agent.hold_reason({"app/src/main/x/A.kt", "app/src/test/x/AT.kt"}, "d", "r", no))
+    def test_review_parses_json_and_doubt(self):
+        self.assertEqual(agent.review("r", "d", lambda m: 'x {"ok": true, "why": "ठीक"}')[0], True)
+        self.assertEqual(agent.review("r", "d", lambda m: "maybe")[0], False)
 
 if __name__ == "__main__":
     unittest.main()
