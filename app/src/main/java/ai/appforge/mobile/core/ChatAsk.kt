@@ -425,7 +425,10 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         if (question.length > LongRead.LONG && nvKey.isNotBlank()) {   // 2.41.0: long text in pieces, nothing cut silently
             try {
                 val ask = LongRead.ask(question)
-                val ev = LongRead.read(nvKey, question, ask) { m -> runOnUiThread { stage(m) } }
+                val ev = if (Bk1.pasted(question)) {   // 2.63.0: a pasted report: the app picks the lines itself, one AI call later instead of one per piece
+                    stage("रिपोर्ट: ऐप ने ज़रूरी लाइनें ख़ुद चुनीं (टुकड़ा-टुकड़ा AI पढ़ाई नहीं)")
+                    LongRead.reportDigest(question)
+                } else LongRead.read(nvKey, question, ask) { m -> runOnUiThread { stage(m) } }
                 synchronized(history) { history[history.size - 1] = ChatTurn("user", ask); history.add(history.size - 1, ChatTurn("user", ev)) }
             } catch (e: Exception) { }
         }

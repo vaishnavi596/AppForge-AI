@@ -44,4 +44,20 @@ class ReportReadTest {
         assertEquals("gemini-3.5-flash-lite", AiClient.gemQuotaFallback("gemini-flash-latest").first())
         assertFalse(AiClient.gemQuotaFallback("x").any { it.contains("2.5") })
     }
+
+    @Test fun doctorCopyCountsAsAPastedReport() {
+        val doctor = "डॉक्टर रिपोर्ट 21 Dec 23:10\nसर्वर: चालू\nअपडेट: UP_TO_DATE\nवॉचलिस्ट: 36 नाम\nटोकन: 13 घंटे बाक़ी"
+        assertTrue(Bk1.pasted(doctor))
+        assertFalse(Bk1.pasted("BOT KING सर्वर ठीक चल रहा है क्या? बताइए"))
+    }
+
+    @Test fun reportDigestKeepsWarningsAndStaysShort() {
+        val sb = StringBuilder("BOT KING V3 • पूरी रिपोर्ट\n== हिसाब ==\n")
+        repeat(3000) { sb.append("सामान्य पंक्ति $it बिना किसी बात के\n") }
+        sb.append("⚠ फ़ीड 20 मिनट पुरानी\nछोटी रिपोर्ट: BK1 d=1221-1510 F=900/1200 qt=0 e=429\n")
+        val d = LongRead.reportDigest(sb.toString())
+        assertTrue(d.length < 16000)
+        assertTrue(d.contains("⚠ फ़ीड 20 मिनट पुरानी") && d.contains("BK1 d=1221-1510") && d.contains("== हिसाब =="))
+        assertFalse(d.contains("सामान्य पंक्ति 2000 "))
+    }
 }

@@ -8,7 +8,7 @@ class ToolsTest {
     @Test fun longTextIsCutIntoPiecesWithoutLoss() {
         val text = (1..400).joinToString("\n\n") { "पैराग्राफ़ $it: BOT KING ने आज सौदा $it किया और ₹${it * 10} का लाभ हुआ।" }
         val parts = LongRead.chunk(text)
-        assertTrue(parts.size > 3)
+        assertTrue(parts.size > 1)   // 2.63.0: pieces are 12000 chars now
         assertTrue(parts.all { it.length <= LongRead.PIECE })
         assertTrue(parts.joinToString("\n").contains("पैराग्राफ़ 400"))
         assertTrue(LongRead.relevant(parts, "सौदा 400 का लाभ").contains(parts.lastIndex))

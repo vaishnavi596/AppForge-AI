@@ -53,7 +53,12 @@ object Bk1 {
     }
 
     /** A pasted BOT KING report or BK1 lines inside the owner's message. */
-    fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text) || Slip.detect(text)
+    fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text) || Slip.detect(text) || reportLike(text)
+
+    private val REPORTISH = Regex("सर्वर|server|डॉक्टर|doctor|रिपोर्ट|report|टोकन|token|\\bRAM\\b|अपडेट|BOT KING|वॉचलिस्ट|watchlist|फ़ीड|feed", RegexOption.IGNORE_CASE)
+    /** 2.63.0: any other pasted report (the Doctor copy, a health list): 3+ "name: value" lines and report words. */
+    fun reportLike(text: String): Boolean =
+        text.lines().count { l -> val t = l.trim(); t.length in 3..400 && (Regex("^[^:=]{1,40}[:=]\\s*\\S").containsMatchIn(t) || t.startsWith("✅") || t.startsWith("⚠") || t.startsWith("❌")) } >= 3 && REPORTISH.containsMatchIn(text)
 
     /** The time the pasted report rests on (newest BK1 row, else the report's own header line). */
     fun baseTime(text: String): String {

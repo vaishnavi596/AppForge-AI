@@ -4,7 +4,7 @@ package ai.appforge.mobile.core
  *  questions), then the question is asked once with all notes plus the most relevant pieces word for word. Nothing is cut silently. */
 object LongRead {
     const val LONG = 6000
-    const val PIECE = 4500
+    const val PIECE = 12000   // 2.63.0: bigger pieces, fewer AI calls (was 4500)
 
     /** Pieces on paragraph / line boundaries, each at most [size] chars. */
     fun chunk(text: String, size: Int = PIECE): List<String> {
@@ -45,17 +45,40 @@ object LongRead {
     }
 
     /** Reads all pieces with the fast model and returns the evidence text for the packet. say = status line. */
-    fun read(nvKey: String, text: String, question: String, say: (String) -> Unit): String {
-        val pieces = chunk(text).take(24)
-        val notes = ArrayList<String>()
-        pieces.forEachIndexed { i, p ->
-            say("लंबा पाठ: टुकड़ा " + (i + 1) + "/" + pieces.size + " पढ़ रहा")
-            val r = AiClient.nvidiaDirect(nvKey, listOf(ChatTurn("user", "यह एक लंबे पाठ का टुकड़ा " + (i + 1) + "/" + pieces.size + " है। 5-8 छोटी पंक्तियों में लिखें: क्या कहा गया, सारे आँकड़े/तारीख़/नाम जस के तस, और कोई माँग या सवाल। अपनी राय नहीं।\n\n" + p)), true)
-            notes.add("टुकड़ा " + (i + 1) + ": " + (if (r.error == null) r.text.trim() else p.take(600) + " …"))
+    private val KEYLINE = Regex("BK1 |⚠|❌|✖|⛔|error|Error|ERROR|fail|FAIL|Exception|429|502|503|timeout|TIMEOUT|रुका|रुकी|ग़लत|गलत|फेल|पुराना|stale|STALE|बंद है|नहीं चला|नहीं लगा|WAIT|PENDING|STUCK|ROLLBACK")
+    private val HEADLINE = Regex("^(==.*==|#+ .+|[A-Z]{1,3}[|:] ?.*|[^\\s:]{1,30}: .{0,120})$")
+
+    /** 2.63.0: a pasted BOT KING / Doctor report is not read piece by piece by the AI: the app keeps its opening, every section line
+     *  and every line with a warning, an error or a code, in their own order, and the AI gets that once. */
+    fun reportDigest(text: String, maxChars: Int = 14000): String {
+        val lines = text.lines()
+        val keep = LinkedHashSet<Int>()
+        lines.indices.take(40).forEach { keep.add(it) }
+        lines.forEachIndexed { i, l -> val t = l.trim(); if (t.isNotEmpty() && (KEYLINE.containsMatchIn(t) || HEADLINE.matches(t))) keep.add(i) }
+        val sb = StringBuilder("चिपकाई रिपोर्ट (" + text.length + " अक्षर, " + lines.size + " लाइनें) — ऐप ने शुरुआत, हर हिस्से की लाइन और हर चेतावनी/त्रुटि वाली लाइन ख़ुद चुनी (" + keep.size + " लाइनें):\n")
+        var last = -1
+        for (i in keep.sorted()) {
+            if (sb.length > maxChars) { sb.append("…(बाक़ी चुनी लाइनें जगह की कमी से छोड़ीं)\n"); break }
+            if (last >= 0 && i > last + 1) sb.append("…\n")
+            sb.append(lines[i].take(300)).append('\n'); last = i
         }
+        return sb.toString()
+    }
+
+    fun read(nvKey: String, text: String, question: String, say: (String) -> Unit): String {
+        val pieces = chunk(text).take(12)
+        val notes = arrayOfNulls<String>(pieces.size)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)   // 2.63.0: three pieces at a time, none waits more than 40 s
+        say("लंबा पाठ: " + pieces.size + " टुकड़े, 3 एक साथ पढ़ रहा")
+        val jobs = pieces.mapIndexed { i, p -> pool.submit<String> {
+            val r = AiClient.nvidiaDirect(nvKey, listOf(ChatTurn("user", "यह एक लंबे पाठ का टुकड़ा " + (i + 1) + "/" + pieces.size + " है। 5-8 छोटी पंक्तियों में लिखें: क्या कहा गया, सारे आँकड़े/तारीख़/नाम जस के तस, और कोई माँग या सवाल। अपनी राय नहीं।\n\n" + p)), true)
+            "टुकड़ा " + (i + 1) + ": " + (if (r.error == null) r.text.trim() else p.take(600) + " …")
+        } }
+        jobs.forEachIndexed { i, j -> notes[i] = try { j.get(40, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { "टुकड़ा " + (i + 1) + " (40 सेकंड में नहीं पढ़ा, शुरुआत जस की तस): " + pieces[i].take(600) + " …" } }
+        pool.shutdownNow()
         val keep = relevant(pieces, question)
         val sb = StringBuilder("लंबा पाठ (" + text.length + " अक्षर, " + pieces.size + " टुकड़े) — हर टुकड़े का सार:\n")
-        notes.forEach { sb.append(it).append("\n") }
+        notes.forEach { sb.append(it ?: "").append("\n") }
         keep.forEach { sb.append("\nटुकड़ा ").append(it + 1).append(" (जस का तस):\n").append(pieces[it]) }
         return sb.toString()
     }
