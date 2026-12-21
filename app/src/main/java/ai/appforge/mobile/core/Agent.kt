@@ -338,9 +338,9 @@ object Agent {
             first = false
             if (r.error == null) { AiClient.nvUsed = m; return r }
             last = r
-            if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true) AiClient.nvGone.add(m)
+            if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true || r.error?.contains("DEGRADED") == true) AiClient.nvGone.add(m)   // 2.62.0: a DEGRADED model is down on NVIDIA's side
             if (r.error.contains("चाबी")) return r
-            say(m.substringAfter('/') + " टूल-रास्ते पर फेल (" + r.error.take(40) + ") → अगला मॉडल, पढ़ा हुआ साथ ले जा रहा")
+            say(m.substringAfter('/') + " टूल-रास्ते पर फेल (" + r.error.take(160) + ") → अगला मॉडल, पढ़ा हुआ साथ ले जा रहा")
         }
         return last
     }

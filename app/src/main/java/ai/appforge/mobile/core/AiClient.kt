@@ -185,7 +185,10 @@ object AiClient {
 
     /** 2.61.0: other Gemini models to try when one model's free limit is used up (each has its own limit). */
     fun gemQuotaFallback(used: String): List<String> =
-        listOf("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite").filter { it != used }.take(3)
+        listOf("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-flash-latest").filter { it != used }   // 2.62.0: checked on GitHub 21 Dec; the 2.5 models are closed to new users
+
+    /** 2.62.0: a Gemini error worth trying another Gemini model for: free limit used up, model busy (503) or model closed/not found. */
+    fun gemTryOther(err: String?): Boolean = err != null && (err.contains("सीमा पूरी") || err.contains("मॉडल नहीं मिला") || err.contains("503") || err.contains("high demand"))
 
     private fun explain(code: Int, msg: String): String = when (code) {
         400 -> "अनुरोध ग़लत ($msg)"
@@ -220,7 +223,9 @@ object AiClient {
     const val NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
     const val NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
     @Volatile var nvModel: String = NVIDIA_MODEL   // 2.8.0: chosen in AI सेटिंग
-    val NV_CHOICES = listOf(NVIDIA_MODEL)   // 2.36.0: the other three are retired on the owner's key (410/404) - ONE model, no confusion
+    /** 2.62.0: checked on GitHub with the owner's key on 21 Dec: ultra-550b answered every call with 400 "DEGRADED function cannot be invoked" (down on NVIDIA's side); super-vl-120b answers tool calls. */
+    const val NV_BACKUP = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    val NV_CHOICES = listOf(NVIDIA_MODEL, NV_BACKUP)   // 2.36.0: the other three are retired on the owner's key (410/404) - ONE model, no confusion
     private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
         "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
 
@@ -378,11 +383,11 @@ object AiClient {
     val nvGone: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     /** Quality lane (code, CI, hard analysis): the biggest models first; the slow thinking model is left out. */
-    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL)
+    fun nvQualityLane(): List<String> = listOf(NVIDIA_MODEL, NV_BACKUP).filter { it !in nvGone }.ifEmpty { listOf(NVIDIA_MODEL, NV_BACKUP) }
 
     /** Fast lane (everyday questions): ordered by the measured speed when a speed test exists, else the known order. */
     fun nvFastLane(): List<String> {
-        val known = listOf(NVIDIA_MODEL)
+        val known = listOf(NVIDIA_MODEL, NV_BACKUP)
         val sp = nvSpeed
         val usable = known.filter { it !in nvGone }.ifEmpty { known }
         return if (sp.size >= 2) usable.sortedBy { sp[it] ?: 9999.0 } else usable
@@ -432,7 +437,7 @@ object AiClient {
             if (r.error == null) { nvUsed = m; nvDown.remove(m); return r }
             last = r
             if (r.error?.contains("चाबी") == true) return r          // key problems are the same for every model
-            if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true || r.error?.contains("नहीं मिला") == true) nvGone.add(m)
+            if (r.error?.contains("(410)") == true || r.error?.contains("(404)") == true || r.error?.contains("नहीं मिला") == true || r.error?.contains("DEGRADED") == true) nvGone.add(m)
             nvDown[m] = System.currentTimeMillis()
             nvNote?.invoke(m.substringAfter('/') + " फेल (" + ((System.currentTimeMillis() - t0) / 1000) + " से) → अगला")
         }

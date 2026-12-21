@@ -32,7 +32,16 @@ class ReportReadTest {
 
     @Test fun geminiTriesOtherModelsOnQuota() {
         val f = AiClient.gemQuotaFallback("gemini-flash-latest")
-        assertEquals(3, f.size)
+        assertEquals(3, f.size)   // 2.62.0 list has four, the used one is left out
         assertFalse(f.contains("gemini-flash-latest"))
+    }
+
+    @Test fun degradedNvidiaHasABackupAndGeminiSkipsClosedModels() {
+        assertTrue(AiClient.nvQualityLane().contains(AiClient.NV_BACKUP))
+        assertTrue(AiClient.gemTryOther("मॉडल नहीं मिला/आपकी चाबी पर चालू नहीं (gemini-2.5-flash is no longer available)"))
+        assertTrue(AiClient.gemTryOther("AI सेवा की गड़बड़ी 503 (high demand)"))
+        assertFalse(AiClient.gemTryOther("चाबी नहीं चली"))
+        assertEquals("gemini-3.5-flash-lite", AiClient.gemQuotaFallback("gemini-flash-latest").first())
+        assertFalse(AiClient.gemQuotaFallback("x").any { it.contains("2.5") })
     }
 }
