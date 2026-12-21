@@ -63,7 +63,7 @@ internal fun AppCore.checkAnswer(answer: String, history: List<ChatTurn>, userQ:
         if (miss.isNotEmpty()) {
             stage("जाँच: हिस्सा " + miss.joinToString(", ") { it.n.toString() } + " का जवाब नहीं आया — सिर्फ़ वही दोबारा पूछ रहा")
             val r = try { ask(history + ChatTurn("model", text) + ChatTurn("user", "आपने इन हिस्सों का जवाब नहीं दिया। सिर्फ़ इनका जवाब उसी नंबर से दीजिए:\n" + miss.joinToString("\n") { it.n.toString() + ". " + it.text })) } catch (e: Exception) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
-            text += if (r.error == null && r.text.isNotBlank()) "\n\n(बाक़ी हिस्से, ऐप के दोबारा पूछने पर:)\n" + r.text.trim() else "\n\n⚠ हिस्सा " + miss.joinToString(", ") { it.n.toString() } + " का जवाब नहीं आया"
+            text += if (r.error == null && r.text.isNotBlank() && r.text.trim() != "null") "\n\n(बाक़ी हिस्से, ऐप के दोबारा पूछने पर:)\n" + r.text.trim() else "\n\n⚠ हिस्सा " + miss.joinToString(", ") { it.n.toString() } + " का जवाब नहीं आया"
         }
     }
     val js = Brain.jsBlocks(text)

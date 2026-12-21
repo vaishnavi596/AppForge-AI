@@ -332,7 +332,7 @@ object AiClient {
             }
             val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) return AiAnswer("", emptyList(), explain(code, raw.take(160)))
-            val text = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim() ?: ""
+            val text = (JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim() ?: "").let { if (it == "null") "" else it }   // 2.64.0: a JSON null content is no answer, not the word "null"
             if (text.isEmpty()) AiAnswer("", emptyList(), "Nemotron ने ख़ाली जवाब दिया") else AiAnswer(text, emptyList())
         } catch (e: IllegalArgumentException) {
             AiAnswer("", emptyList(), "NVIDIA चाबी में ग़लत अक्षर: AI सेटिंग में चाबी हटाकर दोबारा चिपकाएँ (" + (e.message ?: "").take(60) + ")")

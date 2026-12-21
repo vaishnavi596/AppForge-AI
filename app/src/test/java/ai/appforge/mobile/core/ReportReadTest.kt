@@ -60,4 +60,12 @@ class ReportReadTest {
         assertTrue(d.contains("⚠ फ़ीड 20 मिनट पुरानी") && d.contains("BK1 d=1221-1510") && d.contains("== हिसाब =="))
         assertFalse(d.contains("सामान्य पंक्ति 2000 "))
     }
+
+    @Test fun longPasteIsAStrip() {
+        val long = (1..60).joinToString("\n") { "लाइन $it: सर्वर ठीक" }
+        assertTrue(Bubble.isLongPaste(long))
+        assertFalse(Bubble.isLongPaste("छोटा सवाल"))
+        assertTrue(Bubble.pasteTitle(long).contains("60 लाइनें"))
+        assertEquals(2, Bubble.preview(long).lines().size)
+    }
 }

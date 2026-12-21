@@ -114,6 +114,15 @@ internal fun AppCore.bubble(m: Msg): View {
         box.addView(br)
         return box
     }
+    if (mine && Bubble.isLongPaste(m.text)) {   // 2.64.0: a long pasted text is a small strip; the AI still gets all of it
+        box.addView(label(Bubble.pasteTitle(m.text), 13f, GOLD, true))
+        box.addView(label(Bubble.preview(m.text), 12f, MUTED))
+        val br = row()
+        br.addView(mini("खोलो") { AlertDialog.Builder(act).setTitle(Bubble.pasteTitle(m.text)).setView(textBox(m.text.take(200000))).setPositiveButton("कॉपी") { _, _ -> copyText("पाठ", m.text) }.setNegativeButton("बंद", null).show() })
+        br.addView(mini("कॉपी") { copyText("पाठ", m.text) })
+        box.addView(br)
+        return box
+    }
     box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
     if (!mine) {   // 2.44.0: all actions small, in one row (sideways scroll if needed)
         val btns = row()
