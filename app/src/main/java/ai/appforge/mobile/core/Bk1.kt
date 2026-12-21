@@ -171,6 +171,15 @@ object Evidence {
         return out.joinToString("\n")
     }
 
+    private val CHANGE = Regex("(\\d+\\s*(?:से|→|->|=>)\\s*\\d+|(?:घटा|बढ़ा)(?:कर|ओ|यें|एँ)\\s*\\d+)", RegexOption.IGNORE_CASE)
+    private val KNOB = Regex("टाइमआउट|timeout|सेकंड|सीमा|limit|takeLast|इंतज़ार|इंतजार|retry|दोबारा-कोशिश|बफ़र|buffer", RegexOption.IGNORE_CASE)
+
+    /** 2.57.0: a concrete "change number X to Y" advice with no file:line and no code read is a guess (the invented "server timeout 90 to 45"). */
+    fun guessedChange(answer: String, codeRead: Boolean): Boolean {
+        if (FILE_LINE.containsMatchIn(answer) && codeRead) return false
+        return answer.lines().any { CHANGE.containsMatchIn(it) && KNOB.containsMatchIn(it) }
+    }
+
     /** Drops the AI's own "भरोसा" lines and check marks, adds any mismatch, and writes the app's own confidence with its reason. */
     fun finish(answer: String, pasted: Boolean, logRead: Boolean, codeRead: Boolean, twice: Boolean, unverified: Boolean, mismatch: List<String>): String {
         val body = answer.lines()
@@ -184,9 +193,11 @@ object Evidence {
         if (!codeRead) why.add("कोड नहीं पढ़ा")
         if (unverified) why.add("कुछ नाम पढ़े कोड में नहीं मिले")
         if (mismatch.isNotEmpty()) why.add("AI का दावा ऐप की गिनती से अलग")
+        val guess = guessedChange(body, codeRead)
+        if (guess) { why.add("संख्या बदलने का सुझाव बिना कोड-सबूत के, अंदाज़ा है"); sb.append("\n\n⚠ यह सुझाव अंदाज़ा है (कोड की फ़ाइल:लाइन नहीं मिली)। इसे सुधार के लिए मत लगाइए, पहले कोड पढ़वाइए।") }
         val level = when {
             why.isEmpty() -> "ऊँचा"
-            mismatch.isNotEmpty() || !codeRead || unverified -> "कम"
+            mismatch.isNotEmpty() || !codeRead || unverified || guess -> "कम"
             else -> "मध्यम"
         }
         sb.append("\n\nभरोसा: ").append(level).append(" — ")
