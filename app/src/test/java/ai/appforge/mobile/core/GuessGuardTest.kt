@@ -37,3 +37,10 @@ class HardLockTest {
         assertTrue(Evidence.lockedAnswer("सब ठीक है क्या", "26 में से 26 ठीक", false) == null)
     }
 }
+
+class HardLockPastedTest {
+    @Test fun pastedLogIsNeverLocked() {
+        val q = "📋 काम का लॉग (कॉपी करके भेजें)\nऐप 2.58.0\nसवाल: कुछ सुधार कारण कोड\n" + "x\n".repeat(10)
+        assertTrue(Evidence.lockedAnswer(q, "B651 कुछ", true) == null)
+    }
+}

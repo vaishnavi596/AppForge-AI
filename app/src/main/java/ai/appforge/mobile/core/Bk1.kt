@@ -185,6 +185,7 @@ object Evidence {
     /** 2.58.0: HARD LOCK. An answer about what the app/bot's code or a change does is shown ONLY if the code was really read AND the answer cites file:line. Otherwise no guess is shown at all. */
     fun lockedAnswer(question: String, answer: String, codeRead: Boolean): String? {
         if (answer.trimStart().startsWith("❓")) return null
+        if (question.length > 300 || question.lines().size > 6 || question.contains("काम का लॉग")) return null   // 2.58.1: a pasted report/log is not a question about the code
         val about = ABOUT_CHANGE.containsMatchIn(question) || Regex("B\\d{2,4}").containsMatchIn(answer) || guessedChange(answer, codeRead)
         if (!about) return null
         if (codeRead && FILE_LINE.containsMatchIn(answer)) return null
