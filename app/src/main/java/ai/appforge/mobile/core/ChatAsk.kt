@@ -610,7 +610,9 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             try {
                 val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
-                ans = AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
+                val lock = Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
+                ans = if (lock != null) AiAnswer(lock, emptyList())
+                else AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
             } catch (e: Exception) { }
         }
         if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review

@@ -21,3 +21,19 @@ class GuessGuardTest {
         assertTrue(out.contains("भरोसा: कम"))
     }
 }
+
+class HardLockTest {
+    @Test fun changeAnswerWithoutCodeIsLocked() {
+        val r = Evidence.lockedAnswer("B651 का मतलब क्या है", "B651 संकेत मिलते ही ट्रेड लगाता है", false)
+        assertTrue(r != null && r.startsWith("🔒"))
+    }
+    @Test fun codeReadWithFileLineIsShown() {
+        assertTrue(Evidence.lockedAnswer("B651 का मतलब क्या है", "ops/x.py:12 में ₹2 इंतज़ार है", true) == null)
+    }
+    @Test fun codeReadWithoutFileLineIsLocked() {
+        assertTrue(Evidence.lockedAnswer("B651 क्या करता है", "यह ₹2 इंतज़ार करता है", true) != null)
+    }
+    @Test fun plainReportQuestionIsNotLocked() {
+        assertTrue(Evidence.lockedAnswer("सब ठीक है क्या", "26 में से 26 ठीक", false) == null)
+    }
+}

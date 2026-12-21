@@ -180,6 +180,18 @@ object Evidence {
         return answer.lines().any { CHANGE.containsMatchIn(it) && KNOB.containsMatchIn(it) }
     }
 
+    private val ABOUT_CHANGE = Regex("B\\d{2,4}|बदलाव|सुधार|कोड|वजह|कारण|क्यों नहीं|कैसे काम|क्या करता|मतलब", RegexOption.IGNORE_CASE)
+
+    /** 2.58.0: HARD LOCK. An answer about what the app/bot's code or a change does is shown ONLY if the code was really read AND the answer cites file:line. Otherwise no guess is shown at all. */
+    fun lockedAnswer(question: String, answer: String, codeRead: Boolean): String? {
+        if (answer.trimStart().startsWith("❓")) return null
+        val about = ABOUT_CHANGE.containsMatchIn(question) || Regex("B\\d{2,4}").containsMatchIn(answer) || guessedChange(answer, codeRead)
+        if (!about) return null
+        if (codeRead && FILE_LINE.containsMatchIn(answer)) return null
+        return "🔒 इस सवाल का जवाब मैं नहीं दे रहा, क्योंकि " + (if (!codeRead) "मैंने इसका कोड/लॉग पढ़ा ही नहीं" else "जवाब में कोड की फ़ाइल:लाइन का सबूत नहीं है") +
+            "। अंदाज़े से बताना ग़लत होगा।\nकरने को: \"कोड पढ़कर बताओ: " + question.trim().take(80) + "\" लिखकर दोबारा पूछिए।"
+    }
+
     /** Drops the AI's own "भरोसा" lines and check marks, adds any mismatch, and writes the app's own confidence with its reason. */
     fun finish(answer: String, pasted: Boolean, logRead: Boolean, codeRead: Boolean, twice: Boolean, unverified: Boolean, mismatch: List<String>): String {
         val body = answer.lines()
