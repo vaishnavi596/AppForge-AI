@@ -70,7 +70,7 @@ object FixAgent {
     private fun start(gh: String, request: String, rest: List<String>, say: (String) -> Unit): Pair<String, List<String>> {
         val tag = tagNow()
         val t0 = System.currentTimeMillis()
-        val body = JSONObject().put("ref", "main").put("inputs", JSONObject().put("request", request.take(12000)).put("tag", tag).put("queue", org.json.JSONArray(rest.map { it.take(4000) }).toString().take(30000)))   // 2.55.0: the rest of the parts runs on GitHub itself.toString()
+        val body = JSONObject().put("ref", "main").put("inputs", JSONObject().put("request", request.take(12000)).put("tag", tag).put("queue", org.json.JSONArray(rest.map { it.take(4000) }).toString().take(30000))).toString()   // 2.55.0: the rest of the parts runs on GitHub itself
         val (dc, dt) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/actions/workflows/$WF/dispatches", gh, body)
         val bad = when {
             dc == 204 -> ""
