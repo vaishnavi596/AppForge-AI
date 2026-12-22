@@ -381,6 +381,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         Bk1.cLegend(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.66.0
     }
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
+        history.add(history.size - 1, ChatTurn("user", Bk1.DECISIONS))   // 2.67.0: decided items are not suggested again
         val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
         if (ctx.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", ctx))
     }
@@ -625,7 +626,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
-                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
+                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + Bk1.staleAdvice(ans.text) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
                 val lock = Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
                 ans = if (lock != null) AiAnswer(lock, emptyList())

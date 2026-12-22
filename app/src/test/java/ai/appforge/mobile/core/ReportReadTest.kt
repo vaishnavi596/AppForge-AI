@@ -84,4 +84,10 @@ class ReportReadTest {
         assertEquals(1, Bk1.cMisread("C6 स्ट्रैटजी ने सीमा घटाई").size)
         assertTrue(Bk1.cMisread("C6 असली होती तो 17 सौदे रुकते").isEmpty())
     }
+
+    @Test fun decidedItemsAreNotSuggestedAgain() {
+        assertEquals(3, Bk1.staleAdvice("1. 11:15-12:15 वाली रोक फिर चालू करें\n2. 429 पर रुककर दोबारा कोशिश बाक़ी है\n3. KC लाइन से साफ़ है कि कोई रोक असरदार नहीं").size)
+        assertTrue(Bk1.staleAdvice("सिस्टम ठीक है, 429 एक बार आया").isEmpty())
+        assertTrue(Bk1.C_LEGEND.contains("KC"))
+    }
 }

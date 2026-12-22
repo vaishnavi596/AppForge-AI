@@ -55,7 +55,8 @@ object Bk1 {
     /** 2.66.0: the report's C lines (SH / शैडो जाँच) are shadow block rules, not strategies; DH "c" counts API calls. Read wrongly twice (21-22 Dec). */
     const val C_LEGEND = "रिपोर्ट-कोड का पक्का मतलब (ऐप का नियम, अंदाज़ा नहीं): C1, C2 … C9 वाली लाइनें (SH / शैडो जाँच) 'शैडो रोकें' हैं, रणनीति (स्ट्रैटजी) या कोई मोड नहीं। " +
         "हर लाइन बताती है कि अगर वह रोक असली होती तो कितने सौदे रुकते और कुल नतीजा कितना बदलता; जैसे 'C6 17 सौदे −2858' = C6 असली होती तो ये 17 सौदे रुकते और उनका −2858 का घाटा न होता। " +
-        "सिस्टम ने इनसे कुछ नहीं बदला, कोई सीमा नहीं घटाई, कोई सौदा नहीं रोका। जाने-पहचाने: C4 = बीच-ज़ोन रोक, C7 = डेल्टा-उल्टा, C8 = स्टॉप के बाद 20 मिनट का ठहराव। DH लाइन में 'c' = API कॉल की गिनती, कैंडल नहीं।"
+        "सिस्टम ने इनसे कुछ नहीं बदला, कोई सीमा नहीं घटाई, कोई सौदा नहीं रोका। जाने-पहचाने: C4 = बीच-ज़ोन रोक, C7 = डेल्टा-उल्टा, C8 = स्टॉप के बाद 20 मिनट का ठहराव। DH लाइन में 'c' = API कॉल की गिनती, कैंडल नहीं। " +
+        "KC लाइन (जैसे 'KC|शैडो|नाम 4|मिनट 67/67') C1–C9 नहीं है: वह अलग शैडो गिनती है; C1–C9 का असर सिर्फ़ SH / शैडो जाँच वाली C लाइनों से बताएँ, KC से 'कोई रोक असरदार नहीं' जैसा नतीजा न निकालें।"
     private val C_LINE = Regex("(^|\\s|\\|)C[1-9](\\s|[:=|]|$)", RegexOption.MULTILINE)
     fun cLegend(text: String): String = if (C_LINE.containsMatchIn(text) || text.contains("SH|") || text.contains("शैडो")) C_LEGEND else ""
 
@@ -63,6 +64,25 @@ object Bk1 {
     fun cMisread(answer: String): List<String> =
         if (Regex("C[1-9][^\\n]{0,60}(स्ट्रैटजी|स्ट्रेटजी|स्ट्रेटेजी|strategy|रणनीति|मोड)|(स्ट्रैटजी|स्ट्रेटजी|स्ट्रेटेजी|strategy|रणनीति)[^\\n]{0,30}C[1-9]", RegexOption.IGNORE_CASE).containsMatchIn(answer))
             listOf("C1–C9 शैडो रोकें हैं, रणनीति नहीं: वे बताती हैं कि असली होतीं तो कितने सौदे रुकते; सिस्टम ने इनसे कुछ नहीं बदला") else emptyList()
+
+    /** 2.67.0: the owner's own BOT KING decisions that the old pending list / work log may still show as open. Dated; the pasted report and these win over older notes. */
+    const val DECISIONS = "BOT KING के पक्के फ़ैसले (मालिक के, तारीख़ के साथ; पुरानी सूची या लॉग इनके उलट हो तो ये सही हैं, इन्हें दोबारा सुझाव न बनाएँ):\n" +
+        "• 22 दिसंबर: 11:00–12:00 / 11:15–12:15 वाली नई-एंट्री रोक (noon11) हटा दी गई, क्योंकि उसके रोके 87% संकेत सही थे; इसे फिर चालू करने की सलाह न दें।\n" +
+        "• 21 दिसंबर: ऑप्शन-चेन पर 429 का सुधार (जवाब के बाद 3 सेकंड रुककर अगली माँग) लग चुका है; इसे बाक़ी काम न बताएँ।\n" +
+        "• 22 दिसंबर: असली बॉट स्टॉप 7% / टारगेट 5%, बीच में निकलने वाले नियम हटाए गए; C4 बीच-ज़ोन और C8 ठहराव शनिवार की हफ़्ते की समीक्षा में तय होंगे।\n" +
+        "कोई सुधार सुझाने से पहले देखें कि वह इनमें या चिपकाई रिपोर्ट में लग/हट तो नहीं चुका; हो चुका हो तो 'लग चुका' लिखें।"
+
+    /** 2.67.0: an answer that resurfaces a decided item is caught by the app itself. */
+    fun staleAdvice(answer: String): List<String> {
+        val out = ArrayList<String>()
+        if (Regex("(11[:.]15|11[:.]00|noon11)[^\\n]{0,80}(रोक|ब्लॉक|block)[^\\n]{0,60}(चालू|लगा|वापस|फिर|on)|(चालू|लगाएँ|वापस)[^\\n]{0,40}(11[:.]15|noon11)", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+            out.add("11:15–12:15 वाली रोक 22 दिसंबर को हटाई गई थी (उसके रोके 87% संकेत सही थे), इसे फिर चालू करने की सलाह पुरानी है")
+        if (Regex("429[^\\n]{0,80}(लंबित|बाक़ी|बाकी|करना है|जोड़ें|लगाएँ|pending|backoff|रुककर दोबारा)", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+            out.add("429 पर रुककर दोबारा माँगने का सुधार 21 दिसंबर को लग चुका है, यह बाक़ी काम नहीं")
+        if (Regex("KC[^\\n]{0,80}(कोई रोक|रोक असरदार नहीं|C[1-9])", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+            out.add("KC लाइन C1–C9 नहीं है; C रोकों का असर SH / शैडो जाँच की C लाइनों में है")
+        return out
+    }
 
     /** A pasted BOT KING report or BK1 lines inside the owner's message. */
     fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text) || Slip.detect(text) || reportLike(text)
