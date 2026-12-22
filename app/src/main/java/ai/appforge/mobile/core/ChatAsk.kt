@@ -379,6 +379,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         if (Slip.detect(repText)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(repText, java.time.LocalDateTime.now()).text))
         if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
         Bk1.cLegend(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.66.0
+        try { Shadow.math(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.71.0: the app does the shadow-block maths itself
+        try { Err429.note(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.71.0: 429 from every line (BK1 and Q4)
     }
     Bk1.cryptoLegend(question + "\n" + repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.69.0 / 2.70.0: also with no pasted report
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
@@ -397,6 +399,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     val nvPrimary = prefs.getBoolean("primary_nv", true) && nvKey.isNotBlank()
     val fresh = Regex("आज|ताज़ा|ताजा|न्यूज़|समाचार|भाव|कीमत|latest|news|price|today", RegexOption.IGNORE_CASE).containsMatchIn(question)
     val codeQ = pastedRep || Regex("बॉट|बोट|\\bbot|किंग|king|वर्किंग|वर्जन ?3|\\bv3\\b|सिम्युलेटर|सिम |कैंडल|गेटवे|रनर", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    val askWords = if (hereRep) LongRead.ask(question) else question.take(400)
+    val plainRep = pastedRep && !Regex("कोड|\\bcode\\b|फ़ाइल|फाइल|\\.py|\\.kt|बग|\\bbug|लॉजिक|logic|फ़ंक्शन|फंक्शन|function|कमिट|commit|B\\d{2,4}|क्या करता|कैसे काम|किस लाइन|GitHub|गिटहब", RegexOption.IGNORE_CASE).containsMatchIn(askWords)   // 2.71.0: a plain pasted report is read from the report, not from the BOT KING code (one answer took 156 s, 14 steps)
     var logRead = false
     var codeRead = false
     val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
@@ -458,7 +462,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             } catch (e: Exception) {
             }
         })
-        if (codeQ) readers.add(Thread {   CodeReader.token = secrets.get("github") ?: ""; stage("BOT KING का कोड (GitHub) पढ़ रहा")   // 2.3: read the real BOT KING code that the question is about
+        if (codeQ && !plainRep) readers.add(Thread {   CodeReader.token = secrets.get("github") ?: ""; stage("BOT KING का कोड (GitHub) पढ़ रहा")   // 2.3: read the real BOT KING code that the question is about
             try {
                 val code = CodeReader.read(question + " " + (prefs.getString("bk_report", "") ?: "").lines().filter { it.startsWith("सिम") || it.startsWith("कैंडल") }.joinToString(" "))
                 if (code.isNotEmpty()) { synchronized(history) { history.add(history.size - 1, ChatTurn("user", code)) }; codeRead = true }
@@ -479,12 +483,14 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         })
         RepoTools.resetCoverage(); RepoTools.preserve = true   // 2.47.1: what the app reads before the AI counts too
         readers.forEach { it.start() }
-        readers.forEach { try { it.join(120_000L) } catch (e: Exception) { } }
+        val readEnd = System.currentTimeMillis() + 120_000L   // 2.71.0: one 120 s limit for all readers together, not 120 s each
+        readers.forEach { try { it.join(maxOf(1L, readEnd - System.currentTimeMillis())) } catch (e: Exception) { } }
+        val toolQ = (codeQ && !plainRep) || tvQ || ciQ   // 2.71.0: a plain pasted report gets one AI call, no code-reading tool steps
         fun packed(): List<ChatTurn> = synchronized(history) { packHistory(ArrayList(history), chatCount) }
         fun viaClaude(): AiAnswer {
             stage("Claude से पूछ रहा")
             val ghTok = secrets.get("github") ?: ""
-            if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && prefs.getBoolean("agent_on", true)) {
+            if (toolQ && ghTok.isNotBlank() && prefs.getBoolean("agent_on", true)) {
                 val ar = Agent.runClaude(clKey, packed(), ghTok) { m -> runOnUiThread { stage(m) } }
                 if (ar.error == null) { usedSource = "Claude (टूल)"; return AiAnswer(ar.text + "\n\n📚 " + ar.coverage, emptyList()) }
             }
@@ -497,7 +503,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             val fastOk = !(codeQ || tvQ || ciQ) && AiClient.nvModel == AiClient.NVIDIA_MODEL
             stage("NVIDIA • " + (if (fastOk) AiClient.NV_FAST else AiClient.nvModel).substringAfter('/') + " से पूछ रहा" + (if (fastOk) " (तेज़ मॉडल)" else ""))
             val ghTok = secrets.get("github") ?: ""
-            if ((codeQ || tvQ || ciQ) && ghTok.isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
+            if (toolQ && ghTok.isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.17.0: the AI reads the repos itself through read-only tools (the token stays on the phone)
                 stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                 val rep = (prefs.getString("bk_report", "") ?: "")
                 val histA = ArrayList(packed())
@@ -530,7 +536,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             if (r.error == null) usedSource = "Gemini " + model
             return r
         }
-        val agentEligible = (codeQ || tvQ || ciQ) && (secrets.get("github") ?: "").isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)   // 2.25.0: code/CI questions always go the strict NVIDIA reading way, even when they mention "today"
+        val agentEligible = toolQ && (secrets.get("github") ?: "").isNotBlank() && nvKey.isNotBlank() && prefs.getBoolean("agent_on", true)   // 2.25.0: code/CI questions always go the strict NVIDIA reading way, even when they mention "today"
         fun compute(): AiAnswer {
         var ans: AiAnswer
         if (nvPrimary) {
@@ -549,7 +555,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 val rN = viaNv()
                 if (rN.error == null) agG = AiAnswer(rN.text, rN.sources) else stage("NVIDIA से कोड-पढ़ाई नहीं हुई (" + (rN.error ?: "").take(60) + ") — Gemini से")
             }
-            if (agG == null && !agentEligible && key.isNotBlank() && (codeQ || tvQ || ciQ) && ghG.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.48.0: Gemini reads the repos through the tools (only when there is no NVIDIA key)
+            if (agG == null && !agentEligible && key.isNotBlank() && toolQ && ghG.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.48.0: Gemini reads the repos through the tools (only when there is no NVIDIA key)
                 stage("Gemini ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                 val repG = (prefs.getString("bk_report", "") ?: "")
                 val histG = ArrayList(packed())
@@ -607,7 +613,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 if (r2.error == null && r2.text.length > 30) { ans = AiAnswer(r2.text.trim() + "\n(✔ कोड से दो बार जाँचा)", ans.sources); twice = true }
             } catch (e: Exception) {
             }
-        } else if (ans.error == null && serious && !codeRead) {
+        } else if (ans.error == null && serious && !codeRead && !plainRep) {
             ans = AiAnswer(ans.text + "\n\nभरोसा: कम — कोड पढ़ नहीं पाया, यह सिर्फ़ अंदाज़ा है", ans.sources)
         }
         if (ans.error == null && serious && codeRead) {   // 2.23.0: names that were not in the code the AI was given are flagged, and the confidence is lowered
@@ -630,18 +636,19 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 val (cleanT, dropped) = Bk1.dropStale(ans.text, repText)   // 2.68.0: a stale line is taken out of the answer, not only warned about
                 if (dropped.isNotEmpty()) ans = AiAnswer(cleanT + "\n\n✂ ऐप ने पुरानी सलाह वाली लाइन हटाई: " + dropped.joinToString("; "), ans.sources)
                 val cryptoQ = Bk1.CRYPTO.containsMatchIn(question.take(400))   // 2.69.0: the 429 check is for BOT KING market questions, not crypto ones
-                val mism = Bk1.check(ans.text, bkRows).filter { !(cryptoQ && it.contains("429")) } + Bk1.unitAndNameSlips(ans.text, repText) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
+                val mism = Bk1.check(ans.text, bkRows).filter { !(cryptoQ && it.contains("429")) } + (if (cryptoQ) emptyList() else Err429.check(ans.text, repText)) + Shadow.slips(ans.text, repText) + Bk1.unitAndNameSlips(ans.text, repText) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
-                val lock = Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
+                val lock = if (plainRep) null else Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
                 ans = if (lock != null) AiAnswer(lock, emptyList())
-                else AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
+                else AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || plainRep || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
             } catch (e: Exception) { }
         }
         if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
             val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
             review.log(question, ans.text, if (cl.contains("ऊँचा")) "ऊँचा" else if (cl.contains("कम")) "कम" else if (cl.contains("मध्यम")) "मध्यम" else "अज्ञात")
         }
-        if (ans.error == null && learnOn && nvKey.isNotBlank() && ans.text.length > 30) {   // learn from this exchange (background, never blocks the answer)
+        if (ans.error == null && learnOn && nvKey.isNotBlank() && ans.text.length > 30 && !pastedRep && System.currentTimeMillis() - prefs.getLong("learn_at", 0L) > 600_000L) {   // 2.71.0: one extra AI call at most every 10 minutes, none for a pasted report
+            prefs.edit().putLong("learn_at", System.currentTimeMillis()).apply()   // learn from this exchange (background, never blocks the answer)
             Thread {
                 try {
                     AiClient.learn(nvKey, question, ans.text).forEach { notebook.addLearned(it, topicOf(question)) }
@@ -650,7 +657,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 }
             }.start()
         }
-        if (ans.error == null && ans.text.length > 60 && ans.sources.isNotEmpty() && ans.text.contains("भरोसा: ऊँचा") && !question.contains(Regex("सुधार|कोड|ऐप|app|workflow|सर्वर|server|timeout|सेटिंग|फ़ाइल|बग|गड़बड़|बॉट|BOT", RegexOption.IGNORE_CASE)) && !question.contains(Regex("आज|अभी|कल|अब |भाव|रेट|price|today|now|मौसम|स्कोर|ख़बर|खबर")) && !Notebook.isDenial(ans.text)) {
+        if (ans.error == null && !pastedRep && ans.text.length > 60 && ans.sources.isNotEmpty() && ans.text.contains("भरोसा: ऊँचा") && !question.contains(Regex("सुधार|कोड|ऐप|app|workflow|सर्वर|server|timeout|सेटिंग|फ़ाइल|बग|गड़बड़|बॉट|BOT", RegexOption.IGNORE_CASE)) && !question.contains(Regex("आज|अभी|कल|अब |भाव|रेट|price|today|now|मौसम|स्कोर|ख़बर|खबर")) && !Notebook.isDenial(ans.text)) {
             try { if (notebook.all().none { it.q.trim() == question.trim() }) notebook.add(question, ans.text.take(900)) } catch (e: Exception) { }   // 2.56.0: a confident, not time-bound online answer is kept so next time the app answers it itself
         }
         if (ans.error != null) {   // 2.46.0: no online AI answered -> a short answer from the phone's own AI, clearly marked
