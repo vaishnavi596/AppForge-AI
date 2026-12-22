@@ -52,6 +52,18 @@ object Bk1 {
         return (head + listOf("…") + bk).joinToString("\n").take(maxChars)
     }
 
+    /** 2.66.0: the report's C lines (SH / शैडो जाँच) are shadow block rules, not strategies; DH "c" counts API calls. Read wrongly twice (21-22 Dec). */
+    const val C_LEGEND = "रिपोर्ट-कोड का पक्का मतलब (ऐप का नियम, अंदाज़ा नहीं): C1, C2 … C9 वाली लाइनें (SH / शैडो जाँच) 'शैडो रोकें' हैं, रणनीति (स्ट्रैटजी) या कोई मोड नहीं। " +
+        "हर लाइन बताती है कि अगर वह रोक असली होती तो कितने सौदे रुकते और कुल नतीजा कितना बदलता; जैसे 'C6 17 सौदे −2858' = C6 असली होती तो ये 17 सौदे रुकते और उनका −2858 का घाटा न होता। " +
+        "सिस्टम ने इनसे कुछ नहीं बदला, कोई सीमा नहीं घटाई, कोई सौदा नहीं रोका। जाने-पहचाने: C4 = बीच-ज़ोन रोक, C7 = डेल्टा-उल्टा, C8 = स्टॉप के बाद 20 मिनट का ठहराव। DH लाइन में 'c' = API कॉल की गिनती, कैंडल नहीं।"
+    private val C_LINE = Regex("(^|\\s|\\|)C[1-9](\\s|[:=|]|$)", RegexOption.MULTILINE)
+    fun cLegend(text: String): String = if (C_LINE.containsMatchIn(text) || text.contains("SH|") || text.contains("शैडो")) C_LEGEND else ""
+
+    /** 2.66.0: an answer that calls a C rule a strategy is caught by the app itself. */
+    fun cMisread(answer: String): List<String> =
+        if (Regex("C[1-9][^\\n]{0,60}(स्ट्रैटजी|स्ट्रेटजी|स्ट्रेटेजी|strategy|रणनीति|मोड)|(स्ट्रैटजी|स्ट्रेटजी|स्ट्रेटेजी|strategy|रणनीति)[^\\n]{0,30}C[1-9]", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+            listOf("C1–C9 शैडो रोकें हैं, रणनीति नहीं: वे बताती हैं कि असली होतीं तो कितने सौदे रुकते; सिस्टम ने इनसे कुछ नहीं बदला") else emptyList()
+
     /** A pasted BOT KING report or BK1 lines inside the owner's message. */
     fun pasted(text: String): Boolean = parse(text).isNotEmpty() || Playbook.isBotKingReport(text) || Slip.detect(text) || reportLike(text)
 

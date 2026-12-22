@@ -76,4 +76,12 @@ class ReportReadTest {
         assertTrue(AiClient.quotaKind(min).contains("मिनट"))
         assertTrue(AiClient.gemTryOther(AiClient.quotaKind(day)))
     }
+
+    @Test fun cLinesAreShadowBlocksNotStrategies() {
+        val rep = "SH|शैडो जाँच\nC6 17 सौदे -2858\nC7 4 सौदे +120"
+        assertTrue(Bk1.cLegend(rep).contains("शैडो रोकें"))
+        assertEquals("", Bk1.cLegend("सर्वर: चालू\nRAM: 180"))
+        assertEquals(1, Bk1.cMisread("C6 स्ट्रैटजी ने सीमा घटाई").size)
+        assertTrue(Bk1.cMisread("C6 असली होती तो 17 सौदे रुकते").isEmpty())
+    }
 }

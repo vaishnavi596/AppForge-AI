@@ -378,6 +378,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने $where BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
         if (Slip.detect(repText)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(repText, java.time.LocalDateTime.now()).text))
         if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
+        Bk1.cLegend(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.66.0
     }
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
         val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
@@ -624,7 +625,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
-                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
+                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
                 val lock = Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
                 ans = if (lock != null) AiAnswer(lock, emptyList())
