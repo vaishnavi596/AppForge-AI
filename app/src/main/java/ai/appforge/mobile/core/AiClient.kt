@@ -173,6 +173,7 @@ object AiClient {
             val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) {
                 val msg = try { JSONObject(raw).getJSONObject("error").optString("message") } catch (e: Exception) { raw.take(200) }
+                if (code == 429) return AiAnswer("", emptyList(), quotaKind(raw) + " ($model)")   // 2.65.0: which limit, and when it opens
                 return AiAnswer("", emptyList(), explain(code, msg))
             }
             parse(raw)
@@ -189,6 +190,18 @@ object AiClient {
 
     /** 2.62.0: a Gemini error worth trying another Gemini model for: free limit used up, model busy (503) or model closed/not found. */
     fun gemTryOther(err: String?): Boolean = err != null && (err.contains("सीमा पूरी") || err.contains("मॉडल नहीं मिला") || err.contains("503") || err.contains("high demand"))
+
+    /** 2.65.0: Google's 429 names the limit (quotaId): per minute or per day, requests or tokens. The words keep "सीमा पूरी" for the fallbacks. */
+    fun quotaKind(raw: String): String {
+        val ids = Regex("\"quotaId\"\\s*:\\s*\"([^\"]+)\"").findAll(raw).map { it.groupValues[1] }.toList()
+        val all = ids.joinToString(" ")
+        return when {
+            all.contains("PerDay", true) -> "Gemini की दिन की मुफ़्त सीमा पूरी: रोज़ दोपहर लगभग 1:30 बजे (भारत समय) फिर खुलती है"
+            all.contains("Token", true) -> "Gemini की मिनट की सीमा पूरी (भेजा पाठ ज़्यादा): 1-2 मिनट रुककर फिर पूछें"
+            all.contains("PerMinute", true) -> "Gemini की मिनट की सीमा पूरी (बहुत सवाल एक साथ): 1-2 मिनट रुककर फिर पूछें"
+            else -> "Gemini की मुफ़्त सीमा पूरी: कुछ मिनट बाद फिर पूछें"
+        }
+    }
 
     private fun explain(code: Int, msg: String): String = when (code) {
         400 -> "अनुरोध ग़लत ($msg)"

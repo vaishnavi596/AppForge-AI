@@ -68,4 +68,12 @@ class ReportReadTest {
         assertTrue(Bubble.pasteTitle(long).contains("60 लाइनें"))
         assertEquals(2, Bubble.preview(long).lines().size)
     }
+
+    @Test fun geminiLimitSaysWhichOne() {
+        val day = """{"error":{"code":429,"details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}"""
+        val min = """{"error":{"code":429,"details":[{"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}}"""
+        assertTrue(AiClient.quotaKind(day).contains("दिन"))
+        assertTrue(AiClient.quotaKind(min).contains("मिनट"))
+        assertTrue(AiClient.gemTryOther(AiClient.quotaKind(day)))
+    }
 }

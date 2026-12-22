@@ -542,7 +542,11 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         } else {
             var agG: AiAnswer? = null
             val ghG = secrets.get("github") ?: ""
-            if (key.isNotBlank() && (codeQ || tvQ || ciQ) && ghG.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.48.0: Gemini reads the repos through the tools first
+            if (agentEligible) {   // 2.65.0: reading code/reports takes up to 15 calls: NVIDIA does it, so Gemini's free per-minute limit is kept for plain questions
+                val rN = viaNv()
+                if (rN.error == null) agG = AiAnswer(rN.text, rN.sources) else stage("NVIDIA से कोड-पढ़ाई नहीं हुई (" + (rN.error ?: "").take(60) + ") — Gemini से")
+            }
+            if (agG == null && !agentEligible && key.isNotBlank() && (codeQ || tvQ || ciQ) && ghG.isNotBlank() && prefs.getBoolean("agent_on", true)) {   // 2.48.0: Gemini reads the repos through the tools (only when there is no NVIDIA key)
                 stage("Gemini ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                 val repG = (prefs.getString("bk_report", "") ?: "")
                 val histG = ArrayList(packed())
@@ -553,7 +557,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             }
             if (agG != null) { ans = agG } else {
                 ans = if (key.isNotBlank()) viaGem() else AiAnswer("", emptyList(), "Gemini चाबी नहीं")
-                if (ans.error != null && nvKey.isNotBlank()) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(Gemini रुका था: जवाब NVIDIA से)", emptyList()) }
+                if (ans.error != null && nvKey.isNotBlank() && !agentEligible) { val r = viaNv(); if (r.error == null) ans = AiAnswer(r.text + "\n\n(" + (ans.error ?: "Gemini रुका था").take(90) + ": जवाब NVIDIA से)", emptyList()) }   // 2.65.0: on a Gemini limit NVIDIA answers
             }
         }
         AiClient.gemSkip = false
