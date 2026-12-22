@@ -99,4 +99,16 @@ class ReportReadTest {
         assertTrue(Bk1.staleNote("याद: 429 backoff लंबित है"))
         assertFalse(Bk1.staleNote("याद: Dhan टोकन रोज़ बनता है"))
     }
+
+    @Test fun twentyTwoDecSlipsAreCaught() {
+        assertEquals(1, Bk1.dropStale("- dhan_ws.py में बैकऑफ और रिट्राई जोड़ें\nबाक़ी ठीक").second.size)
+        assertTrue(Bk1.dropStale("429 का सुधार (रुककर दोबारा) 21 दिसंबर को लग चुका है").second.isEmpty())
+        assertEquals(1, Bk1.dropStale("anmol_guard मोड बंद कर दें").second.size)
+        val rep = "CT|anmol_guard|net -36.2|maxDD -45.11|eq 6463.8"
+        assertTrue(Bk1.unitAndNameSlips("maxDD 45.11% बहुत ज़्यादा है", rep).isNotEmpty())
+        assertTrue(Bk1.unitAndNameSlips("C5 (बीच-ज़ोन) सबसे असरदार", "").isNotEmpty())
+        assertTrue(Bk1.unitAndNameSlips("C4 (बीच-ज़ोन) सबसे असरदार", "").isEmpty())
+        assertTrue(Bk1.cryptoLegend(rep).contains("डॉलर"))
+        assertTrue(Bk1.cLegend("SH|शैडो\nC4 9 सौदे +3500\nC7 4 सौदे +900\nKC|शैडो|नाम 4").contains("C4 9 सौदे +3500"))
+    }
 }

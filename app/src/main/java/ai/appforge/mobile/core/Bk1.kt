@@ -56,9 +56,33 @@ object Bk1 {
     const val C_LEGEND = "रिपोर्ट-कोड का पक्का मतलब (ऐप का नियम, अंदाज़ा नहीं): C1, C2 … C9 वाली लाइनें (SH / शैडो जाँच) 'शैडो रोकें' हैं, रणनीति (स्ट्रैटजी) या कोई मोड नहीं। " +
         "हर लाइन बताती है कि अगर वह रोक असली होती तो कितने सौदे रुकते और कुल नतीजा कितना बदलता; जैसे 'C6 17 सौदे −2858' = C6 असली होती तो ये 17 सौदे रुकते और उनका −2858 का घाटा न होता। " +
         "सिस्टम ने इनसे कुछ नहीं बदला, कोई सीमा नहीं घटाई, कोई सौदा नहीं रोका। जाने-पहचाने: C4 = बीच-ज़ोन रोक, C7 = डेल्टा-उल्टा, C8 = स्टॉप के बाद 20 मिनट का ठहराव। DH लाइन में 'c' = API कॉल की गिनती, कैंडल नहीं। " +
-        "KC लाइन (जैसे 'KC|शैडो|नाम 4|मिनट 67/67') C1–C9 नहीं है: वह अलग शैडो गिनती है; C1–C9 का असर सिर्फ़ SH / शैडो जाँच वाली C लाइनों से बताएँ, KC से 'कोई रोक असरदार नहीं' जैसा नतीजा न निकालें।"
+        "KC लाइन (जैसे 'KC|शैडो|नाम 4|मिनट 67/67') C1–C9 नहीं है: वह अलग शैडो गिनती है; C1–C9 का असर सिर्फ़ SH / शैडो जाँच वाली C लाइनों से बताएँ, KC से 'कोई रोक असरदार नहीं' जैसा नतीजा न निकालें। " +
+        "C4, C7, C8 के सिवा किसी C का नाम अंदाज़े से न लिखें, उसे बस 'C5' जैसा लिखें। कौन-सी रोक सबसे असरदार है, यह कहने से पहले नीचे दी सभी C लाइनें आपस में मिलाएँ, किसी को न छोड़ें।"
     private val C_LINE = Regex("(^|\\s|\\|)C[1-9](\\s|[:=|]|$)", RegexOption.MULTILINE)
-    fun cLegend(text: String): String = if (C_LINE.containsMatchIn(text) || text.contains("SH|") || text.contains("शैडो")) C_LEGEND else ""
+    fun cLegend(text: String): String {
+        if (!(C_LINE.containsMatchIn(text) || text.contains("SH|") || text.contains("शैडो"))) return ""
+        val lines = text.lines().map { it.trim() }.filter { C_LINE.containsMatchIn(it) && !it.startsWith("KC") }.distinct().take(20)   // 2.69.0: every C line, so none is skipped
+        return C_LEGEND + (if (lines.isEmpty()) "" else "\nरिपोर्ट की सभी C लाइनें (ऐप ने ख़ुद निकालीं, तुलना इन्हीं से करें):\n" + lines.joinToString("\n"))
+    }
+
+    /** 2.69.0: crypto (Delta, paper) lines are in dollars on a $6,500 paper base, not percent. */
+    val CRYPTO = Regex("CT\\||क्रिप्टो|crypto|delta|डेल्टा एक्स|BTC|ETH|anmol|गार्ड", RegexOption.IGNORE_CASE)
+    const val CRYPTO_LEGEND = "क्रिप्टो (Delta, पेपर) का पक्का मतलब: CT लाइनों में maxDD, net, eq जैसे आँकड़े डॉलर (\$) में हैं, प्रतिशत नहीं; पेपर पूँजी लगभग \$6,500 है, " +
+        "इसलिए maxDD -45.11 = \$45.11 की गिरावट, यानी पूँजी का लगभग 0.7%। प्रतिशत तभी लिखें जब रिपोर्ट में % लिखा हो। " +
+        "एक दिन के छोटे \$ घाटे पर किसी क्रिप्टो बोट या गार्ड को बंद करने की सलाह न दें; क्रिप्टो सेटिंग और लाइव के फ़ैसले 22-23 दिसंबर की समीक्षा में होंगे।"
+    fun cryptoLegend(text: String): String = if (CRYPTO.containsMatchIn(text)) CRYPTO_LEGEND else ""
+
+    /** 2.69.0: a dollar figure turned into a percent, or a C line given another C's name. */
+    fun unitAndNameSlips(answer: String, report: String): List<String> {
+        val out = ArrayList<String>()
+        for (m in Regex("maxDD[^\\n%]{0,20}?(-?\\d+(?:\\.\\d+)?)\\s*%", RegexOption.IGNORE_CASE).findAll(answer)) {
+            val n = m.groupValues[1].trimStart('-')
+            if (report.contains(n) && !Regex(Regex.escape(n) + "\\s*%").containsMatchIn(report)) out.add("maxDD $n डॉलर (\$) में है, प्रतिशत नहीं")
+        }
+        if (Regex("C[1-35-9][^\\n]{0,25}(बीच-?ज़ोन|बीच-?जोन|mid-?zone)|(बीच-?ज़ोन|बीच-?जोन|mid-?zone)[^\\n]{0,12}C[1-35-9]", RegexOption.IGNORE_CASE).containsMatchIn(answer))
+            out.add("बीच-ज़ोन रोक C4 है, किसी और C का नाम बीच-ज़ोन नहीं")
+        return out
+    }
 
     /** 2.66.0: an answer that calls a C rule a strategy is caught by the app itself. */
     fun cMisread(answer: String): List<String> =
@@ -72,24 +96,29 @@ object Bk1 {
         "• 22 दिसंबर: असली बॉट स्टॉप 7% / टारगेट 5%, बीच में निकलने वाले नियम हटाए गए; C4 बीच-ज़ोन और C8 ठहराव शनिवार की हफ़्ते की समीक्षा में तय होंगे।\n" +
         "आपकी अपनी याद (मेमोरी) या पुराने लॉग में इनके उलट कुछ हो तो वह पुराना है, ये फ़ैसले सही हैं। कोई सुधार सुझाने से पहले देखें कि वह इनमें या चिपकाई रिपोर्ट में लग/हट तो नहीं चुका; हो चुका हो तो 'लग चुका' लिखें।"
 
-    /** 2.67.0 / 2.68.0: claims that resurface a decided item, with the app's own correction. */
-    private val STALE: List<Pair<Regex, String>> = listOf(
-        Regex("(11[:.]15|11[:.]00|noon11)[^\\n]{0,80}(रोक|ब्लॉक|block)[^\\n]{0,60}(चालू|लगा|वापस|फिर|on)|(चालू|लगाएँ|वापस)[^\\n]{0,40}(11[:.]15|noon11)", RegexOption.IGNORE_CASE) to
+    /** 2.67.0 / 2.69.0: claims that resurface a decided item, with the app's own correction; matched by meaning, not one wording. */
+    private val DONE_WORDS = Regex("लग चुका|लगा हुआ|लग गया|हो चुका|already|पहले से लगा", RegexOption.IGNORE_CASE)
+    private val BACKOFF = Regex("बैकऑफ|बैक-ऑफ|backoff|back-off|रिट्राई|retry|दोबारा कोशिश|रुककर दोबारा|रुक कर दोबारा", RegexOption.IGNORE_CASE)
+    private val TODO = Regex("लंबित|बाक़ी|बाकी|करना है|करना होगा|जोड़|लगाएँ|लगाना|ज़रूरत|जरूरत|चाहिए|करें|pending|add", RegexOption.IGNORE_CASE)
+    private val STALE: List<Pair<(String) -> Boolean, String>> = listOf(
+        { l: String -> Regex("(11[:.]15|11[:.]00|noon11)[^\\n]{0,80}(रोक|ब्लॉक|block)[^\\n]{0,60}(चालू|लगा|वापस|फिर|on)|(चालू|लगाएँ|वापस)[^\\n]{0,40}(11[:.]15|noon11)", RegexOption.IGNORE_CASE).containsMatchIn(l) } to
             "11:15–12:15 वाली रोक 22 दिसंबर को हटाई गई थी (उसके रोके 87% संकेत सही थे), इसे फिर चालू करने की सलाह पुरानी है",
-        Regex("429[^\\n]{0,80}(लंबित|बाक़ी|बाकी|करना है|जोड़ें|लगाएँ|pending|backoff|रुककर दोबारा)|(लंबित|बाक़ी|बाकी|pending)[^\\n]{0,40}429", RegexOption.IGNORE_CASE) to
+        { l: String -> !DONE_WORDS.containsMatchIn(l) && ((l.contains("429") && (BACKOFF.containsMatchIn(l) || Regex("लंबित|बाक़ी|बाकी|pending", RegexOption.IGNORE_CASE).containsMatchIn(l))) || (BACKOFF.containsMatchIn(l) && TODO.containsMatchIn(l) && Regex("429|dhan|चेन|chain|ws\\.py|API", RegexOption.IGNORE_CASE).containsMatchIn(l))) } to
             "429 पर रुककर दोबारा माँगने का सुधार 21 दिसंबर को लग चुका है, यह बाक़ी काम नहीं",
-        Regex("KC[^\\n]{0,80}(कोई रोक|रोक असरदार नहीं|C[1-9])", RegexOption.IGNORE_CASE) to
-            "KC लाइन C1–C9 नहीं है; C रोकों का असर SH / शैडो जाँच की C लाइनों में है")
+        { l: String -> Regex("KC[^\\n]{0,80}(कोई रोक|रोक असरदार नहीं|C[1-9])", RegexOption.IGNORE_CASE).containsMatchIn(l) } to
+            "KC लाइन C1–C9 नहीं है; C रोकों का असर SH / शैडो जाँच की C लाइनों में है",
+        { l: String -> Regex("anmol|guard|गार्ड|क्रिप्टो|crypto|delta|डेल्टा एक्स", RegexOption.IGNORE_CASE).containsMatchIn(l) && Regex("बंद कर|बंद करें|बंद करना|बंद कीजिए|हटा दें|off कर|turn off|रोक दें", RegexOption.IGNORE_CASE).containsMatchIn(l) } to
+            "एक दिन के छोटे \$ घाटे पर क्रिप्टो बोट/गार्ड बंद करने की सलाह नहीं; क्रिप्टो के फ़ैसले 22-23 दिसंबर की समीक्षा में होंगे")
 
-    fun staleAdvice(answer: String): List<String> = STALE.filter { it.first.containsMatchIn(answer) }.map { it.second }
+    fun staleAdvice(answer: String): List<String> = STALE.filter { p -> answer.lines().any { p.first(it) } }.map { it.second }
 
     /** 2.68.0: true when a remembered note says something already decided (it is not sent to the AI). */
-    fun staleNote(text: String): Boolean = STALE.any { it.first.containsMatchIn(text) }
+    fun staleNote(text: String): Boolean = STALE.any { p -> text.lines().any { p.first(it) } }
 
     /** 2.68.0: the lines of an answer that resurface a decided item are taken out (a list line with them goes whole); returns the answer and what was taken out. */
     fun dropStale(answer: String): Pair<String, List<String>> {
         val why = LinkedHashSet<String>()
-        val kept = answer.lines().filter { l -> val hit = STALE.firstOrNull { it.first.containsMatchIn(l) }; if (hit != null) why.add(hit.second); hit == null }
+        val kept = answer.lines().filter { l -> val hit = STALE.firstOrNull { it.first(l) }; if (hit != null) why.add(hit.second); hit == null }
         return kept.joinToString("\n") to why.toList()
     }
 
