@@ -379,8 +379,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         if (Slip.detect(repText)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(repText, java.time.LocalDateTime.now()).text))
         if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
         Bk1.cLegend(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.66.0
-        Bk1.cryptoLegend(question + "\n" + repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.69.0
     }
+    Bk1.cryptoLegend(question + "\n" + repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.69.0 / 2.70.0: also with no pasted report
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
         history.add(history.size - 1, ChatTurn("user", Bk1.DECISIONS))   // 2.67.0: decided items are not suggested again
         val ctx = botKingContext()   // 1.4: the watched BOT KING state goes with the question
@@ -625,9 +625,9 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             ans = AiAnswer(checkAnswer(ans.text, pk, question) { h -> if (clPrimary) AiClient.claude(clKey, h) else if (nvKey.isNotBlank()) AiClient.nvidiaDirect(nvKey, h, false) else AiClient.ask(key, model, h, false) }, ans.sources)
             brainPlan = null
         }
-        if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
+        if (ans.error == null && (codeQ || Bk1.CRYPTO.containsMatchIn(question.take(400))) && !ans.text.trimStart().startsWith("❓")) {   // 2.70.0: crypto questions get the same checks   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
-                val (cleanT, dropped) = Bk1.dropStale(ans.text)   // 2.68.0: a stale line is taken out of the answer, not only warned about
+                val (cleanT, dropped) = Bk1.dropStale(ans.text, repText)   // 2.68.0: a stale line is taken out of the answer, not only warned about
                 if (dropped.isNotEmpty()) ans = AiAnswer(cleanT + "\n\n✂ ऐप ने पुरानी सलाह वाली लाइन हटाई: " + dropped.joinToString("; "), ans.sources)
                 val cryptoQ = Bk1.CRYPTO.containsMatchIn(question.take(400))   // 2.69.0: the 429 check is for BOT KING market questions, not crypto ones
                 val mism = Bk1.check(ans.text, bkRows).filter { !(cryptoQ && it.contains("429")) } + Bk1.unitAndNameSlips(ans.text, repText) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())

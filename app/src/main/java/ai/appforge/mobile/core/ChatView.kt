@@ -129,7 +129,7 @@ internal fun AppCore.bubble(m: Msg): View {
         btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text) })
         if (m.src != "info") try {   // 2.51.0: a numbered fix list gets one green button: apply them all
             val fl = Lists.extract(m.text, System.currentTimeMillis())
-            if (fl != null && fl.items.isNotEmpty()) {
+            if (fl != null && fl.items.isNotEmpty() && !Bubble.guessFlagged(m.text)) {   // 2.70.0: a list from an answer the app flagged as unsure gets no apply button
                 btns.addView(mini("✅ सुधार लगाओ") { applyFixes(fl, emptyList()) })
             }
         } catch (e: Exception) { }

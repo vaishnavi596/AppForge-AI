@@ -68,7 +68,7 @@ object Bk1 {
     /** 2.69.0: crypto (Delta, paper) lines are in dollars on a $6,500 paper base, not percent. */
     val CRYPTO = Regex("CT\\||क्रिप्टो|crypto|delta|डेल्टा एक्स|BTC|ETH|anmol|गार्ड", RegexOption.IGNORE_CASE)
     const val CRYPTO_LEGEND = "क्रिप्टो (Delta, पेपर) का पक्का मतलब: CT लाइनों में maxDD, net, eq जैसे आँकड़े डॉलर (\$) में हैं, प्रतिशत नहीं; पेपर पूँजी लगभग \$6,500 है, " +
-        "इसलिए maxDD -45.11 = \$45.11 की गिरावट, यानी पूँजी का लगभग 0.7%। प्रतिशत तभी लिखें जब रिपोर्ट में % लिखा हो। " +
+        "इसलिए maxDD -45.11 = \$45.11 की गिरावट, यानी पूँजी का लगभग 0.7%। maxDD दिन की सबसे बड़ी गिरावट है, अभी का घाटा नहीं; अभी का नतीजा net बताता है। प्रतिशत तभी लिखें जब रिपोर्ट में % लिखा हो। " +
         "एक दिन के छोटे \$ घाटे पर किसी क्रिप्टो बोट या गार्ड को बंद करने की सलाह न दें; क्रिप्टो सेटिंग और लाइव के फ़ैसले 22-23 दिसंबर की समीक्षा में होंगे।"
     fun cryptoLegend(text: String): String = if (CRYPTO.containsMatchIn(text)) CRYPTO_LEGEND else ""
 
@@ -77,7 +77,7 @@ object Bk1 {
         val out = ArrayList<String>()
         for (m in Regex("maxDD[^\\n%]{0,20}?(-?\\d+(?:\\.\\d+)?)\\s*%", RegexOption.IGNORE_CASE).findAll(answer)) {
             val n = m.groupValues[1].trimStart('-')
-            if (report.contains(n) && !Regex(Regex.escape(n) + "\\s*%").containsMatchIn(report)) out.add("maxDD $n डॉलर (\$) में है, प्रतिशत नहीं")
+            if ((report.isBlank() || report.contains(n)) && !Regex(Regex.escape(n) + "\\s*%").containsMatchIn(report)) out.add("maxDD $n डॉलर (\$) में है, प्रतिशत नहीं")   // 2.70.0: also with no pasted report
         }
         if (Regex("C[1-35-9][^\\n]{0,25}(बीच-?ज़ोन|बीच-?जोन|mid-?zone)|(बीच-?ज़ोन|बीच-?जोन|mid-?zone)[^\\n]{0,12}C[1-35-9]", RegexOption.IGNORE_CASE).containsMatchIn(answer))
             out.add("बीच-ज़ोन रोक C4 है, किसी और C का नाम बीच-ज़ोन नहीं")
@@ -108,7 +108,9 @@ object Bk1 {
         { l: String -> Regex("KC[^\\n]{0,80}(कोई रोक|रोक असरदार नहीं|C[1-9])", RegexOption.IGNORE_CASE).containsMatchIn(l) } to
             "KC लाइन C1–C9 नहीं है; C रोकों का असर SH / शैडो जाँच की C लाइनों में है",
         { l: String -> Regex("anmol|guard|गार्ड|क्रिप्टो|crypto|delta|डेल्टा एक्स", RegexOption.IGNORE_CASE).containsMatchIn(l) && Regex("बंद कर|बंद करें|बंद करना|बंद कीजिए|हटा दें|off कर|turn off|रोक दें", RegexOption.IGNORE_CASE).containsMatchIn(l) } to
-            "एक दिन के छोटे \$ घाटे पर क्रिप्टो बोट/गार्ड बंद करने की सलाह नहीं; क्रिप्टो के फ़ैसले 22-23 दिसंबर की समीक्षा में होंगे")
+            "एक दिन के छोटे \$ घाटे पर क्रिप्टो बोट/गार्ड बंद करने की सलाह नहीं; क्रिप्टो के फ़ैसले 22-23 दिसंबर की समीक्षा में होंगे",
+        { l: String -> Regex("C[1-9]|शैडो|shadow", RegexOption.IGNORE_CASE).containsMatchIn(l) && Regex("लाइव कर|लाइव करें|लाइव करना|असली कर|असली बना|असली करें|लागू कर|चालू कर|on कर", RegexOption.IGNORE_CASE).containsMatchIn(l) && !Regex("शनिवार|हफ़्ते|हफ्ते|5 दिन|पाँच दिन", RegexOption.IGNORE_CASE).containsMatchIn(l) } to
+            "एक दिन के आँकड़े से शैडो रोक असली नहीं होती; C रोकों का फ़ैसला शनिवार की हफ़्ते की समीक्षा में होगा")
 
     fun staleAdvice(answer: String): List<String> = STALE.filter { p -> answer.lines().any { p.first(it) } }.map { it.second }
 
@@ -116,9 +118,17 @@ object Bk1 {
     fun staleNote(text: String): Boolean = STALE.any { p -> text.lines().any { p.first(it) } }
 
     /** 2.68.0: the lines of an answer that resurface a decided item are taken out (a list line with them goes whole); returns the answer and what was taken out. */
-    fun dropStale(answer: String): Pair<String, List<String>> {
+    fun dropStale(answer: String, report: String = ""): Pair<String, List<String>> {
         val why = LinkedHashSet<String>()
-        val kept = answer.lines().filter { l -> val hit = STALE.firstOrNull { it.first(l) }; if (hit != null) why.add(hit.second); hit == null }
+        val volNoVote = Regex("VOL[^\\n]{0,40}(वोट नहीं|वोट में नहीं|no vote|वोट नहीं करता)", RegexOption.IGNORE_CASE).containsMatchIn(answer)
+        val serverUp = report.isNotBlank() && Regex("UP_TO_DATE|: active|चालू", RegexOption.IGNORE_CASE).containsMatchIn(report) && !Regex("inactive|failed|बंद है|FAIL", RegexOption.IGNORE_CASE).containsMatchIn(report)
+        val kept = answer.lines().filter { l ->
+            var hit = STALE.firstOrNull { it.first(l) }?.second
+            if (hit == null && volNoVote && Regex("VOL", RegexOption.IGNORE_CASE).containsMatchIn(l) && Regex("वज़न|वजन|weight", RegexOption.IGNORE_CASE).containsMatchIn(l) && Regex("घटा|कम कर|कम करें|reduce", RegexOption.IGNORE_CASE).containsMatchIn(l))
+                hit = "जवाब ख़ुद कहता है कि VOL वोट नहीं करता, इसलिए उसका वज़न घटाने की सलाह बेमतलब है"
+            if (hit == null && serverUp && Regex("systemctl\\s+(restart|start|stop|status)", RegexOption.IGNORE_CASE).containsMatchIn(l))
+                hit = "रिपोर्ट में सर्वर चालू है, आपको कोई systemctl कमांड चलाने की ज़रूरत नहीं"
+            if (hit != null) why.add(hit); hit == null }
         return kept.joinToString("\n") to why.toList()
     }
 

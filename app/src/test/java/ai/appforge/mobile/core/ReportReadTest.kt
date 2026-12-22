@@ -111,4 +111,15 @@ class ReportReadTest {
         assertTrue(Bk1.cryptoLegend(rep).contains("डॉलर"))
         assertTrue(Bk1.cLegend("SH|शैडो\nC4 9 सौदे +3500\nC7 4 सौदे +900\nKC|शैडो|नाम 4").contains("C4 9 सौदे +3500"))
     }
+
+    @Test fun twentyTwoDecEveningSlips() {
+        val a = "VOL वोट नहीं करता।\n- VOL का वज़न घटा दें\n- C6 को अभी लाइव कर दें\n- sudo systemctl restart botking\nC6 असली होती तो 17 सौदे रुकते"
+        val (t, why) = Bk1.dropStale(a, "अपडेट: UP_TO_DATE\nसर्वर: चालू")
+        assertEquals(3, why.size)
+        assertTrue(t.contains("C6 असली होती तो"))
+        assertFalse(t.contains("systemctl"))
+        assertTrue(Bk1.unitAndNameSlips("anmol_guard maxDD -45% है", "").isNotEmpty())
+        assertTrue(Bubble.guessFlagged("1. x\n2. y\n\nभरोसा: कम — कोड नहीं पढ़ा"))
+        assertFalse(Bubble.guessFlagged("1. x\n2. y\n\nभरोसा: ऊँचा"))
+    }
 }
