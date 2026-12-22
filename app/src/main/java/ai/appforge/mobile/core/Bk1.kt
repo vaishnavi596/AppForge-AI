@@ -70,18 +70,27 @@ object Bk1 {
         "• 22 दिसंबर: 11:00–12:00 / 11:15–12:15 वाली नई-एंट्री रोक (noon11) हटा दी गई, क्योंकि उसके रोके 87% संकेत सही थे; इसे फिर चालू करने की सलाह न दें।\n" +
         "• 21 दिसंबर: ऑप्शन-चेन पर 429 का सुधार (जवाब के बाद 3 सेकंड रुककर अगली माँग) लग चुका है; इसे बाक़ी काम न बताएँ।\n" +
         "• 22 दिसंबर: असली बॉट स्टॉप 7% / टारगेट 5%, बीच में निकलने वाले नियम हटाए गए; C4 बीच-ज़ोन और C8 ठहराव शनिवार की हफ़्ते की समीक्षा में तय होंगे।\n" +
-        "कोई सुधार सुझाने से पहले देखें कि वह इनमें या चिपकाई रिपोर्ट में लग/हट तो नहीं चुका; हो चुका हो तो 'लग चुका' लिखें।"
+        "आपकी अपनी याद (मेमोरी) या पुराने लॉग में इनके उलट कुछ हो तो वह पुराना है, ये फ़ैसले सही हैं। कोई सुधार सुझाने से पहले देखें कि वह इनमें या चिपकाई रिपोर्ट में लग/हट तो नहीं चुका; हो चुका हो तो 'लग चुका' लिखें।"
 
-    /** 2.67.0: an answer that resurfaces a decided item is caught by the app itself. */
-    fun staleAdvice(answer: String): List<String> {
-        val out = ArrayList<String>()
-        if (Regex("(11[:.]15|11[:.]00|noon11)[^\\n]{0,80}(रोक|ब्लॉक|block)[^\\n]{0,60}(चालू|लगा|वापस|फिर|on)|(चालू|लगाएँ|वापस)[^\\n]{0,40}(11[:.]15|noon11)", RegexOption.IGNORE_CASE).containsMatchIn(answer))
-            out.add("11:15–12:15 वाली रोक 22 दिसंबर को हटाई गई थी (उसके रोके 87% संकेत सही थे), इसे फिर चालू करने की सलाह पुरानी है")
-        if (Regex("429[^\\n]{0,80}(लंबित|बाक़ी|बाकी|करना है|जोड़ें|लगाएँ|pending|backoff|रुककर दोबारा)", RegexOption.IGNORE_CASE).containsMatchIn(answer))
-            out.add("429 पर रुककर दोबारा माँगने का सुधार 21 दिसंबर को लग चुका है, यह बाक़ी काम नहीं")
-        if (Regex("KC[^\\n]{0,80}(कोई रोक|रोक असरदार नहीं|C[1-9])", RegexOption.IGNORE_CASE).containsMatchIn(answer))
-            out.add("KC लाइन C1–C9 नहीं है; C रोकों का असर SH / शैडो जाँच की C लाइनों में है")
-        return out
+    /** 2.67.0 / 2.68.0: claims that resurface a decided item, with the app's own correction. */
+    private val STALE: List<Pair<Regex, String>> = listOf(
+        Regex("(11[:.]15|11[:.]00|noon11)[^\\n]{0,80}(रोक|ब्लॉक|block)[^\\n]{0,60}(चालू|लगा|वापस|फिर|on)|(चालू|लगाएँ|वापस)[^\\n]{0,40}(11[:.]15|noon11)", RegexOption.IGNORE_CASE) to
+            "11:15–12:15 वाली रोक 22 दिसंबर को हटाई गई थी (उसके रोके 87% संकेत सही थे), इसे फिर चालू करने की सलाह पुरानी है",
+        Regex("429[^\\n]{0,80}(लंबित|बाक़ी|बाकी|करना है|जोड़ें|लगाएँ|pending|backoff|रुककर दोबारा)|(लंबित|बाक़ी|बाकी|pending)[^\\n]{0,40}429", RegexOption.IGNORE_CASE) to
+            "429 पर रुककर दोबारा माँगने का सुधार 21 दिसंबर को लग चुका है, यह बाक़ी काम नहीं",
+        Regex("KC[^\\n]{0,80}(कोई रोक|रोक असरदार नहीं|C[1-9])", RegexOption.IGNORE_CASE) to
+            "KC लाइन C1–C9 नहीं है; C रोकों का असर SH / शैडो जाँच की C लाइनों में है")
+
+    fun staleAdvice(answer: String): List<String> = STALE.filter { it.first.containsMatchIn(answer) }.map { it.second }
+
+    /** 2.68.0: true when a remembered note says something already decided (it is not sent to the AI). */
+    fun staleNote(text: String): Boolean = STALE.any { it.first.containsMatchIn(text) }
+
+    /** 2.68.0: the lines of an answer that resurface a decided item are taken out (a list line with them goes whole); returns the answer and what was taken out. */
+    fun dropStale(answer: String): Pair<String, List<String>> {
+        val why = LinkedHashSet<String>()
+        val kept = answer.lines().filter { l -> val hit = STALE.firstOrNull { it.first.containsMatchIn(l) }; if (hit != null) why.add(hit.second); hit == null }
+        return kept.joinToString("\n") to why.toList()
     }
 
     /** A pasted BOT KING report or BK1 lines inside the owner's message. */

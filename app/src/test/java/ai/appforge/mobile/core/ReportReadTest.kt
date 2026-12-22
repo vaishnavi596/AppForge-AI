@@ -90,4 +90,13 @@ class ReportReadTest {
         assertTrue(Bk1.staleAdvice("सिस्टम ठीक है, 429 एक बार आया").isEmpty())
         assertTrue(Bk1.C_LEGEND.contains("KC"))
     }
+
+    @Test fun staleLinesLeaveTheAnswer() {
+        val (t, why) = Bk1.dropStale("सिस्टम ठीक है।\n- 429 पर रुककर दोबारा कोशिश अभी बाक़ी है (मेमोरी से)\nस्टॉप 7% सही है।")
+        assertEquals(1, why.size)
+        assertFalse(t.contains("429"))
+        assertTrue(t.contains("सिस्टम ठीक है") && t.contains("स्टॉप 7%"))
+        assertTrue(Bk1.staleNote("याद: 429 backoff लंबित है"))
+        assertFalse(Bk1.staleNote("याद: Dhan टोकन रोज़ बनता है"))
+    }
 }

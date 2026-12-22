@@ -202,7 +202,7 @@ internal fun AppCore.send() {
     val kd = try { Knowledge.direct(text) } catch (e: Exception) { null }
     if (kd != null) { add(Msg("model", kd.first + "\n" + kd.second, "rules", text)); return }
     // 2. own memory
-    val saved = notebook.find(text)
+    val saved = notebook.find(text)?.takeIf { !Bk1.staleNote(it.q + "\n" + it.a) }   // 2.68.0: a stale remembered answer is not given
     if (saved != null) {
         add(Msg("model", saved.a + "\n\n(याद में सेव सवाल: " + saved.q + ")", "memory", text))
         return
@@ -388,7 +388,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     try { Lists.resolveText(question, savedLists())?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.45.0
     val learnOn = prefs.getBoolean("learn", true)
     if (learnOn) {   // 2.2: what the app learned earlier goes with the question
-        val mem = notebook.relevant(question, 4)
+        val mem = notebook.relevant(question, 8).filter { !Bk1.staleNote(it.q + "\n" + it.a) }.take(4)   // 2.68.0: a remembered note about an already decided item is not sent
         if (mem.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", "आपकी याद (पहले की बातों से सीखा), ज़रूरी लगे तो ही काम में लें:\n" + mem.joinToString("\n") { "• " + it.a.take(220) }))
     }
     try { val kc = Knowledge.contextFor(question); if (kc.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", kc)) } catch (e: Exception) { }   // 2.37.0: the AI is asked last, with the best knowledge entries as context
@@ -626,7 +626,9 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         if (ans.error == null && codeQ && !ans.text.trimStart().startsWith("❓")) {   // 2.47.4: a question back carries no confidence line; 2.47.0: BOT KING answers: the app's own count is matched, commands need evidence, confidence comes from what was really read
             try {
-                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + Bk1.staleAdvice(ans.text) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
+                val (cleanT, dropped) = Bk1.dropStale(ans.text)   // 2.68.0: a stale line is taken out of the answer, not only warned about
+                if (dropped.isNotEmpty()) ans = AiAnswer(cleanT + "\n\n✂ ऐप ने पुरानी सलाह वाली लाइन हटाई: " + dropped.joinToString("; "), ans.sources)
+                val mism = Bk1.check(ans.text, bkRows) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
                 val lock = Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
                 ans = if (lock != null) AiAnswer(lock, emptyList())
