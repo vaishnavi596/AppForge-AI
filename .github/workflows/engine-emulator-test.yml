@@ -37,13 +37,19 @@ jobs:
               -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF > cfg-$ABI.log 2>&1 || { tail -30 cfg-$ABI.log; exit 1; }
             cmake --build b-$ABI --target llama-server -j 4 > build-$ABI.log 2>&1 || { tail -40 build-$ABI.log; exit 1; }
             mkdir -p app/src/main/jniLibs/$ABI && cp "$(find b-$ABI -name llama-server -type f | head -1)" app/src/main/jniLibs/$ABI/libllama_server.so
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" app/src/main/jniLibs/$ABI/libllama_server.so
           done
           ls -la app/src/main/jniLibs/*/
       - name: A tiny chat model for the test (not the real one)
         run: |
-          R=HuggingFaceTB/SmolLM2-135M-Instruct-GGUF
-          F=$(curl -s "https://huggingface.co/api/models/$R" | python3 -c "import json,sys; fs=[s['rfilename'] for s in json.load(sys.stdin)['siblings'] if s['rfilename'].endswith('.gguf')]; print(([f for f in fs if 'q8' in f.lower()] or fs)[0])")
+          set -e
+          pick() { curl -s "https://huggingface.co/api/models/$1" | python3 -c "import json,sys; d=json.load(sys.stdin); fs=[s['rfilename'] for s in d.get('siblings',[]) if s['rfilename'].endswith('.gguf')]; m=[f for f in fs if 'q8' in f.lower()] or [f for f in fs if 'q4' in f.lower()] or fs; print(m[0] if m else '')"; }
+          R=""; F=""
+          for c in $(curl -s "https://huggingface.co/api/models?search=SmolLM2-135M-Instruct&sort=downloads&limit=15" | python3 -c "import json,sys; [print(m['id']) for m in json.load(sys.stdin) if 'gguf' in m['id'].lower()]") Qwen/Qwen3-0.6B-GGUF; do
+            F=$(pick "$c"); if [ -n "$F" ]; then R=$c; break; fi
+          done
           echo "TEST_MODEL $R/$F"; curl -sL -o tiny.gguf "https://huggingface.co/$R/resolve/main/$F"; ls -la tiny.gguf
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
