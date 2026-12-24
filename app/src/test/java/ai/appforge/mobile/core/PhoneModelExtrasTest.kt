@@ -54,14 +54,15 @@ class PhoneModelExtrasTest {
     private fun ask(q: String): AiAnswer {
         val turns = listOf(ChatTurn("user", rule + q))
         if (LocalLlm.on) return LocalLlm.chat(turns, 500)
+        if (LocalLlm.gemOn) return LocalLlm.gem(turns)
         val nv = System.getenv("NVIDIA_API_KEY").orEmpty().trim()
         return AiClient.nvidiaDirect(nv, turns)
     }
 
     @Test fun extras() {
         val nv = System.getenv("NVIDIA_API_KEY").orEmpty().trim()
-        if (System.getenv("PHONE_TRIAL") != "1" || (!LocalLlm.on && nv.isEmpty())) return
-        val who = if (LocalLlm.on) LocalLlm.name else "NVIDIA " + AiClient.nvModel.substringAfter('/')
+        if (System.getenv("PHONE_TRIAL") != "1" || (!LocalLlm.on && !LocalLlm.gemOn && nv.isEmpty())) return
+        val who = if (LocalLlm.on) LocalLlm.name else if (LocalLlm.gemOn) "Gemini" else "NVIDIA " + AiClient.nvModel.substringAfter('/')
         val sb = StringBuilder("## फ़ोन-मॉडल वाले काम ($who)\n")
         var good = 0; var guessBad = 0; var guessN = 0; val hindi = ArrayList<Double>()
         for (x in qs()) {

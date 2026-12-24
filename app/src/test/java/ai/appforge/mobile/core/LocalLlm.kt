@@ -42,6 +42,16 @@ object LocalLlm {
         }
     }
 
+    /** Cloud baseline: Gemini, the app's main AI, with the app's own fallback models. */
+    val gemOn get() = System.getenv("GEMINI_TRIAL") == "1" && System.getenv("GEMINI_API_KEY").orEmpty().isNotBlank()
+    var gemUsed = ""
+    fun gem(msgs: List<ChatTurn>): AiAnswer {
+        val key = System.getenv("GEMINI_API_KEY").orEmpty().trim()
+        var r = AiClient.ask(key, "gemini-3.5-flash", msgs, false); gemUsed = "gemini-3.5-flash"
+        if (r.error != null) for (m in AiClient.gemQuotaFallback("gemini-3.5-flash")) { r = AiClient.ask(key, m, msgs, false); gemUsed = m; if (r.error == null) break }
+        return r
+    }
+
     fun stats(): String {
         fun avg(l: List<Double>) = if (l.isEmpty()) "?" else String.format("%.1f", l.filter { it > 0 }.average())
         return "लिखने की रफ़्तार " + avg(genSpeed) + " टोकन/सेकंड, सवाल पढ़ने की " + avg(readSpeed) + " टोकन/सेकंड, औसत " +

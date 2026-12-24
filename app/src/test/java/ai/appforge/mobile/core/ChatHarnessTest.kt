@@ -76,10 +76,10 @@ class ChatHarnessTest {
         val nv = System.getenv("NVIDIA_API_KEY").orEmpty().trim()
         val gem = System.getenv("GEMINI_API_KEY").orEmpty().trim()
         val wantLive = System.getenv("HARNESS_LIVE") == "1"
-        val local = LocalLlm.on   // trial: a small model on this machine instead of NVIDIA
-        fun askAi(m: List<ChatTurn>): AiAnswer = if (local) LocalLlm.chat(m) else AiClient.nvidiaDirect(nv, m)
+        val local = LocalLlm.on || LocalLlm.gemOn   // trial: a small model on this machine (or Gemini as the cloud baseline) instead of NVIDIA
+        fun askAi(m: List<ChatTurn>): AiAnswer = if (LocalLlm.on) LocalLlm.chat(m) else if (LocalLlm.gemOn) LocalLlm.gem(m) else AiClient.nvidiaDirect(nv, m)
         if (wantLive && (nv.isNotEmpty() || local)) {
-            val pool = Executors.newFixedThreadPool(if (local) 1 else 3)
+            val pool = Executors.newFixedThreadPool(if (LocalLlm.on) 1 else 3)
             val jobs = packets.take(15).map { (r, pk, _) ->
                 pool.submit<String> {
                     val t0 = System.nanoTime()
@@ -170,7 +170,7 @@ class ChatHarnessTest {
         }
         sb.append("\n## असली AI से जवाब\n")
         if (!wantLive) sb.append("इस बार नहीं चलाया (सिर्फ़ जाँच-बेंच वाले workflow में चलता है)\n")
-        else if (local) { sb.append("मॉडल: ").append(LocalLlm.name).append(" • ").append(LocalLlm.stats()).append(" • बिल की फ़ोटो नहीं (यह सिर्फ़ पाठ वाला मॉडल)\n"); sb.append("पूरे और जाँचे हुए: ").append(liveGood).append("/").append(liveDone).append("\n"); live.forEach { sb.append("- ").append(it).append("\n") } }
+        else if (local) { sb.append("मॉडल: ").append(if (LocalLlm.on) LocalLlm.name else "Gemini " + LocalLlm.gemUsed).append(" • ").append(if (LocalLlm.on) LocalLlm.stats() else "क्लाउड").append(" • बिल की फ़ोटो नहीं (यह सिर्फ़ पाठ वाला मॉडल)\n"); sb.append("पूरे और जाँचे हुए: ").append(liveGood).append("/").append(liveDone).append("\n"); live.forEach { sb.append("- ").append(it).append("\n") } }
         else if (nv.isEmpty()) sb.append("NVIDIA चाबी GitHub में नहीं है: AppForge-AI → Settings → Secrets and variables → Actions → New repository secret → NVIDIA_API_KEY\n")
         else { sb.append("पूरे और जाँचे हुए: ").append(liveGood).append("/").append(liveDone).append("\n"); live.forEach { sb.append("- ").append(it).append("\n") } }
         val out = File("build/harness").also { it.mkdirs() }
