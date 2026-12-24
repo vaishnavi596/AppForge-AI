@@ -1,4 +1,4 @@
-name: फ़ोन-AI इंजन: एमुलेटर जाँच (no release)
+name: "फ़ोन-AI इंजन - एमुलेटर जाँच (no release)"
 
 # Checks on an Android emulator that the app may start the llama.cpp engine from its own library folder and get an answer.
 # The emulator is x86_64, so this one test build carries an x86_64 engine beside the arm64 one; speed and the phone's processor
