@@ -97,7 +97,7 @@ internal fun AppCore.notePhoneState() {
 /** Settings → AI: the phone AI part. */
 internal fun AppCore.phoneAiSection() {
     val c = card(GOLD)
-    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Bonsai 4B, 1.2 GB)", 13f, GOLD, true))
+    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Bonsai 4B, 0.9 GB)", 13f, GOLD, true))
     val st = label(phoneAiStatus(), 11f, if (phoneModel() != null && engineFor(phoneModel())) GREEN else MUTED)
     PhoneEngine.statusView = st
     c.addView(st)
@@ -135,7 +135,7 @@ internal fun AppCore.askDownloadPhoneModel() {
     if (PhoneEngine.copying.isNotEmpty()) { toast("मॉडल अभी जुड़ रहा है…"); return }
     val free = try { android.os.StatFs(filesDir.path).availableBytes } catch (e: Exception) { Long.MAX_VALUE }
     val have = File(phoneModelDir(), PhoneAi.DL_FILE + ".part").length()
-    if (free < PhoneAi.DL_SIZE - have + 300L * 1_048_576L) { toast("फ़ोन में जगह कम है: लगभग 1.5 GB ख़ाली चाहिए"); return }
+    if (free < PhoneAi.DL_SIZE - have + 300L * 1_048_576L) { toast("फ़ोन में जगह कम है: लगभग 1.3 GB ख़ाली चाहिए"); return }
     val net = netKind()
     val netLine = when (net) {
         "wifi" -> "अभी फ़ोन Wi-Fi पर है ✓"
@@ -145,7 +145,7 @@ internal fun AppCore.askDownloadPhoneModel() {
     }
     val left = (PhoneAi.DL_SIZE - have) / 1_048_576L
     AlertDialog.Builder(this).setTitle("फ़ोन-AI मॉडल डाउनलोड करें?")
-        .setView(textBox("Ternary Bonsai 4B (PrismML, Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 1.2 GB") + "। पूरा होते ही ऐप फ़ोन पर इसकी रफ़्तार जाँचेगा; धीमा निकला तो इसे बंद रखेगा।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।"))
+        .setView(textBox("Ternary Bonsai 4B (PrismML, Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 0.9 GB") + "। पूरा होते ही ऐप फ़ोन पर इसकी रफ़्तार जाँचेगा; धीमा निकला तो इसे बंद रखेगा।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।"))
         .setNegativeButton("नहीं", null)
         .setPositiveButton("डाउनलोड करें") { _, _ -> if (net == "wifi" || net == "") downloadPhoneModel() else toast("डाउनलोड सिर्फ़ Wi-Fi पर होगा") }
         .show()

@@ -41,18 +41,19 @@ jobs:
             echo "fixed signing key: no (debug key)"
           fi
 
-      - name: llama.cpp server for the phone AI (shell 2.3.0; cached per llama.cpp version)
+      - name: llama.cpp server for the phone AI (shell 2.3.0; cached per engine commit)
         id: llama-cache
         uses: actions/cache@v4
         with:
           path: llama-out
-          key: llama-server-android-arm64-v1.2.0-a
+          key: llama-server-android-arm64-prismml-30256a2-a
 
       - name: Build llama-server for Android arm64 (only when not cached)
         if: steps.llama-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          git clone -q --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp llama-src
+          # PrismML's llama.cpp (MIT, like llama.cpp): it has the fast kernels for Bonsai's PTQ1_0 file; pinned to the commit tested on 24 Dec
+          git clone -q https://github.com/PrismML-Eng/llama.cpp llama-src && git -C llama-src checkout -q 30256a2 && git -C llama-src log -1 --format="LLAMA %h %cd"
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           cmake -S llama-src -B llama-b -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF \

@@ -72,7 +72,7 @@ class PhoneAiTest {
     @Test fun downloadLine() {
         assertTrue(PhoneAi.DL_URL.endsWith(PhoneAi.DL_FILE) && PhoneAi.DL_URL.startsWith("https://huggingface.co/prism-ml/"))
         val l = PhoneAi.progressLine(512L * 1_048_576L, PhoneAi.DL_SIZE, 4.0)
-        assertTrue(l.contains("512 / 1154 MB (44%)") && l.contains("मिनट बाक़ी"))
+        assertTrue(l.contains("512 / 905 MB (56%)") && l.contains("मिनट बाक़ी"))
     }
     @Test fun rangeAndModelCheck() {
         assertEquals(1597913616L, PhoneAi.rangeTotal("bytes */1597913616"))

@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 2.72.0: the phone's own model in GGUF form (suggested: Ternary Bonsai 4B, 1.2 GB, Apache-2.0), run by llama.cpp's server.
+ * 2.72.0: the phone's own model in GGUF form (suggested: Ternary Bonsai 4B, 0.9 GB, Apache-2.0), run by PrismML's llama.cpp server.
  * The shell APK (2.3.0+) carries the server as lib/arm64-v8a/libllama_server.so (Android lets an app run only files from its
  * own library folder). It listens on 127.0.0.1 only, starts when a question needs it and stops after 5 idle minutes,
  * so it does not hold 2 GB of memory or warm the phone when nobody asks. An older APK just reports "नया APK चाहिए".
