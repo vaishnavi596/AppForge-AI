@@ -53,11 +53,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p ~/llm && cd ~/llm
-          gh release view -R ggml-org/llama.cpp --json tagName,assets --jq '.tagName, (.assets[].name | select(test("ubuntu")))'
-          A=$(gh release view -R ggml-org/llama.cpp --json assets --jq '[.assets[].name | select(test("ubuntu") and test("x64") and (test("vulkan|rocm|cuda|sycl|s390|arm")|not))][0]')
+          gh release view -R ggml-org/llama.cpp --json tagName,assets --jq '.tagName, (.assets[].name)' | head -40
+          A=$(gh release view -R ggml-org/llama.cpp --json assets --jq '[.assets[].name | select(test("ubuntu|linux") and test("x64|x86_64|amd64") and (test("vulkan|rocm|cuda|sycl|s390|arm|aarch|openvino|opencl")|not))][0] // ""')
           echo "ASSET $A"
-          gh release download -R ggml-org/llama.cpp --pattern "$A" -O llama.pkg
-          mkdir llama; case "$A" in *.zip) unzip -q llama.pkg -d llama ;; *) tar -xzf llama.pkg -C llama ;; esac
+          mkdir llama
+          if [ -n "$A" ]; then
+            gh release download -R ggml-org/llama.cpp --pattern "$A" -O llama.pkg
+            case "$A" in *.zip) unzip -q llama.pkg -d llama ;; *) tar -xzf llama.pkg -C llama ;; esac
+          fi
+          if [ -z "$(find llama -name llama-server -type f)" ]; then
+            echo "no ready binary: building llama-server from source"
+            git clone -q --depth 1 https://github.com/ggml-org/llama.cpp src
+            cmake -S src -B src/build -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF -DGGML_NATIVE=ON > /dev/null
+            cmake --build src/build --target llama-server -j 4 > build.log 2>&1 || { tail -30 build.log; exit 1; }
+            cp -r src/build/bin llama/
+          fi
           SRV=$(find llama -name llama-server -type f | head -1); chmod +x "$SRV"; echo "SRV=$PWD/$SRV" >> "$GITHUB_ENV"
           F=$(curl -s "https://huggingface.co/api/models/${{ matrix.repo }}" | python3 -c "import json,sys; fs=[s['rfilename'] for s in json.load(sys.stdin)['siblings'] if s['rfilename'].endswith('.gguf')]; m=[f for f in fs if '${{ matrix.pat }}'.lower() in f.lower()] or [f for f in fs if 'q4' in f.lower()] or fs; print(m[0])")
           echo "MODEL_FILE $F"
