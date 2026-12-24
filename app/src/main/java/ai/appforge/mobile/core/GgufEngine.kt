@@ -51,7 +51,7 @@ internal object GgufEngine {
             if (health()) break
             Thread.sleep(500)
         }
-        if (!health()) { stop(); throw RuntimeException("मॉडल 120 सेकंड में नहीं खुला") }
+        if (!health()) { stop(); throw RuntimeException("मॉडल 120 सेकंड में नहीं खुला: " + try { log.readLines().takeLast(4).joinToString(" | ").take(300) } catch (e: Exception) { "" }) }
         if (watcher?.isAlive != true) watcher = Thread {
             while (true) {
                 try { Thread.sleep(30_000L) } catch (e: InterruptedException) { return@Thread }
