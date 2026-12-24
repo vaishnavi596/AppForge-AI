@@ -39,7 +39,6 @@ jobs:
           path: out/
 
   arm-speed:
-    if: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -47,16 +46,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG=$(gh release view -R ggml-org/llama.cpp --json tagName --jq .tagName); echo "LLAMA_TAG $TAG"
-          git clone -q --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp src
+          # round 2: PrismML's own llama.cpp (its page says every Bonsai file runs there, with its own kernels)
+          git clone -q --depth 1 https://github.com/PrismML-Eng/llama.cpp src && (cd src && git log -1 --format="PRISM_COMMIT %h %cd")
           cmake -S src -B b -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF -DGGML_NATIVE=ON > /dev/null
           cmake --build b --target llama-bench -j 4 > build.log 2>&1 || { tail -40 build.log; exit 1; }
-          lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-200
-          curl -sL -o bonsai.gguf "https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf/resolve/main/Ternary-Bonsai-2-4B-Q2_0.gguf"
-          curl -sL -o qwen.gguf "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
-          for m in bonsai qwen; do for t in 4 2; do echo "== $m threads $t"; ./b/bin/llama-bench -m $m.gguf -p 512 -n 128 -t $t -r 2 2>&1 | grep -E "pp512|tg128" ; done; done
+          lscpu | grep -E "Model name" | cut -c1-120
+          for f in Q2_0 PQ2_0 PTQ1_0; do
+            curl -sL -o b-$f.gguf "https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf/resolve/main/Ternary-Bonsai-2-4B-$f.gguf"
+            echo "== bonsai $f threads 4 ($(( $(stat -c %s b-$f.gguf) / 1048576 )) MB)"; ./b/bin/llama-bench -m b-$f.gguf -p 512 -n 128 -t 4 -r 2 2>&1 | grep -E "pp512|tg128|error" ; rm -f b-$f.gguf
+          done
 
   nvidia-probe:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
