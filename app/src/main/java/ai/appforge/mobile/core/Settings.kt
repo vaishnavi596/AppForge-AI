@@ -102,6 +102,16 @@ private fun AppCore.keyDialog(k: String, name: String, hint: String) {
                 secrets.put(k, v)
                 if (k == "claude") AiClient.claudeModelId = ""
                 if (k == "nvidia") Thread { try { AiClient.nvidiaCheckAvailable(v) } catch (e: Exception) { } }.start()
+                if (k == "github") Thread {   // 2.72.0: after a reinstall the GitHub key brings back memory, chat, lists and settings at once
+                    val m = try { MemorySync.restore(v, notebook) } catch (e: Exception) { "" }
+                    val s = try { MemorySync.settingsRestore(v, prefs) } catch (e: Exception) { "" }
+                    val ch = try { if (chat.isEmpty()) MemorySync.chatRestore(v) else "" } catch (e: Exception) { "" }
+                    runOnUiThread {
+                        if (ch.length > 2) try { prefs.edit().putString("chat_v2", ch).apply(); loadChat() } catch (e: Exception) { }
+                        val l = listOf(m, s).filter { it.isNotBlank() }.joinToString(" • ")
+                        if (l.isNotBlank()) toast(l)
+                    }
+                }.start()
                 toast("$name चाबी ताले में सेव")
             }
             renderSettings("keys")

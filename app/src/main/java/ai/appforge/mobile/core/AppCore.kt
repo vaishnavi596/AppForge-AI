@@ -146,6 +146,11 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
             } catch (e: Throwable) { }
         }.start()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
+            try {   // 2.72.0: saved lists and settings: back after a reinstall, and backed up every 6 hours
+                val tk = secrets.get("github") ?: ""
+                MemorySync.settingsRestore(tk, prefs)
+                if (System.currentTimeMillis() - prefs.getLong("set_bk_at", 0L) > 6L * 3600_000L) MemorySync.settingsBackup(tk, prefs)
+            } catch (e: Exception) { }
             try {   // 2.20.0: empty chat after a reinstall -> bring the backed-up conversation back
                 if (chat.isEmpty()) { val js = MemorySync.chatRestore(secrets.get("github") ?: ""); if (js.length > 2) runOnUiThread { try { prefs.edit().putString("chat_v2", js).apply(); loadChat(); renderHome() } catch (e: Exception) { } } }
             } catch (e: Exception) { }
