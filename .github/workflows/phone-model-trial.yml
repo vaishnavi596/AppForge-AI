@@ -19,19 +19,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:   # round 2: softer rule, all three small models; the full bench only for the new one
-          - name: qwen3-4b
-            repo: Qwen/Qwen3-4B-GGUF
-            pat: Q4_K_M
-            tests: "--tests ai.appforge.mobile.core.PhoneModelExtrasTest"
-          - name: gemma-4-e4b
-            repo: google/gemma-4-E4B-it-qat-q4_0-gguf
-            pat: q4_0
-            tests: "--tests ai.appforge.mobile.core.PhoneModelExtrasTest"
+        include:   # round 3: Ternary Bonsai 4B with the file that runs on upstream llama.cpp; Gemini again with the softer rule
           - name: bonsai-4b
-            repo: SEARCH:Bonsai
-            pat: ""
+            repo: prism-ml/Ternary-Bonsai-2-4B-gguf
+            pat: "-Q2_0.gguf"
             tests: "--tests ai.appforge.mobile.core.ChatHarnessTest --tests ai.appforge.mobile.core.PhoneModelExtrasTest"
+          - name: cloud-gemini
+            repo: ""
+            pat: ""
+            tests: "--tests ai.appforge.mobile.core.PhoneModelExtrasTest"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
