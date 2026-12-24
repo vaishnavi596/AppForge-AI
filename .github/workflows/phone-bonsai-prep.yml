@@ -1,0 +1,93 @@
+name: Bonsai APK तैयारी (trial, no release)
+
+# Preparation only, on a trial branch: build llama.cpp's server for Android arm64 (size check),
+# measure Bonsai 4B speed on an ARM computer (closer to a phone than x86, still not the phone),
+# and find which NVIDIA models answer on the owner's key. No APK, no OTA.
+on:
+  push:
+    branches: ["trial/phone-bonsai-prep"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Build llama-server for Android arm64
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release view -R ggml-org/llama.cpp --json tagName --jq .tagName); echo "LLAMA_TAG $TAG"
+          git clone -q --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp src
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"; echo "NDK $NDK"
+          cmake -S src -B b -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF \
+            -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16+i8mm -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF > cfg.log 2>&1 || { tail -40 cfg.log; exit 1; }
+          cmake --build b --target llama-server -j 4 > build.log 2>&1 || { tail -60 build.log; exit 1; }
+          BIN=$(find b -name llama-server -type f | head -1)
+          $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip "$BIN"
+          file "$BIN"; echo "ANDROID_SERVER_MB $(( $(stat -c %s "$BIN") / 1048576 ))"
+          $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -d "$BIN" | grep NEEDED || true
+          mkdir out && cp "$BIN" out/libllama_server.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-llama-server
+          path: out/
+
+  arm-speed:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Build llama.cpp for ARM Linux and measure Bonsai 4B
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release view -R ggml-org/llama.cpp --json tagName --jq .tagName); echo "LLAMA_TAG $TAG"
+          git clone -q --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp src
+          cmake -S src -B b -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF -DGGML_NATIVE=ON > /dev/null
+          cmake --build b --target llama-bench -j 4 > build.log 2>&1 || { tail -40 build.log; exit 1; }
+          lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-200
+          curl -sL -o bonsai.gguf "https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf/resolve/main/Ternary-Bonsai-2-4B-Q2_0.gguf"
+          curl -sL -o qwen.gguf "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
+          for m in bonsai qwen; do for t in 4 2; do echo "== $m threads $t"; ./b/bin/llama-bench -m $m.gguf -p 512 -n 128 -t $t -r 2 2>&1 | grep -E "pp512|tg128" ; done; done
+
+  nvidia-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Which NVIDIA models answer on the owner's key
+        env:
+          K: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          K = os.environ["K"].strip()
+          def req(url, body=None):
+              r = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers={"Authorization": "Bearer " + K, "Content-Type": "application/json"})
+              t = time.time()
+              try:
+                  with urllib.request.urlopen(r, timeout=90) as f: return f.status, f.read().decode()[:400], time.time() - t
+              except urllib.error.HTTPError as e: return e.code, e.read().decode()[:200], time.time() - t
+              except Exception as e: return 0, str(e)[:120], time.time() - t
+          s, txt, _ = req("https://integrate.api.nvidia.com/v1/models")
+          ids = []
+          if s == 200:
+              ids = [m["id"] for m in json.loads(urllib.request.urlopen(urllib.request.Request("https://integrate.api.nvidia.com/v1/models", headers={"Authorization": "Bearer " + K})).read())["data"]]
+          print("MODELS", len(ids))
+          pick = [i for i in ids if any(w in i for w in ["nemotron", "qwen3", "deepseek", "llama-4", "gpt-oss", "kimi", "mistral-large", "glm"])]
+          for i in sorted(pick): print("  ", i)
+          cands = ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b"] + [i for i in sorted(pick) if "embed" not in i and "reward" not in i and "guard" not in i and "vl" not in i.split("/")[-1][:3]][:25]
+          seen = set()
+          for m in cands:
+              if m in seen: continue
+              seen.add(m)
+              s, txt, dt = req("https://integrate.api.nvidia.com/v1/chat/completions", {"model": m, "messages": [{"role": "user", "content": "250 का 18% कितना है? एक लाइन में हिंदी में।"}], "max_tokens": 120, "temperature": 0.2})
+              ans = ""
+              if s == 200:
+                  try: ans = (json.loads(txt + "" if txt.endswith("}") else txt).get("choices") or [{}])[0].get("message", {}).get("content", "")
+                  except Exception: ans = txt[-120:]
+              print(f"PROBE {s} {dt:5.1f}s {m} :: {(ans or txt).replace(chr(10),' ')[:110]}")
+          PY
