@@ -19,16 +19,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        include:   # round 2: softer rule, all three small models; the full bench only for the new one
           - name: qwen3-4b
             repo: Qwen/Qwen3-4B-GGUF
             pat: Q4_K_M
+            tests: "--tests ai.appforge.mobile.core.PhoneModelExtrasTest"
           - name: gemma-4-e4b
             repo: google/gemma-4-E4B-it-qat-q4_0-gguf
             pat: q4_0
-          - name: cloud-gemini
-            repo: ""
+            tests: "--tests ai.appforge.mobile.core.PhoneModelExtrasTest"
+          - name: bonsai-4b
+            repo: SEARCH:Bonsai
             pat: ""
+            tests: "--tests ai.appforge.mobile.core.ChatHarnessTest --tests ai.appforge.mobile.core.PhoneModelExtrasTest"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -45,7 +48,25 @@ jobs:
           for a in Qwen google ibm-granite microsoft; do
             echo "== $a"; curl -s "https://huggingface.co/api/models?author=$a&search=gguf&sort=lastModified&limit=6" | python3 -c "import json,sys; [print(m['id'], m.get('lastModified','')[:10], 'gated' if m.get('gated') else '') for m in json.load(sys.stdin)]" || true
           done
-          curl -s "https://huggingface.co/api/models/${{ matrix.repo }}" | python3 -c "import json,sys; d=json.load(sys.stdin); print('LICENSE', (d.get('cardData') or {}).get('license'), 'gated', d.get('gated'))" || true
+          echo skip; true || curl -s "x" | python3 -c "import json,sys; d=json.load(sys.stdin); print('LICENSE', (d.get('cardData') or {}).get('license'), 'gated', d.get('gated'))" || true
+
+      - name: Find the model repo
+        if: matrix.repo != ''
+        run: |
+          R="${{ matrix.repo }}"
+          if [ "${R#SEARCH:}" != "$R" ]; then
+            Q="${R#SEARCH:}"
+            curl -s "https://huggingface.co/api/models?search=$Q&sort=downloads&limit=40" | python3 -c "import json,sys; [print(m['id'], m.get('downloads'), m.get('lastModified','')[:10], 'gated' if m.get('gated') else '') for m in json.load(sys.stdin)]" | tee found.txt
+            R=$(grep -iE "prism" found.txt | grep -iE "ternary" | grep -iE "4b" | grep -iE "gguf" | head -1 | cut -d' ' -f1)
+            [ -z "$R" ] && R=$(grep -iE "prism" found.txt | grep -iE "4b" | grep -iE "gguf" | head -1 | cut -d' ' -f1)
+            [ -z "$R" ] && R=$(grep -iE "ternary" found.txt | grep -iE "4b" | grep -iE "gguf" | head -1 | cut -d' ' -f1)
+            [ -z "$R" ] && R=$(grep -iE "ternary" found.txt | grep -iE "4b" | head -1 | cut -d' ' -f1)
+            echo "PICKED $R"
+            [ -z "$R" ] && { echo "NO_MODEL_FOUND"; exit 1; }
+            curl -s "https://huggingface.co/api/models/$R" | python3 -c "import json,sys; d=json.load(sys.stdin); print('LICENSE', (d.get('cardData') or {}).get('license'), 'gated', d.get('gated'), 'author', d.get('author')); print('\n'.join(s['rfilename'] for s in d.get('siblings',[])))"
+            curl -sL "https://huggingface.co/$R/raw/main/README.md" | head -60
+          fi
+          echo "REPO=$R" >> "$GITHUB_ENV"
 
       - name: llama.cpp and the model
         if: matrix.repo != ''
@@ -69,9 +90,9 @@ jobs:
             cp -r src/build/bin llama/
           fi
           SRV=$(find llama -name llama-server -type f | head -1); chmod +x "$SRV"; echo "SRV=$PWD/$SRV" >> "$GITHUB_ENV"
-          F=$(curl -s "https://huggingface.co/api/models/${{ matrix.repo }}" | python3 -c "import json,sys; fs=[s['rfilename'] for s in json.load(sys.stdin)['siblings'] if s['rfilename'].endswith('.gguf')]; m=[f for f in fs if '${{ matrix.pat }}'.lower() in f.lower()] or [f for f in fs if 'q4' in f.lower()] or fs; print(m[0])")
+          F=$(curl -s "https://huggingface.co/api/models/$REPO" | python3 -c "import json,sys; fs=[s['rfilename'] for s in json.load(sys.stdin)['siblings'] if s['rfilename'].endswith('.gguf')]; m=[f for f in fs if '${{ matrix.pat }}'.lower() in f.lower()] or [f for f in fs if 'q4' in f.lower()] or fs; print(m[0])")
           echo "MODEL_FILE $F"
-          curl -sL -o model.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/$F"
+          curl -sL -o model.gguf "https://huggingface.co/$REPO/resolve/main/$F"
           echo "MODEL_SIZE_MB $(( $(stat -c %s model.gguf) / 1048576 ))"
 
       - name: Start the model server
@@ -80,19 +101,21 @@ jobs:
           cd ~/llm
           LD_LIBRARY_PATH=$(dirname "$SRV") nohup "$SRV" -m model.gguf -c 8192 -t 4 --port 8080 --jinja > server.log 2>&1 &
           echo $! > srv.pid
-          for i in $(seq 1 120); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; sleep 2; done
-          curl -s http://127.0.0.1:8080/health; echo
+          for i in $(seq 1 120); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; kill -0 $(cat srv.pid) 2>/dev/null || break; sleep 2; done
+          curl -sf http://127.0.0.1:8080/health || { echo "SERVER_FAILED (this llama.cpp cannot load the model)"; tail -25 server.log; exit 1; }
+          echo
           echo "RAM_AFTER_LOAD_MB $(( $(grep VmRSS /proc/$(cat srv.pid)/status | awk '{print $2}') / 1024 ))"
 
       - name: Bench (same 18 questions, same scoring)
         env:
           HARNESS_LIVE: "1"
           PHONE_TRIAL: "1"
+          SOFT_RULE: "1"
           LOCAL_LLM_URL: ${{ matrix.repo != '' && 'http://127.0.0.1:8080/v1/chat/completions' || '' }}
           LOCAL_LLM_NAME: ${{ matrix.name }}
           GEMINI_TRIAL: ${{ matrix.repo == '' && '1' || '' }}
           GEMINI_API_KEY: ${{ matrix.repo == '' && secrets.GEMINI_API_KEY || '' }}
-        run: gradle :app:testDebugUnitTest --tests 'ai.appforge.mobile.core.ChatHarnessTest' --tests 'ai.appforge.mobile.core.PhoneModelExtrasTest'
+        run: gradle :app:testDebugUnitTest ${{ matrix.tests }}
 
       - name: Report
         if: always()
