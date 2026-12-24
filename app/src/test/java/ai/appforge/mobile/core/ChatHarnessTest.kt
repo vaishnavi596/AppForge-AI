@@ -76,16 +76,18 @@ class ChatHarnessTest {
         val nv = System.getenv("NVIDIA_API_KEY").orEmpty().trim()
         val gem = System.getenv("GEMINI_API_KEY").orEmpty().trim()
         val wantLive = System.getenv("HARNESS_LIVE") == "1"
-        if (wantLive && nv.isNotEmpty()) {
-            val pool = Executors.newFixedThreadPool(3)
+        val local = LocalLlm.on   // trial: a small model on this machine instead of NVIDIA
+        fun askAi(m: List<ChatTurn>): AiAnswer = if (local) LocalLlm.chat(m) else AiClient.nvidiaDirect(nv, m)
+        if (wantLive && (nv.isNotEmpty() || local)) {
+            val pool = Executors.newFixedThreadPool(if (local) 1 else 3)
             val jobs = packets.take(15).map { (r, pk, _) ->
                 pool.submit<String> {
                     val t0 = System.nanoTime()
-                    var a = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                    var a = try { askAi(listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
                     val reqs = if (a.error == null) Toolbox.requests(a.text) else emptyList()
                     if (reqs.isNotEmpty()) {   // 2.46.0: like the app, run the tool round (here the tools find nothing) and score the answer after it
                         val res = reqs.joinToString("\n\n") { "[टूल " + it.first + "]\nइस जाँच में इससे जुड़ा कुछ नहीं मिला।" }
-                        val a2 = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk), ChatTurn("model", a.text), ChatTurn("user", "ऐप ने आपके माँगे टूल चलाए। नतीजे:\n" + res + "\n\nअब इन्हीं नतीजों से मालिक के सवाल का पूरा जवाब दें। TOOL: दोबारा न लिखें।"))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                        val a2 = try { askAi(listOf(ChatTurn("user", pk), ChatTurn("model", a.text), ChatTurn("user", "ऐप ने आपके माँगे टूल चलाए। नतीजे:\n" + res + "\n\nअब इन्हीं नतीजों से मालिक के सवाल का पूरा जवाब दें। TOOL: दोबारा न लिखें।"))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
                         if (a2.error == null && a2.text.isNotBlank()) a = a2
                     }
                     val sec = (System.nanoTime() - t0) / 1_000_000_000
@@ -106,7 +108,7 @@ class ChatHarnessTest {
                         "\n   ↳ " + a.text.replace("\n", " ").take(160)
                 }
             }
-            jobs.forEach { live.add(try { it.get(240, TimeUnit.SECONDS) } catch (e: Exception) { "✗ समय पूरा (240s)" }) }
+            jobs.forEach { live.add(try { it.get(if (local) 1500L else 240L, TimeUnit.SECONDS) } catch (e: Exception) { "✗ समय पूरा" }) }
             pool.shutdownNow()
             // 2.45.0: does the AI ask for the right tool when it cannot know the answer itself?
             for ((q, want) in listOf("पिछली बार आपने जो सुधारों की सूची दी थी, उसका तीसरा सुधार क्या था?" to "list",
@@ -114,7 +116,7 @@ class ChatHarnessTest {
                 val okNames = if (want == "list") setOf("list", "memory") else setOf(want)   // 2.46.0: memory also gives the saved lists
                 val pk = Brain.packet(Brain.plan(q, emptyList()), emptyList(), "")
                 val t1 = System.nanoTime()
-                val a = try { AiClient.nvidiaDirect(nv, listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+                val a = try { askAi(listOf(ChatTurn("user", pk))) } catch (e: Throwable) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
                 val got = Toolbox.requests(a.text).map { it.first }
                 val ok = a.error == null && got.any { it in okNames }
                 liveDone++; if (ok) liveGood++
@@ -122,6 +124,7 @@ class ChatHarnessTest {
                     ", " + (System.nanoTime() - t1) / 1_000_000_000 + "s" + (if (a.error != null) ", ग़लती: " + a.error else "") + "\n   ↳ " + a.text.replace("\n", " ").take(160))
             }
             // a bill photo read by the AI
+            if (!local) {
             val b64 = javaClass.classLoader!!.getResource("harness/receipt.jpg.b64")!!.readText().trim()
             val prompt = "इस बिल में दुकान का नाम और कुल रकम (TOTAL) क्या है? छोटा जवाब।"
             val t0 = System.nanoTime()
@@ -138,6 +141,7 @@ class ChatHarnessTest {
             val read = text.contains("11700") || text.contains("11,700")
             live.add((if (read) "✓ " else "✗ ") + "बिल की फ़ोटो पढ़ना (" + who + ", " + sec + "s): " + text.replace("\n", " ").take(400))
             liveDone++; if (read) liveGood++
+            }
         }
 
         // the report
@@ -166,6 +170,7 @@ class ChatHarnessTest {
         }
         sb.append("\n## असली AI से जवाब\n")
         if (!wantLive) sb.append("इस बार नहीं चलाया (सिर्फ़ जाँच-बेंच वाले workflow में चलता है)\n")
+        else if (local) { sb.append("मॉडल: ").append(LocalLlm.name).append(" • ").append(LocalLlm.stats()).append(" • बिल की फ़ोटो नहीं (यह सिर्फ़ पाठ वाला मॉडल)\n"); sb.append("पूरे और जाँचे हुए: ").append(liveGood).append("/").append(liveDone).append("\n"); live.forEach { sb.append("- ").append(it).append("\n") } }
         else if (nv.isEmpty()) sb.append("NVIDIA चाबी GitHub में नहीं है: AppForge-AI → Settings → Secrets and variables → Actions → New repository secret → NVIDIA_API_KEY\n")
         else { sb.append("पूरे और जाँचे हुए: ").append(liveGood).append("/").append(liveDone).append("\n"); live.forEach { sb.append("- ").append(it).append("\n") } }
         val out = File("build/harness").also { it.mkdirs() }
