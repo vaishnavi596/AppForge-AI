@@ -27,12 +27,14 @@ internal object PhoneEngine {
     fun ask(ctx: android.content.Context, path: String, prompt: String): String =
         Class.forName(CLS).getMethod("ask", android.content.Context::class.java, String::class.java, String::class.java).invoke(null, ctx, path, prompt) as String
 
-    fun close() { try { Class.forName(CLS).getMethod("close").invoke(null) } catch (t: Throwable) { } }
+    fun close() { try { Class.forName(CLS).getMethod("close").invoke(null) } catch (t: Throwable) { }; GgufEngine.stop() }
 }
 
 internal fun AppCore.phoneModelDir(): File = File(filesDir, "phone_ai").apply { mkdirs() }
 internal fun AppCore.phoneModel(): File? = phoneModelDir().listFiles()?.firstOrNull { it.isFile && !it.name.endsWith(".part") && it.length() > 1_000_000L }
-internal fun AppCore.phoneAiReady(): Boolean = prefs.getBoolean("local_ai", true) && phoneModel() != null && PhoneEngine.has()
+/** 2.72.0: a .gguf model runs on llama.cpp's server from the APK (2.3.0+), a .task/.bin one on MediaPipe (2.2.0+). */
+internal fun AppCore.engineFor(f: File?): Boolean = if (GgufEngine.isGguf(f)) GgufEngine.has(this) else PhoneEngine.has()
+internal fun AppCore.phoneAiReady(): Boolean = prefs.getBoolean("local_ai", true) && phoneModel().let { it != null && engineFor(it) }
 
 /** Ask the phone's model; null when busy, too slow, or it failed. Runs on the calling (background) thread. */
 internal fun AppCore.phoneAsk(prompt: String, timeoutMs: Long): String? {
@@ -41,7 +43,11 @@ internal fun AppCore.phoneAsk(prompt: String, timeoutMs: Long): String? {
     PhoneEngine.busy = true
     var out: String? = null
     val t = Thread {
-        try { out = PhoneAi.clean(PhoneEngine.ask(this, f.absolutePath, PhoneAi.wrap(prompt, f.name))); PhoneEngine.lastError = "" }
+        try {
+            out = if (GgufEngine.isGguf(f)) PhoneAi.clean(GgufEngine.ask(this, f.absolutePath, prompt))
+                  else PhoneAi.clean(PhoneEngine.ask(this, f.absolutePath, PhoneAi.wrap(prompt, f.name)))
+            PhoneEngine.lastError = ""
+        }
         catch (e: Throwable) {
             val c = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
             PhoneEngine.lastError = c.javaClass.simpleName + ": " + (c.message ?: "").take(120)
@@ -66,15 +72,17 @@ internal fun AppCore.phoneAnswer(question: String): String? = if (!phoneAiReady(
 
 internal fun AppCore.phoneAiStatus(): String {
     val f = phoneModel()
-    return (if (PhoneEngine.has()) "इंजन: है ✓" else "इंजन: नहीं — नया APK (2.2.0) चाहिए") + " • " +
+    return (if (engineFor(f ?: File(PhoneAi.DL_FILE))) "इंजन: है ✓" else "इंजन: नहीं — नया APK (2.3.0) चाहिए") + " • " +
         (if (f == null) "मॉडल: नहीं चुना" else "मॉडल: " + f.name + " (" + (f.length() / 1_048_576L) + " MB)") +
         (if (PhoneEngine.copying.isNotEmpty()) " • " + PhoneEngine.copying else "") +
+        (if (GgufEngine.lastSpeed > 0) "\nआख़िरी रफ़्तार: " + String.format(java.util.Locale.US, "%.1f", GgufEngine.lastSpeed) + " टुकड़े/सेकंड लिखना, " + String.format(java.util.Locale.US, "%.0f", GgufEngine.lastRead) + " पढ़ना" else "") +
+        (if (prefs.getString("phone_ai_check", "").orEmpty().isNotEmpty()) "\nजाँच: " + prefs.getString("phone_ai_check", "") else "") +
         (if (PhoneEngine.lastError.isNotEmpty()) "\nआख़िरी ग़लती: " + PhoneEngine.lastError else "")
 }
 
 /** 2.46.2: one line on the phone AI's real state, for the "what can you do" list and the AI's own prompt. */
 internal fun AppCore.phoneAiLine(): String = when {
-    !PhoneEngine.has() -> "इंजन नहीं है — नया APK (2.2.0) चाहिए"
+    !engineFor(phoneModel() ?: File(PhoneAi.DL_FILE)) -> "इंजन नहीं है — नया APK (2.3.0) चाहिए"
     PhoneEngine.downloading -> "मॉडल अभी डाउनलोड हो रहा, जुड़ा नहीं"
     phoneModel() == null -> "मॉडल अभी नहीं जुड़ा (सेटिंग → AI → ⬇ मॉडल डाउनलोड करें)"
     !prefs.getBoolean("local_ai", true) -> "मॉडल जुड़ा है, पर सेटिंग में बंद है"
@@ -89,8 +97,8 @@ internal fun AppCore.notePhoneState() {
 /** Settings → AI: the phone AI part. */
 internal fun AppCore.phoneAiSection() {
     val c = card(GOLD)
-    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Qwen2.5 1.5B)", 13f, GOLD, true))
-    val st = label(phoneAiStatus(), 11f, if (phoneModel() != null && PhoneEngine.has()) GREEN else MUTED)
+    c.addView(label("📱 फ़ोन का AI (बिना नेट, सुझाया: Bonsai 4B, 1.2 GB)", 13f, GOLD, true))
+    val st = label(phoneAiStatus(), 11f, if (phoneModel() != null && engineFor(phoneModel())) GREEN else MUTED)
     PhoneEngine.statusView = st
     c.addView(st)
     c.addView(check("local_ai", "सवाल पहले फ़ोन पर समझे (सही टूल/स्रोत चुने); नेट न हो तो छोटा जवाब दे", true).apply { textSize = 13f })
@@ -99,8 +107,8 @@ internal fun AppCore.phoneAiSection() {
     val dl = action(if (PhoneEngine.downloading) "डाउनलोड रोकें" else if (phoneModel() == null) "⬇ मॉडल डाउनलोड करें" else "⬇ मॉडल फिर डाउनलोड", true) { }
     dl.setOnClickListener { if (PhoneEngine.downloading) { PhoneEngine.stopDownload = true; toast("डाउनलोड रोक रहा…") } else askDownloadPhoneModel() }
     content.addView(row(dl, action("मॉडल फ़ाइल चुनें") { pickPhoneModel() }))
-    content.addView(row(action("मॉडल पेज") { openPage("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct") },
-        action("छोटा मॉडल") { openPage("https://huggingface.co/litert-community/Gemma3-1B-IT") }))
+    content.addView(row(action("मॉडल पेज") { openPage("https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf") },
+        action("पुराना छोटा मॉडल") { openPage("https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct") }))
     content.addView(row(action("हटाएँ") {
             if (phoneModel() == null) { toast("कोई मॉडल नहीं है"); return@action }
             AlertDialog.Builder(this).setTitle("फ़ोन का मॉडल हटाएँ?").setNegativeButton("नहीं", null).setPositiveButton("हटाएँ") { _, _ ->
@@ -123,23 +131,23 @@ internal fun AppCore.netKind(): String = try {
 
 /** 2.46.2: one button: a Wi-Fi warning first, then the download. */
 internal fun AppCore.askDownloadPhoneModel() {
-    if (!PhoneEngine.has()) { toast("इंजन नहीं है — पहले नया APK (2.2.0) चाहिए"); return }
+    if (!GgufEngine.has(this)) { toast("इंजन नहीं है — पहले नया APK (2.3.0) चाहिए"); return }
     if (PhoneEngine.copying.isNotEmpty()) { toast("मॉडल अभी जुड़ रहा है…"); return }
     val free = try { android.os.StatFs(filesDir.path).availableBytes } catch (e: Exception) { Long.MAX_VALUE }
     val have = File(phoneModelDir(), PhoneAi.DL_FILE + ".part").length()
-    if (free < PhoneAi.DL_SIZE - have + 300L * 1_048_576L) { toast("फ़ोन में जगह कम है: लगभग 2 GB ख़ाली चाहिए"); return }
+    if (free < PhoneAi.DL_SIZE - have + 300L * 1_048_576L) { toast("फ़ोन में जगह कम है: लगभग 1.5 GB ख़ाली चाहिए"); return }
     val net = netKind()
     val netLine = when (net) {
         "wifi" -> "अभी फ़ोन Wi-Fi पर है ✓"
-        "mobile" -> "⚠ अभी फ़ोन मोबाइल डेटा पर है। इससे लगभग 1.6 GB डेटा ख़र्च होगा। Wi-Fi पर करना बेहतर है।"
+        "mobile" -> "⚠ अभी फ़ोन मोबाइल डेटा पर है। डाउनलोड सिर्फ़ Wi-Fi पर होगा: Wi-Fi जोड़कर फिर दबाएँ।"
         "none" -> "⚠ अभी नेट नहीं जुड़ा।"
         else -> "नेट किस तरह का है, पता नहीं चला। Wi-Fi पर ही करें।"
     }
     val left = (PhoneAi.DL_SIZE - have) / 1_048_576L
     AlertDialog.Builder(this).setTitle("फ़ोन-AI मॉडल डाउनलोड करें?")
-        .setView(textBox("Qwen2.5 1.5B (Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 1.6 GB") + "।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।"))
+        .setView(textBox("Ternary Bonsai 4B (PrismML, Apache-2.0 लाइसेंस), " + (if (have > 0) "बचा हिस्सा लगभग $left MB" else "लगभग 1.2 GB") + "। पूरा होते ही ऐप फ़ोन पर इसकी रफ़्तार जाँचेगा; धीमा निकला तो इसे बंद रखेगा।\n\n" + netLine + "\n\nपूरा होने तक ऐप खुला रखें। बीच में रुके तो फिर दबाएँ, वहीं से आगे चलेगा।"))
         .setNegativeButton("नहीं", null)
-        .setPositiveButton(if (net == "mobile") "फिर भी डाउनलोड" else "डाउनलोड करें") { _, _ -> if (net != "none") downloadPhoneModel() else toast("पहले नेट जोड़ें") }
+        .setPositiveButton("डाउनलोड करें") { _, _ -> if (net == "wifi" || net == "") downloadPhoneModel() else toast("डाउनलोड सिर्फ़ Wi-Fi पर होगा") }
         .show()
 }
 
@@ -207,7 +215,10 @@ internal fun AppCore.downloadPhoneModel() {
             PhoneEngine.close()
             dir.listFiles()?.filter { it != part }?.forEach { it.delete() }
             if (!part.renameTo(File(dir, PhoneAi.DL_FILE))) throw RuntimeException("फ़ाइल का नाम नहीं बदला")
-            msg = "मॉडल डाउनलोड होकर जुड़ गया ✓ अब सेटिंग → सेहत → 📱 फ़ोन-AI जाँच चलाएँ"
+            PhoneEngine.copying = "मॉडल जुड़ा ✓ अब फ़ोन पर इसकी रफ़्तार जाँच रहा (10 सवाल)…"
+            runOnUiThread { PhoneEngine.statusView?.text = phoneAiStatus() + "\n" + PhoneEngine.copying }
+            val chk = try { phoneCheck { } } catch (e: Exception) { prefs.edit().putBoolean("local_ai", false).apply(); "जाँच नहीं चली: " + (e.message ?: "") }   // 2.72.0
+            msg = "मॉडल डाउनलोड होकर जुड़ गया ✓ " + chk.lines().first()
         } catch (e: InterruptedException) {
             msg = "डाउनलोड रोका। फिर दबाएँ तो वहीं से आगे चलेगा"
         } catch (e: Exception) {
@@ -235,7 +246,7 @@ internal fun AppCore.pickPhoneModel() {
 internal fun AppCore.loadPhoneModel(data: Intent?) {
     val uri = data?.data ?: return
     val name = fileName(uri).replace(Regex("[^A-Za-z0-9._-]"), "_")
-    if (!Regex("\\.(task|bin)$", RegexOption.IGNORE_CASE).containsMatchIn(name)) { toast("यह मॉडल फ़ाइल नहीं लगती (.task चाहिए): " + name); return }
+    if (!Regex("\\.(task|bin|gguf)$", RegexOption.IGNORE_CASE).containsMatchIn(name)) { toast("यह मॉडल फ़ाइल नहीं लगती (.gguf या .task चाहिए): " + name); return }
     PhoneEngine.copying = "जोड़ रहा: 0 MB"
     toast("मॉडल फ़ोन के AI में जोड़ रहा… (सेटिंग → AI में प्रगति)")
     Thread {
@@ -264,28 +275,39 @@ internal fun AppCore.loadPhoneModel(data: Intent?) {
     }.start()
 }
 
+/** 2.72.0: the 10 fixed questions on the phone, then the gate: the phone AI stays on only if it is right and quick enough
+ *  (7 of 10 and 20 seconds or less on average); otherwise it is switched off and the app works as before. */
+internal fun AppCore.phoneCheck(progress: (List<String>) -> Unit): String {
+    val lines = ArrayList<String>(); var ok = 0; var ms = 0L; var n = 0
+    for ((q, want) in PhoneAi.CHECKS) {
+        val t0 = System.currentTimeMillis()
+        val raw = phoneAsk(PhoneAi.routePrompt(q), 60_000L)
+        val dt = System.currentTimeMillis() - t0
+        val got = raw?.let { PhoneAi.parseRoute(it) } ?: "—"
+        if (raw != null) { n++; ms += dt }
+        if (got == want) ok++
+        lines.add((if (got == want) "✓ " else "✗ ") + q + " → " + PhoneAi.hindi(got) + (if (got != want) " (चाहिए: " + PhoneAi.hindi(want) + ")" else "") + " • " + String.format("%.1f", dt / 1000.0) + " से")
+        progress(lines)
+    }
+    val avg = if (n == 0) 999.0 else ms / 1000.0 / n
+    val pass = PhoneAi.gate(ok, n, avg)
+    prefs.edit().putBoolean("local_ai", pass).apply()
+    val head = "नतीजा: " + ok + "/10 सही • औसत समय " + (if (n == 0) "—" else String.format("%.1f", avg) + " से") +
+        (if (pass) " • ✓ चालू रखा" else " • ✗ धीमा या कमज़ोर, फ़ोन का AI बंद रखा (ऐप पहले की तरह ऑनलाइन AI से चलेगा)")
+    prefs.edit().putString("phone_ai_check", head).apply()
+    return head + (if (PhoneEngine.lastError.isNotEmpty()) "\nग़लती: " + PhoneEngine.lastError else "") + "\n\n" + lines.joinToString("\n")
+}
+
 /** Settings → health: the 10 fixed questions; score and time. */
 internal fun AppCore.phoneAiCheckRow() {
     val out = label("फ़ोन-AI जाँच अभी नहीं चली", 11f, MUTED)
     content.addView(row(action("📱 फ़ोन-AI जाँच") {
-        if (!PhoneEngine.has()) { out.text = "इंजन नहीं है — नया APK (2.2.0) चाहिए"; out.setTextColor(RED); return@action }
+        if (!engineFor(phoneModel() ?: File(PhoneAi.DL_FILE))) { out.text = "इंजन नहीं है — नया APK (2.3.0) चाहिए"; out.setTextColor(RED); return@action }
         if (phoneModel() == null) { out.text = "मॉडल नहीं जुड़ा — सेटिंग → AI → मॉडल फ़ाइल चुनें"; out.setTextColor(RED); return@action }
         out.text = "10 सवाल फ़ोन के AI से पूछ रहा… (पहली बार मॉडल खुलने में कुछ सेकंड)"; out.setTextColor(MUTED)
         Thread {
-            val lines = ArrayList<String>(); var ok = 0; var ms = 0L; var n = 0
-            for ((q, want) in PhoneAi.CHECKS) {
-                val t0 = System.currentTimeMillis()
-                val raw = phoneAsk(PhoneAi.routePrompt(q), 60_000L)
-                val dt = System.currentTimeMillis() - t0
-                val got = raw?.let { PhoneAi.parseRoute(it) } ?: "—"
-                if (raw != null) { n++; ms += dt }
-                if (got == want) ok++
-                lines.add((if (got == want) "✓ " else "✗ ") + q + " → " + PhoneAi.hindi(got) + (if (got != want) " (चाहिए: " + PhoneAi.hindi(want) + ")" else "") + " • " + String.format("%.1f", dt / 1000.0) + " से")
-                runOnUiThread { out.text = lines.joinToString("\n") }
-            }
-            val sum = "नतीजा: " + ok + "/10 सही • औसत समय " + (if (n == 0) "—" else String.format("%.1f", ms / 1000.0 / n) + " से") + (if (PhoneEngine.lastError.isNotEmpty()) "\nग़लती: " + PhoneEngine.lastError else "")
-            prefs.edit().putString("phone_ai_check", sum.lines().first()).apply()
-            runOnUiThread { out.text = sum + "\n\n" + lines.joinToString("\n"); out.setTextColor(if (ok >= 8) GREEN else if (ok >= 5) GOLD else RED) }
+            val sum = phoneCheck { lines -> runOnUiThread { out.text = lines.joinToString("\n") } }
+            runOnUiThread { out.text = sum; out.setTextColor(if (sum.contains("✓ चालू")) GREEN else RED) }
         }.start()
     }))
     content.addView(out)

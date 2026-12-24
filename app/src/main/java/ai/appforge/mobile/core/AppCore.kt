@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.71.0"
+        const val VERSION = "2.72.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -117,7 +117,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
         } catch (e: Exception) { }
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "BOT KING V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "BOT KING V3").apply()
-        AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
+        AiClient.nvModel = (prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL).let { if (it in AiClient.NV_CHOICES) it else AiClient.NVIDIA_MODEL }   // 2.72.0: a saved model NVIDIA retired falls back to the main one
         AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
         try {   // 2.18.0: the tool loop waits while the app is in the background
             act.application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {

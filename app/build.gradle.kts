@@ -11,8 +11,8 @@ android {
         applicationId = "ai.appforge.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.2.0"
+        versionCode = 14
+        versionName = "2.3.0"
         ndk { abiFilters += "arm64-v8a" }   // shell 2.2.0: the phone AI engine ships only for 64-bit ARM phones
     }
 
@@ -49,6 +49,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+
+    // shell 2.3.0: llama.cpp's server ships as lib/arm64-v8a/libllama_server.so (built by CI, not kept in git) and must be
+    // unpacked on install, because Android runs an app's own program only from its library folder
+    packaging {
+        jniLibs { useLegacyPackaging = true }
     }
 }
 
