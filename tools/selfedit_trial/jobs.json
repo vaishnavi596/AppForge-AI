@@ -1,14 +1,8 @@
 [
  {
-  "id": "bk-demo-rules-1",
+  "id": "bk-demo-rules-3-with-error",
   "target": "BK",
   "free": true,
-  "request": "Demo पेज पर नए नियमों वाला हिस्सा हमेशा 'डेटा आ रहा है' दिखाता है, ठीक करो"
- },
- {
-  "id": "bk-demo-rules-2",
-  "target": "BK",
-  "free": true,
-  "request": "Demo पेज पर नए नियमों वाला हिस्सा हमेशा 'डेटा आ रहा है' दिखाता है, ठीक करो। फ़ाइल: src/clone_v2_gateway.py"
+  "request": "Demo पेज पर नए नियमों वाला हिस्सा हमेशा 'डेटा आ रहा है' दिखाता है, ठीक करो। जाँच का यह संदेश लाल है:\ntests/test_b694_rules_phone_path.py:102: in test_state_reaches_the_phone_and_fits\n    out = g.rules_state()\nsrc/clone_v2_gateway.py:313: in rules_state\n    return self._paper_call(\"GET\",\"delta-rules/state\",limit=131072,timeout=12)\nsrc/clone_v2_gateway.py:128: in _paper_call\n    raise ValueError(\"Unsupported paper path\")\nE   ValueError: Unsupported paper path\n3 failed, 1 passed"
  }
 ]
