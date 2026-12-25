@@ -308,19 +308,20 @@ object AiClient {
     fun cleanKey(k: String): String = k.filter { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' || it == '.' }
 
     /** One OpenAI-style chat call (NVIDIA hosted Nemotron). */
-    fun nvidia(apiKey: String, history: List<ChatTurn>, system: String, model: String = nvModel): AiAnswer {
+    fun nvidia(apiKey: String, history: List<ChatTurn>, system: String, model: String = nvModel, maxTokens: Int = 3500, thinkBudget: Int = 0): AiAnswer {
         val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         history.takeLast(12).forEach { t ->
             msgs.put(JSONObject().put("role", if (t.role == "user") "user" else "assistant").put("content", t.text))
         }
         val stream = nvStream
-        val body = JSONObject().put("model", model.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", 3500).put("temperature", 0.3)
+        val body = JSONObject().put("model", model.ifBlank { NVIDIA_MODEL }).put("messages", msgs).put("max_tokens", maxTokens).put("temperature", 0.3)
+        if (thinkBudget > 0) body.put("chat_template_kwargs", JSONObject().put("enable_thinking", true)).put("reasoning_budget", thinkBudget)   // 2.72.5: its thinking stops here, so the answer has room (NVIDIA honours it; tested 25 Dec)
         if (stream != null) body.put("stream", true)
         val conn = URL(NVIDIA_URL).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 20000
-            conn.readTimeout = 100000   // 2.12.0: was 4 minutes - a hung call now falls back to the other AI sooner
+            conn.readTimeout = if (maxTokens > 3500) 240000 else 100000   // 2.12.0: was 4 minutes - a hung call now falls back to the other AI sooner; 2.72.5: a long code answer gets 4 minutes
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             val k = cleanKey(apiKey)

@@ -43,6 +43,7 @@ object CiErrors {
             pytestFail.find(l.trim())?.let { m -> out.add(CiError(relPath(m.groupValues[1]), 0, 0, "टेस्ट फेल: " + m.groupValues[2] + (if (m.groupValues[3].isNotEmpty()) " - " + m.groupValues[3] else ""))) }
             pyFile.find(l)?.let { m -> lastPy = Pair(relPath(m.groupValues[1]), m.groupValues[2].toInt()) }
             pyErr.find(l.trim())?.let { m -> lastPy?.let { p -> out.add(CiError(p.first, p.second, 0, m.groupValues[1] + ": " + m.groupValues[2])) }; lastPy = null }
+            Regex("^E\\s{2,}(\\w*(Error|Exception)\\b.*)").find(l.trim().let { if (it.startsWith("E ")) it else "" })?.let { m -> out.add(CiError(lastPy?.first ?: "test", lastPy?.second ?: 0, 0, m.groupValues[1].take(300))) }   // 2.72.5: pytest's "E   AssertionError: …" line carries the quoted wrong output
         }
         return out.toList().take(25)
     }
