@@ -782,5 +782,6 @@ internal fun AppCore.startIntentWork(g: Samjho.Got) {
     SelfEdit.groqKey = secrets.get("groq") ?: ""
     SelfEdit.orKey = secrets.get("openrouter") ?: ""
     val tgt = when (g.app) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
+    SelfEdit.hintFile = g.file
     runSelfJob(g.request) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", g.request, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(160)) } }
 }

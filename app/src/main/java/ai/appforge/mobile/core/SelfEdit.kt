@@ -22,6 +22,8 @@ object SelfEdit {
     val BK = Target("BOT KING", "vaishnavi596/volume-king", "pilot/v1-pure-original-clone-phone-20261120", listOf("backend/", "src/", "tests/"), listOf(".py"), "Python 3.9",
         BkGuide.ALLOW, BkGuide.TEXT, true)
     @Volatile var orKey = ""
+    /** 2.73.0: the file the intent step found for this job (shown to the AI like a quoted sentence's file; the lock still decides). */
+    @Volatile var hintFile = ""
     @Volatile var groqKey: String = ""
 
     /** 2.72.4: words to find code with. Hindi vowel signs are marks (\p{M}), so they must not split a word; mixed "hटाNone" also gives "hटा" and "None". */
@@ -84,7 +86,7 @@ object SelfEdit {
     /** Files that hold the sentences: phrase -> count of distinct phrases per file. Tests are left out (they quote the same words). */
     fun rankByPhrases(files: Map<String, String>, ph: List<String>): List<Pair<String, Int>> {
         if (ph.isEmpty()) return emptyList()
-        val keys = ph.flatMap { p -> listOf(p) + (if (p.contains("None")) listOf(p.replace("None", "%s")) else emptyList()) }
+        val keys = ph.flatMap { p -> listOf(p) + (if (p.contains("None")) listOf(p.replace("None", "%s"), p.replace(Regex("\\s*None\\s*"), "%s"), p.replace(Regex("None\\s+"), "%s"), p.replace(Regex("\\s+None"), "%s")) else emptyList()) }.distinct()   // 2.73.0: "RAM None MB" as spoken = "RAM %sMB" in code
         return files.entries.filter { !it.key.startsWith("tests/") && !it.key.contains("/test_") }
             .map { (f, t) -> f to keys.count { t.contains(it) } }.filter { it.second > 0 }.sortedByDescending { it.second }
     }
@@ -315,7 +317,8 @@ object SelfEdit {
         }
         val allNames = ArrayList(names)
         if (t.allow != null) names.retainAll { BkGuide.allowed(it, t.allow) }   // 2.72.4: the lock
-        val forcedAll = found.map { it.first }.filter { it in allNames }.take(3)
+        val hf = hintFile; hintFile = ""
+        val forcedAll = (found.map { it.first } + listOfNotNull(hf.takeIf { it.isNotBlank() })).distinct().filter { it in allNames }.take(3)
         val forced = forcedAll.filter { it in names }
         if (t.allow != null && forcedAll.isNotEmpty() && forced.isEmpty())
             return "🔒 आपकी बताई बात (" + ph.take(2).joinToString(" / ") { "'" + it.take(40) + "'" } + ") फ़ाइल " + forcedAll.joinToString() + " में है, और उस पर ताला है (पहले चरण में सिर्फ़ दिखने वाली 5 फ़ाइलें)। यह सुधार Claude से करवाएँ — कुछ नहीं बदला"
