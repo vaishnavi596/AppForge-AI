@@ -23,10 +23,20 @@ def words(text):
         for m in re.findall(r"[A-Za-z0-9_]{3,}|[\u0900-\u097F]{2,}", tok):
             if m != tok and m not in out: out.append(m)
     return out
+def line_at(file, line):
+    key = next((x.strip() for x in line.split("\n") if x.strip()), None)
+    if not key: return -1
+    return next((i for i, x in enumerate(file.split("\n")) if key in x.strip()), -1)
+
+RULE = re.compile(r"(?i)स्टॉप|टारगेट|लॉट|ऑर्डर|डेल्टा|डेमो|अपडेटर|stop|target|\blot\b|order|delta|demo|updater|leverage|लीवरेज")
+def pct_change(old, new):
+    r = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+    return r.findall(old) != r.findall(new)
+
 def near(file, line, old, span=12):
-    li, oi = file.find(line), file.find(old)
-    if not line.strip() or li < 0 or oi < 0: return False
-    ln, on = file[:li].count("\n"), file[:oi].count("\n")
+    ln, oi = line_at(file, line), file.find(old)
+    if not line.strip() or ln < 0 or oi < 0: return False
+    on = file[:oi].count("\n")
     return on - span <= ln <= on + old.count("\n") + span
 CODE_LANES = ["nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "gemini:gemini-3.1-flash-lite"]
 def ask_code(prompt, ok):
@@ -115,10 +125,10 @@ def anchors(request):
 def anchored(file, line, request):
     a = anchors(request)
     if not a: return True
-    li = file.find(line)
-    if li < 0: return False
-    ls = file.split("\n"); n = file[:li].count("\n")
-    win = "\n".join(ls[max(0, n - 3): n + 4 + line.count("\n")])
+    n = line_at(file, line)
+    if n < 0: return False
+    ls = file.split("\n")
+    win = "\n".join(ls[max(0, n - 3): n + 4 + line.strip().count("\n")])
     return any(an in win or (lambda p: bool(p) and all(x in win for x in p))([x.strip() for x in an.split("%s") if len(x.strip()) >= 2]) for an in a)
 
 def excerpt(src, words):
@@ -143,6 +153,7 @@ def propose(tk, lane, request, outdir):
     pick_prompt = ("%s (%s) की फ़ाइलें: " % (t["key"], t["lang"])) + ", ".join(names[:400]) + "\nमालिक का अनुरोध: " + request + \
         "\nकौन सी (अधिकतम %d) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"%s\"],\"words\":[\"शब्द\"]}" % (MAX_FILES, names[0])
     bk = V2724 and tk == "BK"
+    if bk and RULE.search(request): return ["STOP rule-ask: trade rules are not changed from the phone"]
     if bk:
         pj, who = ask_code(GUIDE + "\n\n" + pick_prompt, lambda j: isinstance(j.get("files"), list))
         if pj is None: return log + ["STOP pick: " + who]
@@ -192,6 +203,7 @@ def propose(tk, lane, request, outdir):
     for e in edits:
         f, old, new = e.get("file", ""), e.get("old", ""), e.get("new", "")
         if bk and not allowed(f): return log + ["LOCK: %s पर ताला" % f]
+        if bk and pct_change(str(e.get("old", "")), str(e.get("new", ""))): return log + ["STOP pct: AI changed a % number"]
         if bk and not anchored(src.get(f, ""), str(plan.get("line", "")), request): return log + ["STOP proof: named line does not print %s: %r" % (anchors(request), str(plan.get("line", ""))[:160])]
         if bk and not near(src.get(f, ""), str(plan.get("line", "")), old): return log + ["STOP proof: line=%r not found or edit far from it" % str(plan.get("line", ""))[:160]]
         if f not in out: return log + ["STOP: AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: " + f]
