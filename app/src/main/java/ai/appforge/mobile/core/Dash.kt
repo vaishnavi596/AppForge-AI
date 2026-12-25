@@ -71,6 +71,12 @@ internal fun AppCore.renderHome() {
     st.addView(ciL)
     st.addView(label("BOT KING: " + (if (secrets.has("botking")) "जुड़ा" else "नहीं जुड़ा") + "  |  याद " + notebook.all().size + "  |  परीक्षा: " + examTileText().substringBefore(" • कोड"), 12f, TEXT))
     content.addView(st)
+    if (prefs.all.keys.none { it.startsWith("secret_") }) {   // 2.72.3: a freshly installed app: bring the keys back from the sealed file first
+        val kc = card(GOLD)
+        kc.addView(label("नया ऐप? पुराने ऐप में बनाई चाबियों वाली फ़ाइल से सारी चाबियाँ, BOT KING लॉगिन, याद और चैट वापस लाएँ।", 12f, TEXT))
+        kc.addView(action("🔓 चाबियाँ वापस लाएँ", true) { keyImportPick() })
+        content.addView(kc)
+    }
     Thread {
         val s = try { CiStatus.summary(secrets.get("github") ?: "") } catch (e: Exception) { "CI: पता नहीं" }
         runOnUiThread { ciL.text = s; ciL.setTextColor(if (s.contains("लाल")) RED else if (s.contains("हरा")) GREEN else MUTED) }
