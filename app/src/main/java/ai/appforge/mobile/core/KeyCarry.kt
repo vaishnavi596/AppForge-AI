@@ -20,7 +20,7 @@ object KeyCarry {
     const val MIN_PASS = 8
     /** Plain settings that make a sign-in work again (no secrets): the BOT KING server address and the chosen project. */
     val EXTRA_PREFS = listOf("bk_server", "selected_project")
-    val NAMES = mapOf("nvidia" to "NVIDIA", "gemini" to "Gemini", "claude" to "Claude", "groq" to "Groq", "github" to "GitHub", "botking" to "BOT KING लॉगिन")
+    val NAMES = mapOf("nvidia" to "NVIDIA", "gemini" to "Gemini", "claude" to "Claude", "groq" to "Groq", "openrouter" to "OpenRouter", "github" to "GitHub", "botking" to "BOT KING लॉगिन")
 
     private fun derive(pass: CharArray, salt: ByteArray): SecretKeySpec {
         val f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")

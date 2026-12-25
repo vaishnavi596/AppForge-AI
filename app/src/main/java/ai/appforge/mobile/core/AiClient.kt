@@ -380,6 +380,7 @@ object AiClient {
     private val SYSTEM_NV: String get() = SYSTEM_NV_BASE + phoneNow
     /** 2.72.0: the third online AI (Groq), with the same instructions as NVIDIA. */
     fun groq(key: String, history: List<ChatTurn>): AiAnswer = Groq.ask(key, history, SYSTEM_NV)
+    fun openRouter(key: String, history: List<ChatTurn>): AiAnswer = OpenRouter.ask(key, history, SYSTEM_NV)
     private const val SYSTEM_NV_BASE = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
         "आप ख़ुद वेब नहीं खोलते; ताज़ा भाव या ख़बर तभी बताएँ जब ऐप की नेट-खोज का नतीजा सबूत में हो, नहीं तो साफ़ कहें। अंदाज़े को तथ्य की तरह न लिखें। " +
         "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES

@@ -85,7 +85,7 @@ internal var lastRestoreCall = 0L
 private fun AppCore.setKeys() {
     content.addView(label("चाबियाँ इसी फ़ोन के ताले (Android Keystore) में रहती हैं; APK या GitHub में नहीं जातीं।", 11f, MUTED))
     keyCarryCard()
-    listOf(Triple("nvidia", "NVIDIA", "nvapi-…"), Triple("gemini", "Gemini", "AIza…"), Triple("claude", "Claude", "sk-ant-…"), Triple("groq", "Groq", "gsk_… console.groq.com पर बनी"), Triple("github", "GitHub", "github_pat_…"), Triple("fixcode", "सुधार-कोड", "आपका छोटा कोड")).forEach { (k, name, hint) ->
+    listOf(Triple("nvidia", "NVIDIA", "nvapi-…"), Triple("gemini", "Gemini", "AIza…"), Triple("claude", "Claude", "sk-ant-…"), Triple("groq", "Groq", "gsk_… console.groq.com पर बनी"), Triple("openrouter", "OpenRouter", "sk-or-… openrouter.ai पर बनी (सिर्फ़ मुफ़्त मॉडल)"), Triple("github", "GitHub", "github_pat_…"), Triple("fixcode", "सुधार-कोड", "आपका छोटा कोड")).forEach { (k, name, hint) ->
         val c = card()
         c.orientation = LinearLayout.HORIZONTAL
         c.gravity = Gravity.CENTER_VERTICAL

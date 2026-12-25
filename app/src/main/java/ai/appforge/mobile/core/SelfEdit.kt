@@ -21,6 +21,7 @@ object SelfEdit {
     // 2.72.4: BOT KING = allow-listed display files only, its guide before every task, and "लगाओ" opens a draft PR (never the release branch)
     val BK = Target("BOT KING", "vaishnavi596/volume-king", "pilot/v1-pure-original-clone-phone-20261120", listOf("backend/", "src/", "tests/"), listOf(".py"), "Python 3.9",
         BkGuide.ALLOW, BkGuide.TEXT, true)
+    @Volatile var orKey = ""
     @Volatile var groqKey: String = ""
 
     /** 2.72.4: words to find code with. Hindi vowel signs are marks (\p{M}), so they must not split a word; mixed "hटाNone" also gives "hटा" and "None". */
@@ -78,6 +79,7 @@ object SelfEdit {
             tries.add("NVIDIA-2" to { AiClient.nvidia(nv, h, SYS, AiClient.NV_BACKUP) })
         }
         if (groqKey.isNotBlank()) tries.add("Groq" to { Groq.ask(groqKey, h, SYS) })
+        if (orKey.isNotBlank()) tries.add("OpenRouter" to { OpenRouter.ask(orKey, h, SYS, forCode = true) })
         if (AiClient.gemKey.isNotBlank()) tries.add("Gemini" to { AiClient.geminiChainAsk(h, SYS) })
         val why = ArrayList<String>()
         for ((name, f) in tries) {
