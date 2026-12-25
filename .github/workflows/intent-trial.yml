@@ -1,0 +1,37 @@
+name: intent-trial
+on:
+  push:
+    branches: [trial/intent]
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        only: [gemini, nvidia]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vaishnavi596/volume-king
+          ref: 07df9c8cdae378113ad355074e023be19f4902b1
+          path: vk
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - name: trial
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          ONLY: ${{ matrix.only }}
+          MSGS: ${{ github.workspace }}/tools/intent_trial/msgs.json
+          VK_DIR: ${{ github.workspace }}/vk
+          APP_DIR: ${{ github.workspace }}
+          OUT: ${{ github.workspace }}/intent-${{ matrix.only }}.json
+        run: gradle -p tools/intent_trial test --console=plain 2>&1 | grep -E "INTENT|FAIL|BUILD" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intent-${{ matrix.only }}
+          path: intent-${{ matrix.only }}.json

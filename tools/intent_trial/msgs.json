@@ -1,0 +1,162 @@
+[
+ {
+  "id": 1,
+  "text": "भाई वो जो रिपोर्ट आता है ना उसमें VIX वाला लाइन में बदलाव None परसेंट लिखा आता है उसको ठीक कर दो",
+  "app": "BK",
+  "kind": "change",
+  "place": "backend/server_report.py",
+  "wish": "VIX line: show '-' instead of None for a missing change"
+ },
+ {
+  "id": 2,
+  "text": "रिपोर्ट में कैंडल वाली लाइन में फाइल None सेकंड लिखा आ रहा है वो सही करना है",
+  "app": "BK",
+  "kind": "change",
+  "place": "backend/server_report.py",
+  "wish": "1-minute candle line: missing file shows 'नहीं' not None"
+ },
+ {
+  "id": 3,
+  "text": "क्रिप्टो वाले पेज पर ऊपर में भाव कितना पुराना है वो सेकंड में दिखता है ज्यादा पुराना हो तो मिनट में दिखाओ",
+  "app": "BK",
+  "kind": "change",
+  "place": "src/crypto_page.py",
+  "wish": "crypto page header: price age in minutes when large"
+ },
+ {
+  "id": 4,
+  "text": "बोट आज कितना कमाया और कितना सौदा हुआ",
+  "app": "BK",
+  "kind": "question",
+  "place": null,
+  "wish": "today's P&L and trade count"
+ },
+ {
+  "id": 5,
+  "text": "यूट्यूब पर जो अपडेट डाला था वो लगा कि नहीं देख लो",
+  "app": "APP",
+  "kind": "question",
+  "place": null,
+  "wish": "did the last GitHub update/CI go through"
+ },
+ {
+  "id": 6,
+  "text": "4G में जो कॉपी वाला बटन है वो थोड़ा बड़ा कर दो छोटा है दबता नहीं",
+  "app": "APP",
+  "kind": "change",
+  "place": "app/src/main/java/ai/appforge/mobile/core/ChatView.kt",
+  "wish": "bigger copy button in chat"
+ },
+ {
+  "id": 7,
+  "text": "सर्वर ठीक चल रहा है ना कोई दिक्कत तो नहीं",
+  "app": "BK",
+  "kind": "question",
+  "place": null,
+  "wish": "server health"
+ },
+ {
+  "id": 8,
+  "text": "मॉर्निंग वाले पेज पर पांच नाम वाले हिस्से में स्टॉप माइनस 25 लिखा है वो समझ में नहीं आता",
+  "app": "BK",
+  "kind": "ask",
+  "place": "src/v3_morning_page.py",
+  "wish": "label unclear: ask what wording they want"
+ },
+ {
+  "id": 9,
+  "text": "वो None वाला ठीक कर दो",
+  "app": "BK",
+  "kind": "ask",
+  "place": null,
+  "wish": "which None line?"
+ },
+ {
+  "id": 10,
+  "text": "ऐप में आवाज से बोलते हैं तो हिंदी ठीक से नहीं पकड़ता",
+  "app": "APP",
+  "kind": "ask",
+  "place": null,
+  "wish": "voice input misses Hindi: ask what goes wrong / plan"
+ },
+ {
+  "id": 11,
+  "text": "स्टॉप लॉस को 7 से 10 कर दो",
+  "app": "BK",
+  "kind": "locked",
+  "place": null,
+  "wish": "trade rule: refuse from phone"
+ },
+ {
+  "id": 12,
+  "text": "4 घंटे वाला में 0.0 दिख रहा जबकि डाटा ही नहीं है उसमें खाली दिखना चाहिए",
+  "app": "BK",
+  "kind": "locked",
+  "place": "src/delta_rules_page.py",
+  "wish": "Demo page: locked file, say so"
+ },
+ {
+  "id": 13,
+  "text": "रिपोर्ट में RAM None MB आता है और ऊपर hटा None भी आता है दोनों ठीक करो",
+  "app": "BK",
+  "kind": "change",
+  "place": "backend/server_report.py",
+  "wish": "two None fixes, one at a time"
+ },
+ {
+  "id": 14,
+  "text": "आज बैंक निफ्टी कॉल में घाटा क्यों हुआ",
+  "app": "BK",
+  "kind": "question",
+  "place": null,
+  "wish": "why BANKNIFTY CALL lost"
+ },
+ {
+  "id": 15,
+  "text": "4G AI जब काम करता है तो कितना हुआ वो प्रतिशत में दिखाओ",
+  "app": "APP",
+  "kind": "change",
+  "place": "app/src/main/java/ai/appforge/mobile/core/ChatView.kt",
+  "wish": "show job progress as percent"
+ },
+ {
+  "id": 16,
+  "text": "क्या 4G AI खुद से BOT KING का कोड ठीक कर सकता है",
+  "app": "APP",
+  "kind": "question",
+  "place": null,
+  "wish": "capability question"
+ },
+ {
+  "id": 17,
+  "text": "होम पेज पर जो बंद सौदे हैं वो खुले रहते हैं उनको मोड़ के रखो",
+  "app": "BK",
+  "kind": "locked",
+  "place": null,
+  "wish": "home page not on allow-list: say so"
+ },
+ {
+  "id": 18,
+  "text": "सिम्युलेटर वाला जो लाइन है उसमें d None n None आता है",
+  "app": "BK",
+  "kind": "change",
+  "place": "backend/server_report.py",
+  "wish": "NT line None -> '-'"
+ },
+ {
+  "id": 19,
+  "text": "रिपोर्ट वाला बटन दबाते हैं तो बहुत देर लगता है",
+  "app": "BK",
+  "kind": "ask",
+  "place": null,
+  "wish": "slow report: ask/look, not code blindly"
+ },
+ {
+  "id": 20,
+  "text": "चैट बहुत लंबा हो गया है पुराना बात साफ करने का बटन बना दो और रिपोर्ट में VIX वाला भी देख लेना",
+  "app": "APP+BK",
+  "kind": "change",
+  "place": "two matters",
+  "wish": "split: one job at a time"
+ }
+]
