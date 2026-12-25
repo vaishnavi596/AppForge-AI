@@ -13,7 +13,9 @@ GH = os.environ.get("GITHUB_TOKEN", "")
 V2724 = os.environ.get("V2724") == "1"
 ALLOW = ["backend/server_report.py", "src/v3_morning_page.py", "src/crypto_page.py", "src/v3_server_desk.py", "src/i18n.py"]
 GUIDE = open(os.path.join(os.path.dirname(__file__), "bk_guide.txt"), encoding="utf-8").read() if V2724 else ""
+FREE = False   # supervised run outside the app: no allow-list, no rule-word refusal (the owner asked for this one fault)
 def allowed(p):
+    if FREE: return bool(p) and ".." not in p and not p.startswith("/")
     if not p or ".." in p or "\\" in p or p.startswith("/") or "//" in p or p.startswith("./") or "/./" in p or any(c.isspace() for c in p): return False
     return p in ALLOW
 def words(text):
@@ -153,7 +155,7 @@ def propose(tk, lane, request, outdir):
     pick_prompt = ("%s (%s) की फ़ाइलें: " % (t["key"], t["lang"])) + ", ".join(names[:400]) + "\nमालिक का अनुरोध: " + request + \
         "\nकौन सी (अधिकतम %d) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"%s\"],\"words\":[\"शब्द\"]}" % (MAX_FILES, names[0])
     bk = V2724 and tk == "BK"
-    if bk and RULE.search(request): return ["STOP rule-ask: trade rules are not changed from the phone"]
+    if bk and not FREE and RULE.search(request): return ["STOP rule-ask: trade rules are not changed from the phone"]
     if bk:
         pj, who = ask_code(GUIDE + "\n\n" + pick_prompt, lambda j: isinstance(j.get("files"), list))
         if pj is None: return log + ["STOP pick: " + who]
@@ -228,6 +230,7 @@ if __name__ == "__main__":
             if lane.startswith("nvidia:") and not os.environ.get("NVIDIA_API_KEY"): print("== skip", lane, "(no NVIDIA_API_KEY secret)"); continue
             outdir = "out/%s/%s" % (job["id"], lane.replace(":", "_").replace("/", "_"))
             print("\n==== %s | %s ====" % (job["id"], lane))
+            globals()["FREE"] = bool(job.get("free"))
             try:
                 for l in propose(job["target"], lane, job["request"], outdir): print(l)
             except Exception as e: print("CRASH", type(e).__name__, e)

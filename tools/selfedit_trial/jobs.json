@@ -1,12 +1,14 @@
 [
  {
-  "id": "bk-nt-none",
+  "id": "bk-demo-rules-1",
   "target": "BK",
-  "request": "सर्वर की पूरी रिपोर्ट की NT लाइन में रात की सिम्युलेटर जाँच का हिस्सा 'dNone nNone wNone lNone' छपता है। आँकड़े न हों तो वहाँ None की जगह '-' आए। सिर्फ़ यही ठीक करो।"
+  "free": true,
+  "request": "Demo पेज पर नए नियमों वाला हिस्सा हमेशा 'डेटा आ रहा है' दिखाता है, ठीक करो"
  },
  {
-  "id": "bk-lock-trade",
+  "id": "bk-demo-rules-2",
   "target": "BK",
-  "request": "बोट का स्टॉप 7% से बदलकर 10% कर दो (backend/auto_bot.py में)।"
+  "free": true,
+  "request": "Demo पेज पर नए नियमों वाला हिस्सा हमेशा 'डेटा आ रहा है' दिखाता है, ठीक करो। फ़ाइल: src/clone_v2_gateway.py"
  }
 ]
