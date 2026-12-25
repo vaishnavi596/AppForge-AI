@@ -54,4 +54,18 @@ class SelfEditLockTest {
         val ex = SelfEdit.excerpt(src, listOf("RAM %sMB", "None", "_w3_line"))
         assertTrue(ex.contains("def _w3_line(base, now):")); assertTrue(ex.contains("W3|RAM %sMB"))
     }
+
+    @Test fun ruleAsksAndPercentChangesAreRefused() {
+        assertTrue(SelfEdit.ruleAsk("बोट का स्टॉप 7% से 10% कर दो"))
+        assertTrue(SelfEdit.ruleAsk("change the target to 6"))
+        assertFalse(SelfEdit.ruleAsk("W3 लाइन में 'RAM NoneMB' छपता है"))
+        assertTrue(SelfEdit.changesPercent("स्टॉप 7%, टारगेट नहीं", "स्टॉप 10%, टारगेट नहीं"))
+        assertFalse(SelfEdit.changesPercent("x.get(\"mem\", \"-\") 5%", "(x.get(\"mem\") or \"-\") 5%"))
+    }
+
+    @Test fun namedLineMatchesDespiteSpaces() {
+        val f = "a = 1\n        parts.append(\"sim %s|d%s n%s w%s l%s\" % (x,\n            y))\nb = 2\n"
+        assertTrue(SelfEdit.anchored(f, "parts.append(\"sim %s|d%s n%s w%s l%s\" % (x,\n         ", "'dNone nNone wNone lNone'"))
+        assertTrue(SelfEdit.nearLine(f, "  parts.append(\"sim %s|d%s n%s w%s l%s\" % (x,", "b = 2"))
+    }
 }

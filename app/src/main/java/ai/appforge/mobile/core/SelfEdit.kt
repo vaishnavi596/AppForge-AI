@@ -45,20 +45,26 @@ object SelfEdit {
     }
 
     /** The named line (or 3 lines around it) must print the quoted wrong output, when the owner quoted one. */
+    /** Line number of the AI's named line: its first non-blank line, matched trimmed (AIs add or drop spaces and line ends). -1 if absent. */
+    fun lineAt(file: String, line: String): Int {
+        val key = line.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return -1
+        return file.lines().indexOfFirst { it.trim().contains(key) }
+    }
+
     fun anchored(file: String, line: String, request: String): Boolean {
         val a = anchors(request)
         if (a.isEmpty()) return true
-        val li = file.indexOf(line); if (li < 0) return false
-        val ls = file.lines(); val n = file.substring(0, li).count { it == '\n' }
-        val win = ls.subList(maxOf(0, n - 3), minOf(ls.size, n + 4 + line.count { it == '\n' })).joinToString("\n")
+        val n = lineAt(file, line); if (n < 0) return false
+        val ls = file.lines()
+        val win = ls.subList(maxOf(0, n - 3), minOf(ls.size, n + 4 + line.trim().count { it == '\n' })).joinToString("\n")
         return a.any { an -> win.contains(an) || an.split("%s").map { it.trim() }.filter { it.length >= 2 }.let { p -> p.isNotEmpty() && p.all { win.contains(it) } } }
     }
 
     /** 2.72.4 proof: the edit must sit on (or within 12 lines of) the line the AI named as the one that makes the wrong output. */
     fun nearLine(file: String, line: String, old: String, span: Int = 12): Boolean {
-        val li = file.indexOf(line); val oi = file.indexOf(old)
-        if (line.isBlank() || li < 0 || oi < 0) return false
-        val ln = file.substring(0, li).count { it == '\n' }; val on = file.substring(0, oi).count { it == '\n' }
+        val ln = lineAt(file, line); val oi = file.indexOf(old)
+        if (line.isBlank() || ln < 0 || oi < 0) return false
+        val on = file.substring(0, oi).count { it == '\n' }
         val oEnd = on + old.count { it == '\n' }
         return ln in (on - span)..(oEnd + span)
     }
@@ -196,7 +202,17 @@ object SelfEdit {
         return r
     }
 
+    /** 2.72.4: BOT KING's trade rules, orders, Demo/Delta, records and updater stay with the owner and Claude, not the phone. */
+    private val RULE_WORDS = Regex("(?i)स्टॉप|टारगेट|लॉट|ऑर्डर|डेल्टा|डेमो|अपडेटर|stop|target|\\blot\\b|order|delta|demo|updater|leverage|लीवरेज")
+    fun ruleAsk(request: String): Boolean = RULE_WORDS.containsMatchIn(request)
+    /** A changed number before a % sign (7% to 10%) is a rule change even inside a page's words. */
+    fun changesPercent(old: String, new: String): Boolean {
+        val r = Regex("(\\d+(?:\\.\\d+)?)\\s*%")
+        return r.findAll(old).map { it.groupValues[1] }.toList() != r.findAll(new).map { it.groupValues[1] }.toList()
+    }
+
     private fun propose0(gh: String, nv: String, request: String, t: Target): String {
+        if (t.allow != null && ruleAsk(request)) return "🔒 स्टॉप, टारगेट, लॉट, ऑर्डर, Demo/Delta और अपडेटर जैसे बदलाव फ़ोन से नहीं होते — ये Claude के साथ, आपकी हाँ से होते हैं। कुछ नहीं बदला"
         if (gh.isBlank()) return "⚠ पहले AI सेटिंग में GitHub टोकन डालें"
         if (nv.isBlank()) return "⚠ पहले NVIDIA चाबी सेव करें"
         if (pending != null) return "⚠ पिछला बदलाव (${pending!!.branch}) अभी बाक़ी है: 'लगाओ' या 'रद्द' कहें"
@@ -266,6 +282,7 @@ object SelfEdit {
             val e = edits.getJSONObject(i)
             val f = e.optString("file"); val old = e.optString("old"); val new = e.optString("new")
             if (t.allow != null && !BkGuide.allowed(f, t.allow)) return "🔒 $f पर ताला है — कुछ नहीं बदला"   // 2.72.4: the lock, whatever the AI wrote
+            if (t.allow != null && changesPercent(old, new)) return "🔒 AI ने % वाली संख्या बदली — यह नियम जैसा बदलाव है, फ़ोन से नहीं — कुछ नहीं बदला"
             if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return "⚠ सबूत नहीं मिला: AI की बताई लाइन वह ग़लत चीज़ (" + anchors(request).joinToString() + ") नहीं छापती — कुछ नहीं बदला"
             if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return "⚠ सबूत नहीं मिला: AI ने जो ग़लत लाइन बताई (" + plan.optString("line").take(80) + ") वह $f में नहीं है, या बदलाव उससे दूर है — कुछ नहीं बदला"
             val cur = out[f] ?: return "⚠ AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: $f — कुछ नहीं बदला"
