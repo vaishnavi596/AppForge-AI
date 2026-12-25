@@ -148,6 +148,31 @@ object AiClient {
         } catch (e: Exception) { Pair(null, "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
+    /** 2.73.0: one short Gemini call with its own system line (the intent step), 40 s at most. */
+    fun geminiSys(apiKey: String, prompt: String, system: String, model: String = DEFAULT_MODEL, think: Int = 512, readMs: Int = 60000): AiAnswer {
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put("generationConfig", JSONObject().put("temperature", 0.2).put("responseMimeType", "application/json")
+                .put("thinkingConfig", JSONObject().put("thinkingBudget", think)))   // a short answer: little thinking, JSON only
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = readMs; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                val msg = try { JSONObject(raw).getJSONObject("error").optString("message") } catch (e: Exception) { raw.take(200) }
+                return AiAnswer("", emptyList(), if (code == 429) quotaKind(raw) + " ($model)" else explain(code, msg))
+            }
+            parse(raw)
+        } catch (e: Exception) {
+            AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName} ($model)")
+        } finally { conn.disconnect() }
+    }
+
     private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()
