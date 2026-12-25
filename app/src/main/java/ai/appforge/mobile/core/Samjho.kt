@@ -258,8 +258,11 @@ object Samjho {
     fun askAi(prompt: String, gem: String, nv: String, groq: String, or: String): Pair<Got?, String> {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
-        if (gem.isNotBlank()) tries.add("Gemini" to { AiClient.geminiSys(gem, prompt, SYS) })
-        if (nv.isNotBlank()) tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 1500) })
+        if (gem.isNotBlank()) {   // a busy model (503) or a slow one gets one more model, not a long wait
+            tries.add("Gemini" to { AiClient.geminiSys(gem, prompt, SYS) })
+            tries.add("Gemini lite" to { AiClient.geminiSys(gem, prompt, SYS, "gemini-flash-lite-latest", 0, 45000) })
+        }
+        if (nv.isNotBlank()) tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 4000, thinkBudget = 800) })   // its thinking ate 1,500 tokens (empty answer)
         if (groq.isNotBlank()) tries.add("Groq" to { Groq.ask(groq, h, SYS) })
         if (or.isNotBlank()) tries.add("OpenRouter" to { OpenRouter.ask(or, h, SYS) })
         val fails = ArrayList<String>()
