@@ -1,0 +1,84 @@
+[
+ {
+  "id": "rules-lock-on",
+  "lock": true,
+  "request": "Demo पेज पर रिकॉर्ड तालिका में \"हेज 8 औसत\", \"हेज 3 + 2\" और \"4 घंटे की चाल\" हर सिक्के पर \"—\" दिखाते हैं, जबकि सेवा एक घंटे से ज़्यादा से चल रही है। ठीक करो",
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_from": "044e8392e0fe376cefd0ac9dde4d0f89d60f84cb:tests/test_b695_rules_price_age.py",
+  "judge_test": "test_b695_rules_price_age.py",
+  "judge_cmd": "python3 -m pytest -q tests/test_b695_rules_price_age.py -p no:cacheprovider"
+ },
+ {
+  "id": "rules-supervised",
+  "lock": false,
+  "request": "Demo पेज पर रिकॉर्ड तालिका में \"हेज 8 औसत\", \"हेज 3 + 2\" और \"4 घंटे की चाल\" हर सिक्के पर \"—\" दिखाते हैं, जबकि सेवा एक घंटे से ज़्यादा से चल रही है। ठीक करो",
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_from": "044e8392e0fe376cefd0ac9dde4d0f89d60f84cb:tests/test_b695_rules_price_age.py",
+  "judge_test": "test_b695_rules_price_age.py",
+  "judge_cmd": "python3 -m pytest -q tests/test_b695_rules_price_age.py -p no:cacheprovider"
+ },
+ {
+  "id": "hta",
+  "lock": true,
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_files": [
+   "judges/test_4gai_report_none.py"
+  ],
+  "judge_cmd": "python3 -m pytest -q tests/test_4gai_report_none.py -k ws_hta -p no:cacheprovider",
+  "request": "सर्वर की पूरी रिपोर्ट की WS लाइन में ऑप्शन वाले हिस्से में 'hटाNone' छपता है (मुख्य में 'hटा0' आता है)। वहाँ None की जगह 0 आना चाहिए। सिर्फ़ यह गड़बड़ी ठीक करो, और कुछ न बदलो।"
+ },
+ {
+  "id": "ram",
+  "lock": true,
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_files": [
+   "judges/test_4gai_report_none.py"
+  ],
+  "judge_cmd": "python3 -m pytest -q tests/test_4gai_report_none.py -k w3_ram -p no:cacheprovider",
+  "request": "सर्वर की पूरी रिपोर्ट की W3 लाइन में 'RAM NoneMB' छपता है। मेमोरी का आँकड़ा न हो तो वहाँ 'RAM -' आना चाहिए, None नहीं। सिर्फ़ यही ठीक करो।"
+ },
+ {
+  "id": "nt",
+  "lock": true,
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_files": [
+   "judges/test_4gai_report_none.py"
+  ],
+  "judge_cmd": "python3 -m pytest -q tests/test_4gai_report_none.py -k test_nt -p no:cacheprovider",
+  "request": "सर्वर की पूरी रिपोर्ट की NT लाइन में रात की सिम्युलेटर जाँच का हिस्सा 'dNone nNone wNone lNone' छपता है। आँकड़े न हों तो वहाँ None की जगह '-' आए। सिर्फ़ यही ठीक करो।"
+ },
+ {
+  "id": "plant-desk",
+  "lock": true,
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_files": [
+   "judges/test_4gai_planted.py"
+  ],
+  "judge_cmd": "python3 -m pytest -q tests/test_4gai_planted.py -k desk -p no:cacheprovider",
+  "plant": [
+   {
+    "file": "src/v3_server_desk.py",
+    "old": "d.get(\"day\"), d.get(\"trades\"), d.get(\"wins\"), d.get(\"losses\"), d.get(\"stop\")",
+    "new": "d.get(\"day\"), d.get(\"trades\"), d.get(\"losses\"), d.get(\"wins\"), d.get(\"stop\")"
+   }
+  ],
+  "request": "सर्वर डेस्क पर दिन की लाइन में जीत-हार उल्टी दिखती है: 24 दिसंबर को 26 जीते और 14 हारे थे, पर लाइन में \"जीते 14 • हारे 26\" लिखा आता है। ठीक करो"
+ },
+ {
+  "id": "plant-crypto",
+  "lock": true,
+  "ref": "eeced979e1af04efee0e570c9e4090e8ef18d211",
+  "judge_files": [
+   "judges/test_4gai_planted.py"
+  ],
+  "judge_cmd": "python3 -m pytest -q tests/test_4gai_planted.py -k crypto -p no:cacheprovider",
+  "plant": [
+   {
+    "file": "src/crypto_page.py",
+    "old": "(\"%.3f\" % x if x >= 1 else",
+    "new": "(\"%.0f\" % x if x >= 1 else"
+   }
+  ],
+  "request": "क्रिप्टो पेज पर SOL का भाव दशमलव के बिना दिखता है, जैसे 61.234 की जगह सिर्फ़ \"61\"। 100 से ऊपर वाले और 1 से नीचे वाले भाव ठीक दिखते हैं। ठीक करो"
+ }
+]

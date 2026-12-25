@@ -7,20 +7,18 @@ permissions:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [rules-lock-on, rules-supervised, hta, ram, nt, plant-desk, plant-crypto]
     steps:
       - uses: actions/checkout@v4
-      - name: Replay SelfEdit.propose with the app's AIs
+      - run: python3 -m pip install -q pytest "fastapi==0.115.14" "pydantic==2.11.9" requests httpx
+      - name: Replay 2.72.5 SelfEdit with the app's AIs (judge never shown to the AI)
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          LANES: "nvidia:chain"
           V2724: "1"
-        run: python3 tools/selfedit_trial/run.py tools/selfedit_trial/jobs.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: selfedit-trial-out
-          path: out/
-          if-no-files-found: ignore
+          JOB: ${{ matrix.job }}
+        run: python3 tools/selfedit_trial/run2725.py tools/selfedit_trial/jobs2725.json

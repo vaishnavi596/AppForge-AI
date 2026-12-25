@@ -3,6 +3,7 @@ BOT KING (volume-king) के लिए 4G AI की किताब • पह�
 - रिपोर्ट में "None" छपे तो अक्सर वजह x.get("k", 0) है: key मौजूद हो पर उसका मान None हो, तो 0 नहीं आता। सही: (x.get("k") or 0), या दिखाने के लिए "-"। जहाँ "%s" में None जाता है, वहीं सुधारो।
 - फ़ोन की होम के कार्ड: src/v3_morning_page.py • क्रिप्टो पेज: src/crypto_page.py • सर्वर-डेस्क: src/v3_server_desk.py • अनुवाद: src/i18n.py।
 - बाकी हर फ़ाइल पर ताला है (सौदों के नियम, Demo/Delta, रिकॉर्ड, सर्वर अपडेटर, ops/, src/main.py भी)। वहाँ का बदलाव ऐप ख़ुद रोक देगा।
+- दूसरी जगहें (ताले में; सिर्फ़ यह जानने को कि बात कहाँ बनती है, ताकि हर शिकायत रिपोर्ट-फ़ाइल में न ढूँढी जाए): Demo/Delta पेज का दिखना src/delta_demo_page.py और src/delta_rules_page.py, उनके पीछे का हिसाब backend/delta_demo.py और backend/delta_rules.py • क्रिप्टो paper इंजन backend/crypto_engine.py • सौदे का बोट backend/auto_bot.py, paper सौदे backend/server_paper_positions.py, शेयर-मोमेंटम backend/momentum_paper.py • फ़ोन से सर्वर के पते src/clone_v2_gateway.py, सर्वर के रास्ते backend/clone_v2_gateway.py • ऑप्शन src/option_ticket.py, src/v3_option_position.py • वॉचलिस्ट src/watchlist_policy.py। पेज पर लिखा शब्द जिस फ़ाइल में है, वह अक्सर सिर्फ़ दिखाती है; ग़लत आँकड़ा उसके पीछे वाली फ़ाइल में बनता है।
 - Python 3.9: f-string के अंदर बैकस्लैश नहीं, match/case नहीं, "X | None" वाला type नहीं।
 - हिंदी वाक्य के अंत में "।" (चीनी "。" नहीं)।
 - पुरानी ग़लती (25 दिसंबर): "hटाNone" के लिए ऐसी लाइन बदली गई जहाँ वह शब्द बनता ही नहीं था; जाँच हरी हुई, गड़बड़ी वहीं रही। पहले वह असली लाइन ढूँढो जो ग़लत शब्द छापती है, और बदलाव उसी लाइन पर करो।
