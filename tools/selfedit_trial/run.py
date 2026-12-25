@@ -76,6 +76,51 @@ def js(text):
     try: return json.loads(text[text.index("{"): text.rindex("}") + 1])
     except Exception: return None
 
+def excerpt_new(src, words):
+    lines = src.split("\n"); low = [l.lower() for l in lines]
+    w = []
+    for x in words:
+        x = x.lower()
+        if len(x) >= 3 and x not in w: w.append(x)
+    per = sorted([idx for idx in ([i for i in range(len(low)) if k in low[i]] for k in w) if idx], key=len)
+    hits = []
+    for idx in per:
+        for i in idx[:3]:
+            if i not in hits: hits.append(i)
+        if len(hits) >= 12: break
+    keep = set()
+    for h in hits:
+        t = lines[h].lstrip()
+        if t.startswith(("def ", "fun ", "class ")):
+            ind = len(lines[h]) - len(t); e = h + 1
+            while e < len(lines) and e - h < 160 and (not lines[e].strip() or len(lines[e]) - len(lines[e].lstrip()) > ind): e += 1
+            keep.update(range(max(0, h - 3), e))
+        else: keep.update(j for j in range(h - 40, h + 41) if 0 <= j < len(lines))
+    keep = sorted(keep) or list(range(min(150, len(lines))))
+    out, prev = [], -2
+    for j in keep:
+        if j != prev + 1: out.append("…")
+        out.append(lines[j]); prev = j
+        if sum(len(x) + 1 for x in out) > EXCERPT_TOTAL: break
+    return "\n".join(out) + "\n"
+
+def anchors(request):
+    out = []
+    for q in re.findall(r"['\"‘’“”]([^'\"‘’“”\n]{3,60})['\"‘’“”]", request):
+        if "None" in q:
+            a = q.replace("None", "%s").strip()
+            if a not in out: out.append(a)
+    return out
+
+def anchored(file, line, request):
+    a = anchors(request)
+    if not a: return True
+    li = file.find(line)
+    if li < 0: return False
+    ls = file.split("\n"); n = file[:li].count("\n")
+    win = "\n".join(ls[max(0, n - 3): n + 4 + line.count("\n")])
+    return any(an in win or (lambda p: bool(p) and all(x in win for x in p))([x.strip() for x in an.split("%s") if len(x.strip()) >= 2]) for an in a)
+
 def excerpt(src, words):
     lines = src.split("\n")
     w = [x.lower() for x in words if len(x) >= 3]
@@ -108,12 +153,12 @@ def propose(tk, lane, request, outdir):
         pj = js(a) or {}
     want = [f for f in pj.get("files", []) if f in names][:MAX_FILES]; words = pj.get("words", [])
     log.append("pick (%.0fs): files=%s words=%s" % (sec, want, words))
-    if not want: return log + ["STOP: AI तय नहीं कर पाया कि कौन सी फ़ाइल बदलनी है. raw: " + (a or "")[:300]]
+    if not want: return log + ["STOP: कोई चुनने लायक फ़ाइल नहीं (ताला या AI तय नहीं कर पाया). picked=" + json.dumps(pj.get("files"), ensure_ascii=False)[:200]]
     src, shown = {}, {}
     for n in want:
         c, body = gh("https://api.github.com/repos/%s/contents/%s?ref=%s" % (t["repo"], n, t["base"].replace("/", "%2F")), raw=True)
         src[n] = body
-        shown[n] = excerpt(body, words + (globals()["words"](request) if V2724 else re.split(r"[^\w]+", request))) if len(body) > PER_FILE else body
+        shown[n] = (excerpt_new(body, anchors(request) + words + globals()["words"](request)) if V2724 else excerpt(body, words + re.split(r"[^\w]+", request))) if len(body) > PER_FILE else body
         log.append("  %s: %d chars, %s" % (n, len(body), "EXCERPT %d chars" % len(shown[n]) if len(body) > PER_FILE else "whole"))
     code = "\n\n".join("=== %s%s ===\n%s" % (k, " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " if len(src[k]) > PER_FILE else "", v) for k, v in shown.items())
     fmt = "सिर्फ़ यह JSON: {\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"%s\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम %d edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; %s में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें।" % (want[0], MAX_EDITS, t["lang"])
@@ -147,6 +192,7 @@ def propose(tk, lane, request, outdir):
     for e in edits:
         f, old, new = e.get("file", ""), e.get("old", ""), e.get("new", "")
         if bk and not allowed(f): return log + ["LOCK: %s पर ताला" % f]
+        if bk and not anchored(src.get(f, ""), str(plan.get("line", "")), request): return log + ["STOP proof: named line does not print %s: %r" % (anchors(request), str(plan.get("line", ""))[:160])]
         if bk and not near(src.get(f, ""), str(plan.get("line", "")), old): return log + ["STOP proof: line=%r not found or edit far from it" % str(plan.get("line", ""))[:160]]
         if f not in out: return log + ["STOP: AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: " + f]
         if not old or old == new: return log + ["STOP: एक बदलाव ख़ाली/बराबर था"]
