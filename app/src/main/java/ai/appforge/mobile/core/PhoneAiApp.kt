@@ -102,7 +102,7 @@ internal fun AppCore.phoneAiSection() {
     PhoneEngine.statusView = st
     c.addView(st)
     c.addView(check("local_ai", "सवाल पहले फ़ोन पर समझे (सही टूल/स्रोत चुने); नेट न हो तो छोटा जवाब दे", true).apply { textSize = 13f })
-    c.addView(label("'मॉडल डाउनलोड करें' दबाएँ: मॉडल (लगभग 1.6 GB) सीधे ऐप में आकर अपने-आप जुड़ जाएगा। Wi-Fi पर करें, और पूरा होने तक ऐप खुला रखें। रुक जाए तो फिर दबाएँ, वहीं से आगे चलेगा।", 11f, MUTED))
+    c.addView(label("'⬇ मॉडल डाउनलोड करें' दबाएँ (सिर्फ़ Wi-Fi पर): Bonsai 4B मॉडल (लगभग 0.9 GB) सीधे ऐप में आकर अपने-आप जुड़ जाएगा। Wi-Fi पर करें, और पूरा होने तक ऐप खुला रखें। रुक जाए तो फिर दबाएँ, वहीं से आगे चलेगा।", 11f, MUTED))
     content.addView(c)
     val dl = action(if (PhoneEngine.downloading) "डाउनलोड रोकें" else if (phoneModel() == null) "⬇ मॉडल डाउनलोड करें" else "⬇ मॉडल फिर डाउनलोड", true) { }
     dl.setOnClickListener { if (PhoneEngine.downloading) { PhoneEngine.stopDownload = true; toast("डाउनलोड रोक रहा…") } else askDownloadPhoneModel() }

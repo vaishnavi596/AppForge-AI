@@ -138,3 +138,49 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+  apk-check:
+    # shell APK release: only for a commit on main whose message has [apk], signed with the permanent key, and only after
+    # the emulator shows that it installs, opens and loads the downloaded code
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[apk]')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      WANT_SHA: "4d:b3:49:83:f2:52:ee:fd:9c:ba:87:c0:70:b1:33:fb:84:e1:cb:4d:16:94:e5:b2:9c:f4:7f:05:78:5a:28:f6"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: appforge-ai-debug-apk
+          path: apk
+      - name: Signed with the permanent key?
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          GOT=$("$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs apk/app-debug.apk | grep -i "SHA-256 digest" | head -1 | awk '{print $NF}' | sed 's/../&:/g;s/:$//' | tr 'A-F' 'a-f')
+          echo "APK certificate SHA-256: $GOT"
+          [ "$GOT" = "$WANT_SHA" ] || { echo "not the permanent key: no release"; exit 1; }
+          ls -la apk/
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Installs, opens and loads the downloaded code (emulator)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash .github/apk-check.sh
+      - name: Release (public download, no login; only on main, after the owner's yes)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -o 'versionName = "[0-9.]*"' app/build.gradle.kts | grep -o '[0-9.]*')
+          cp apk/app-debug.apk "4G-AI-$VER.apk"
+          gh release create "apk-v$VER-${GITHUB_RUN_NUMBER}" "4G-AI-$VER.apk" --title "4G AI APK $VER" --notes "पक्की चाबी से साइन (SHA-256 $WANT_SHA). एमुलेटर पर खुलना और नया कोड चलना जाँचा गया." --target "$GITHUB_SHA"
+          echo "RELEASE https://github.com/${{ github.repository }}/releases/download/apk-v$VER-${GITHUB_RUN_NUMBER}/4G-AI-$VER.apk"

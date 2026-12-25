@@ -153,10 +153,16 @@ internal fun AppCore.renderNotebook() {
         rc.addView(label("'याद:' वाली बातें ऐप ने खुद याद में जोड़ दीं। 'कोड:' वाली सिर्फ़ सुझाव हैं — चैट में 'ऐप बदलो: …' लिखकर लगवाओ (CI हरी होने पर ही लगेगा)।", 11f, MUTED))
         content.addView(rc)
     }
-    content.addView(action("☁ अभी बैकअप जाँचें/करें") {
-        bk.text = "जाँच चल रही है…"
-        Thread { val r = try { MemorySync.diagnose(secrets.get("github") ?: "", notebook) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
-            runOnUiThread { bk.text = r } }.start()
+    content.addView(action("☁ अभी पूरा बैकअप करें (याद, चैट, सूचियाँ, सेटिंग)") {   // 2.72.2: everything that can come back after a reinstall, in one press
+        bk.text = "बैकअप चल रहा है…"
+        Thread {
+            val tk = secrets.get("github") ?: ""
+            val r = try { MemorySync.diagnose(tk, notebook) } catch (e: Exception) { "⚠ याद: " + e.javaClass.simpleName }
+            val ch = try { MemorySync.chatBackup(tk, prefs.getString("chat_v2", "[]") ?: "[]").ifBlank { "चैट बैकअप: टोकन नहीं" } } catch (e: Exception) { "⚠ चैट: " + e.javaClass.simpleName }
+            val st = try { MemorySync.settingsBackup(tk, prefs).ifBlank { "सेटिंग बैकअप: टोकन नहीं" } } catch (e: Exception) { "⚠ सेटिंग: " + e.javaClass.simpleName }
+            val at = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date())
+            runOnUiThread { bk.text = r + "\n" + ch + " • " + st + " • समय " + at + "\n(चाबियाँ और BOT KING लॉगिन कभी बैकअप में नहीं जाते: नया ऐप लगाने के बाद दोबारा डालें)" }
+        }.start()
     })
     val items = notebook.all().reversed()
     if (items.isEmpty()) content.addView(label("अभी कुछ सेव नहीं है।", 13f, MUTED))

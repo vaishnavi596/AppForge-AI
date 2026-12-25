@@ -1,6 +1,6 @@
 package ai.appforge.mobile.core
 
-/** 2.46.0: the phone's own small AI (suggested Qwen2.5 1.5B, ~1.6 GB .task file; Gemma 3 1B as the light one). Pure Kotlin parts: what it is asked, how its answer is read,
+/** 2.46.0: the phone's own small AI (2.72.0: suggested Ternary Bonsai 4B, 0.9 GB .gguf; the older .task models still load). Pure Kotlin parts: what it is asked, how its answer is read,
  *  and the fixed check. The phone side (engine, model file, settings) is in PhoneAiApp.kt. */
 object PhoneAi {
     val TOOLS = listOf("clock", "phone", "list", "memory", "file", "github", "none")
