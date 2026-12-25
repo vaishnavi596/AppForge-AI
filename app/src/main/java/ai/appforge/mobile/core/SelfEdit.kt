@@ -133,7 +133,7 @@ object SelfEdit {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
         if (bigOnly) {   // 2.72.5: code is written by the big model only; small ones pick files and read
-            if (nv.isNotBlank()) repeat(2) { tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000) }) }   // its thinking eats tokens: 3,500 left empty answers   // an empty or broken answer gets one more go on the same big model
+            if (nv.isNotBlank()) repeat(2) { tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000, thinkBudget = 3000) }) }   // its thinking ate every token (8,000 of 8,000 on 25 Dec): thinking stops at 3,000, the rest is for the answer   // an empty or broken answer gets one more go on the same big model
         } else if (nv.isNotBlank()) {
             tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
             tries.add("NVIDIA-2" to { AiClient.nvidia(nv, h, SYS, AiClient.NV_BACKUP) })
@@ -349,13 +349,13 @@ object SelfEdit {
             plan = p0 ?: return "⚠ बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + ") अभी बदलाव नहीं लिख पाया ($who)। छोटे मॉडल से कोड नहीं लिखवाते — कुछ नहीं बदला, थोड़ी देर बाद दोबारा कहें"
             writer = who
         } else {
-            val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000)   // 2.72.5: the big model writes
+            val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000, thinkBudget = 3000)   // 2.72.5: the big model writes
             if (first.error != null) return "⚠ बड़ा मॉडल (NVIDIA) अभी नहीं चला: " + first.error!!.take(80) + " — छोटे मॉडल से कोड नहीं लिखवाते, कुछ नहीं बदला"
             plan = json(first.text) ?: return "⚠ AI का जवाब JSON में नहीं था — दोबारा कहें"
         }
         val revPrompt = "कोड:\n$code\n\nअनुरोध: $request\nप्रस्तावित बदलाव: ${plan}\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या ${t.lang} चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n" + (if (proof) fmtX else fmt)
         if (proof) askCode(nv, guide + revPrompt, bigOnly = true) { it.optJSONArray("edits") != null && it.optString("line").isNotBlank() }.first?.let { plan = it }   // 2.72.5: a review that rewrites is writing, so the big model only
-        else { val rev = AiClient.nvidia(nv, listOf(ChatTurn("user", revPrompt)), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
+        else { val rev = AiClient.nvidia(nv, listOf(ChatTurn("user", revPrompt)), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000, thinkBudget = 3000); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
         val edits = plan.optJSONArray("edits") ?: return "⚠ AI ने कोई बदलाव नहीं दिया"
         if (edits.length() == 0 || edits.length() > MAX_EDITS) return "⚠ बदलावों की गिनती ठीक नहीं (${edits.length()})"
         val out = HashMap<String, String>(src)
