@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.72.2"
+        const val VERSION = "2.72.3"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -85,6 +85,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     internal val camRequest = 43   // 2.40.0: photo from the phone's own camera app
     internal val vidRequest = 44   // 2.40.0: video from the phone's own camera app
     internal val modelRequest = 46   // 2.46.0: the phone AI's model file
+    internal val keyFileRequest = 47   // 2.72.3: the sealed keys file
     @Volatile internal var examLast: Exam.Result? = null
     @Volatile internal var pendingImgSmall: String = ""   // 2.28.0: the same picture, small enough for NVIDIA's inline limit
     @Volatile internal var pendingImg: String? = null   // 2.27.0: a picked picture (JPEG, base64) waiting for the question
@@ -209,6 +210,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     override fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == imgRequest && resultCode == Activity.RESULT_OK) { if (!loadDoc(data)) loadPicked(data); return }
         if (requestCode == modelRequest && resultCode == Activity.RESULT_OK) { loadPhoneModel(data); return }
+        if (requestCode == keyFileRequest && resultCode == Activity.RESULT_OK) { keyImportFile(data); return }
         if (requestCode == camRequest || requestCode == vidRequest) { onCaptured(requestCode == vidRequest, resultCode, data); return }
         if (requestCode == voiceRequest && resultCode == Activity.RESULT_OK) {
             val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return

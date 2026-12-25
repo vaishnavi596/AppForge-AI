@@ -66,8 +66,25 @@ internal fun AppCore.renderSettings(tab: String = prefs.getString("set_tab", "ke
     }
 }
 
+/** 2.72.0: after a reinstall the GitHub key brings back memory, chat, lists and settings at once (2.72.3: also after "चाबियाँ वापस लाएँ"). */
+internal fun AppCore.afterGithubKey(v: String) {
+    lastRestoreCall = System.currentTimeMillis()
+    Thread {
+        val m = try { MemorySync.restore(v, notebook) } catch (e: Exception) { "" }
+        val s = try { MemorySync.settingsRestore(v, prefs) } catch (e: Exception) { "" }
+        val ch = try { if (chat.isEmpty()) MemorySync.chatRestore(v) else "" } catch (e: Exception) { "" }
+        runOnUiThread {
+            if (ch.length > 2) try { prefs.edit().putString("chat_v2", ch).apply(); loadChat() } catch (e: Exception) { }
+            val l = listOf(m, s).filter { it.isNotBlank() }.joinToString(" • ")
+            if (l.isNotBlank()) toast(l)
+        }
+    }.start()
+}
+internal var lastRestoreCall = 0L
+
 private fun AppCore.setKeys() {
     content.addView(label("चाबियाँ इसी फ़ोन के ताले (Android Keystore) में रहती हैं; APK या GitHub में नहीं जातीं।", 11f, MUTED))
+    keyCarryCard()
     listOf(Triple("nvidia", "NVIDIA", "nvapi-…"), Triple("gemini", "Gemini", "AIza…"), Triple("claude", "Claude", "sk-ant-…"), Triple("groq", "Groq (तीसरा AI, console.groq.com पर बनी चाबी)", "gsk_…"), Triple("github", "GitHub", "github_pat_…"), Triple("fixcode", "सुधार-कोड", "आपका छोटा कोड")).forEach { (k, name, hint) ->
         val c = card()
         c.orientation = LinearLayout.HORIZONTAL
@@ -102,16 +119,7 @@ private fun AppCore.keyDialog(k: String, name: String, hint: String) {
                 secrets.put(k, v)
                 if (k == "claude") AiClient.claudeModelId = ""
                 if (k == "nvidia") Thread { try { AiClient.nvidiaCheckAvailable(v) } catch (e: Exception) { } }.start()
-                if (k == "github") Thread {   // 2.72.0: after a reinstall the GitHub key brings back memory, chat, lists and settings at once
-                    val m = try { MemorySync.restore(v, notebook) } catch (e: Exception) { "" }
-                    val s = try { MemorySync.settingsRestore(v, prefs) } catch (e: Exception) { "" }
-                    val ch = try { if (chat.isEmpty()) MemorySync.chatRestore(v) else "" } catch (e: Exception) { "" }
-                    runOnUiThread {
-                        if (ch.length > 2) try { prefs.edit().putString("chat_v2", ch).apply(); loadChat() } catch (e: Exception) { }
-                        val l = listOf(m, s).filter { it.isNotBlank() }.joinToString(" • ")
-                        if (l.isNotBlank()) toast(l)
-                    }
-                }.start()
+                if (k == "github") afterGithubKey(v)
                 toast("$name चाबी ताले में सेव")
             }
             renderSettings("keys")
