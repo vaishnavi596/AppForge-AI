@@ -186,7 +186,7 @@ object SelfEdit {
             try {
                 store?.edit()?.apply {
                     if (v == null) remove("selfedit_pending") else putString("selfedit_pending", JSONObject().put("b", v.branch).put("s", v.summary).put("f", org.json.JSONArray(v.files)).put("t", listOf(APP, TV, BK).indexOf(v.target)).toString())
-                }?.apply()
+                }?.commit()   // 2.72.6: on disk at once, a phone that goes off a second later still knows the branch
             } catch (_: Exception) {}
         }
 
@@ -199,7 +199,17 @@ object SelfEdit {
             val f = j.getJSONArray("f")
             pend = Pending(j.getString("b"), j.getString("s"), List(f.length()) { f.getString(it) }, listOf(APP, TV, BK).getOrElse(j.getInt("t")) { APP })
         } catch (_: Exception) {}
+        if (job == null) job = SelfJob.fromJson(p.getString(SelfJob.KEY, null))
     }
+
+    /** 2.72.6: the job written down at every stage (see SelfJob). */
+    @Volatile var job: SelfJob.Job? = null
+    private fun saveJob(j: SelfJob.Job?) {
+        job = j
+        try { store?.edit()?.apply { if (j == null) remove(SelfJob.KEY) else putString(SelfJob.KEY, SelfJob.toJson(j)) }?.commit() } catch (_: Exception) {}   // commit: on disk before the next step
+    }
+    fun hasJob(): Boolean = job != null || (store?.getString(SelfJob.KEY, null) != null)
+    private fun targetOf(i: Int) = listOf(APP, TV, BK).getOrElse(i) { APP }
 
     internal fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -377,6 +387,7 @@ object SelfEdit {
         if (rc != 200) return "⚠ ${t.base} की जानकारी नहीं मिली (HTTP $rc)"
         val sha = JSONObject(rt).getJSONObject("object").getString("sha")
         val branch = "self/" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        job?.let { saveJob(it.copy(branch = branch)) }   // 2.72.6: noted before it exists, so a half-made branch is found and removed after a restart
         val (bc, _) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
         if (bc != 201) return "⚠ नई शाखा नहीं बनी (HTTP $bc) — टोकन में इस रेपो के लिए 'Contents: Read and write' चाहिए"
         val changed = ArrayList<String>()
@@ -440,10 +451,32 @@ object SelfEdit {
     @Volatile var cancel = false
 
     /** 2.15: after an app restart the waiting change is picked up again: wait for CI, then merge (4G AI) or report. */
-    fun resume(gh: String, say: (String) -> Unit) {
-        val p = pending ?: return
+    fun resume(gh: String, say: (String) -> Unit) = resume(gh, "", say)
+
+    /** 2.72.6: on opening the app, an unfinished job carries on from the stage it reached; a finished stage is never repeated. */
+    fun resume(gh: String, nv: String, say: (String) -> Unit) {
         cancel = false
-        say("⏱ रुका काम फिर शुरू: CI देख रहा हूँ (${p.branch})")
+        val j = job
+        val pb = pending?.branch
+        val t = j?.let { targetOf(it.t) } ?: pending?.target ?: APP
+        val onGh = j != null && j.stage == "writing" && j.branch.isNotEmpty() && pb == null &&
+            call("GET", "https://api.github.com/repos/${t.repo}/git/ref/heads/" + j.branch, gh).first == 200
+        val act = SelfJob.plan(j, pb, onGh)
+        if (act == SelfJob.Act.NONE) { if (j != null) saveJob(null); return }
+        say(SelfJob.line(j, act, pb))
+        if (j != null) { keepFiles = j.keep; lastChange = j.last }
+        when (act) {
+            SelfJob.Act.REWRITE_DROP_BRANCH -> { call("DELETE", "https://api.github.com/repos/${t.repo}/git/refs/heads/${j!!.branch}", gh); run(gh, nv, t, say, false) }
+            SelfJob.Act.REWRITE -> run(gh, nv, t, say, false)
+            SelfJob.Act.WAIT_CI -> if (j != null) { if (j.stage != "ci" || j.branch != pb) saveJob(j.copy(stage = "ci", branch = pb ?: j.branch)); run(gh, nv, t, say, true) } else oldResume(gh, say)
+            SelfJob.Act.READY -> say(check(gh))
+            SelfJob.Act.NONE -> {}
+        }
+    }
+
+    /** 2.15: after an app restart the waiting change (no job noted, older version) is picked up again: wait for CI, then merge (4G AI) or report. */
+    private fun oldResume(gh: String, say: (String) -> Unit) {
+        val p = pending ?: return
         var state = "running"
         for (i in 1..45) {
             if (cancel) { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
@@ -453,17 +486,18 @@ object SelfEdit {
             try { Thread.sleep(20000L) } catch (e: Exception) { }
         }
         when (state) {
-            "success" -> say(if (p.target === APP) apply(gh) else check(gh) + "\n(${p.target.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")
+            "success" -> say(if (p.target === APP) apply(gh) else check(gh))
             "running", "none" -> say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें")
             else -> say("❌ CI लाल। 'रद्द' कहें और अनुरोध दोबारा दें (main सुरक्षित)")
         }
     }
 
     /** Waits for CI on the pending branch: "success" / "failure" / "running" / "none" / "cancel". */
-    private fun waitCi(gh: String, p: Pending, say: (String) -> Unit): String {
+    private fun waitCi(gh: String, p: Pending, say: (String) -> Unit, from: Int = 1): String {
         var state = "running"
-        for (i in 1..45) {   // up to ~15 min
+        for (i in from.coerceIn(1, 45)..45) {   // up to ~15 min
             if (cancel) return "cancel"
+            job?.let { if (it.branch == p.branch) saveJob(it.copy(checks = i)) }   // 2.72.6: how far the check got survives a restart
             say("⏱ CI चल रहा है • जाँच $i/45")
             try { Thread.sleep(20000L) } catch (e: Exception) { }
             state = ci(gh, p.target, p.branch)
@@ -498,20 +532,40 @@ object SelfEdit {
         return done.joinToString("\n")
     }
 
+    /** 2.72.6: said once at the start, so the wait is no surprise. */
+    const val WAIT_LINE = "GitHub की जाँच में आम तौर पर 5-10 मिनट लगते हैं। इस बीच आप ऐप से बाहर जा सकते हैं या स्क्रीन बंद कर सकते हैं, काम पीछे चलता रहेगा (ऊपर सूचना दिखेगी)। फ़ोन बंद हो जाए तो ऐप खोलते ही वहीं से आगे चलेगा।"
+
     fun auto(gh: String, nv: String, request: String, t: Target = APP, say: (String) -> Unit) {
-        var req = request
+        pending?.let { say("⚠ पिछला बदलाव (${it.branch}) अभी बाक़ी है: 'लगाओ' या 'रद्द' कहें"); return }   // 2.72.6: the waiting job's notes stay as they are
         cancel = false
         keepFiles = emptyList(); lastChange = ""   // 2.72.5: a new job starts clean; its own tries keep their files
+        saveJob(SelfJob.Job(request, request, listOf(APP, TV, BK).indexOf(t).coerceAtLeast(0), 1, "writing", at = System.currentTimeMillis()))
+        say(WAIT_LINE)
+        run(gh, nv, t, say, false)
+    }
+
+    /** The job's loop; it reads and writes [job] at every stage. resumeCi = the branch is already pushed: go straight to the check. */
+    private fun run(gh: String, nv: String, t: Target, say: (String) -> Unit, resumeCi: Boolean) {
         var lastErrs: List<CiErrors.CiError> = emptyList()   // errors of the previous failed try: learned when a later try turns green
-        for (attempt in 1..3) {
-            if (cancel) { say("⏹ रोक दिया — main में कुछ नहीं बदला"); return }
-            say("⏱ AI से बदलाव बनवा रहा (कोशिश $attempt/3)")
-            val r = propose(gh, nv, req, t)
-            if (cancel) { if (pending != null) discard(gh); say("⏹ रोक दिया — बदलाव हटा दिया, main वैसा ही है"); return }
-            if (!r.startsWith("🛠")) { say(r); return }
-            val p = pending ?: return
-            say("🛠 कोशिश $attempt: ${p.summary}\nफ़ाइलें: ${p.files.joinToString()}\nCI जाँच रहा है, हरा होते ही ख़ुद लग जाएगा।")
-            var state = waitCi(gh, p, say)
+        var skipWrite = resumeCi
+        while (true) {
+            val j = job ?: return
+            val attempt = j.attempt
+            val request = j.req
+            if (cancel) { saveJob(null); say("⏹ रोक दिया — main में कुछ नहीं बदला"); return }
+            if (!skipWrite) {
+                saveJob(j.copy(stage = "writing", branch = "", checks = 0))
+                say("⏱ AI से बदलाव बनवा रहा (कोशिश $attempt/3)")
+                val r = propose(gh, nv, j.cur, t)
+                if (cancel) { if (pending != null) discard(gh) else saveJob(null); say("⏹ रोक दिया — बदलाव हटा दिया, main वैसा ही है"); return }
+                if (!r.startsWith("🛠")) { saveJob(null); say(r); return }
+                val p0 = pending ?: run { saveJob(null); return }
+                saveJob((job ?: j).copy(stage = "ci", branch = p0.branch, keep = keepFiles, last = lastChange, checks = 0))
+                say("🛠 कोशिश $attempt: ${p0.summary}\nफ़ाइलें: ${p0.files.joinToString()}\nGitHub जाँच चल रही है। " + (if (t === APP) "हरी होते ही ख़ुद लग जाएगा।" else if (t.draftOnly) "हरी होने पर आप 'लगाओ' लिखेंगे, तो सिर्फ़ एक मसौदा (draft PR) बनेगा।" else "हरी होने पर आपकी मंज़ूरी के बाद ही लगेगा।"))
+            }
+            val p = pending ?: run { saveJob(null); return }
+            var state = waitCi(gh, p, say, if (skipWrite) (job?.checks ?: 1) else 1)
+            skipWrite = false
             var errs: List<CiErrors.CiError> = emptyList()
             if (state == "failure") {   // 2.40.0: read the REAL errors; the sure-fix book tries first (no AI)
                 errs = try { CiErrors.fetch(gh, p.target.repo, p.branch) } catch (e: Exception) { emptyList() }
@@ -526,29 +580,35 @@ object SelfEdit {
             if (state == "cancel") { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
             if (state == "success") {
                 if (lastErrs.isNotEmpty()) FixBook.learn(store, lastErrs, p.summary)   // this try fixed what the last one broke: remember how
-                logTry(gh, t, request, "CI हरा, शाखा ${p.branch}"); say(if (t === APP) apply(gh) else check(gh) + (if (t.draftOnly) "\n('लगाओ' लिखने पर सिर्फ़ एक मसौदा (draft PR) बनेगा; असली शाखा, सर्वर और फ़ोन नहीं बदलेंगे)" else "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")); return
+                logTry(gh, t, request, "CI हरा, शाखा ${p.branch}")
+                if (t === APP) { saveJob(null); say(apply(gh)) }
+                else { job?.let { saveJob(it.copy(stage = "green")) }; say(check(gh) + (if (t.draftOnly) "" else "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")) }
+                return
             }
-            if (state == "running" || state == "none") { say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें"); return }
+            if (state == "running" || state == "none") { say("⏳ GitHub जाँच बहुत देर लगा रही है। शाखा ${p.branch} बची है; ऐप खोलने पर फिर देखूँगा, या 'जाँचो' कहें"); return }
             val steps = failedSteps(gh, p.target, p.branch)
             logTry(gh, t, request, "CI लाल (कोशिश $attempt): $steps")
+            val keepNow = keepFiles; val lastNow = lastChange
             discard(gh)
             val errText = CiErrors.brief(errs, 8)
             val hint = FixBook.hints(store, errs)
             if (errs.isNotEmpty()) lastErrs = errs
-            if (attempt == 3) { say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)" + (if (errText.isNotEmpty()) "\n$errText" else "") + "\nmain सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
+            if (attempt == 3) { saveJob(null); say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)" + (if (errText.isNotEmpty()) "\n$errText" else "") + "\nmain सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
             say("❌ CI लाल (फेल: $steps)। बदलाव हटाकर दूसरा तरीका आज़मा रहा हूँ…")
-            req = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}." +
-                (if (lastChange.isNotEmpty()) "\nतुम्हारे पिछले बदलाव ने यह किया (यह काम नहीं आया, इसे मत दोहराओ):\n" + lastChange.take(1200) else "") +
+            val next = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}." +
+                (if (lastNow.isNotEmpty()) "\nतुम्हारे पिछले बदलाव ने यह किया (यह काम नहीं आया, इसे मत दोहराओ):\n" + lastNow.take(1200) else "") +
                 (if (errText.isNotEmpty()) "\nCI की असली ग़लतियाँ (फ़ाइल:लाइन — संदेश):\n$errText" else "") +
                 (if (hint.isNotEmpty()) "\nपहले के सफल सुधार से सीख:\n$hint" else "") +
                 "\nइस बार इन्हीं ग़लतियों को ठीक करो, कम और सुरक्षित बदलाव करो, कम्पाइल पक्का करो।)"
+            keepFiles = keepNow; lastChange = lastNow
+            saveJob(j.copy(cur = next, attempt = attempt + 1, stage = "writing", branch = "", keep = keepNow, last = lastNow, checks = 0))
         }
     }
 
     fun check(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         return when (ci(gh, p.target, p.branch)) {
-            "success" -> "✅ ${p.target.key}: CI हरा। 'लगाओ' कहें तो ${p.target.base} में मिलकर चालू होगा"
+            "success" -> if (p.target.draftOnly) "✅ ${p.target.key}: GitHub जाँच हरी। 'लगाओ' लिखें तो सिर्फ़ एक मसौदा (draft PR) बनेगा; असली शाखा, सर्वर और फ़ोन वैसे ही रहेंगे" else "✅ ${p.target.key}: CI हरा। 'लगाओ' कहें तो ${p.target.base} में मिलकर चालू होगा"
             "running", "none" -> "⏳ CI अभी चल रहा है (2-4 मिनट) — फिर 'जाँचो' कहें"
             else -> "❌ CI लाल: बदलाव में गड़बड़ है। 'रद्द' कहें और अनुरोध दोबारा दें (main सुरक्षित)"
         }
@@ -563,7 +623,7 @@ object SelfEdit {
                 .put("body", "4G AI ने यह बदलाव लिखा। CI हरा है। असली शाखा में अपने-आप नहीं जाएगा: जाँच के बाद ही मिलेगा।\n\nफ़ाइलें: " + p.files.joinToString()).toString())
             if (c != 201) { logTry(gh, p.target, p.summary, "मसौदा नहीं बना HTTP $c"); return "⚠ मसौदा (draft PR) नहीं बना (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है" }
             val num = try { JSONObject(t).optInt("number") } catch (e: Exception) { 0 }
-            pending = null
+            pending = null; saveJob(null)
             logTry(gh, p.target, p.summary, "मसौदा #$num बना, शाखा ${p.branch}")
             return "📝 ${p.target.key}: मसौदा #$num बना (शाखा ${p.branch})। असली शाखा, सर्वर और फ़ोन वैसे ही हैं; जाँच के बाद ही मिलेगा।"
         }
@@ -571,7 +631,7 @@ object SelfEdit {
         val (c, t) = call("POST", "https://api.github.com/repos/${p.target.repo}/merges", gh, JSONObject().put("base", p.target.base).put("head", p.branch).put("commit_message", "self-edit: " + p.summary.take(80)).toString())
         if (c != 201 && c != 204) return "⚠ main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है"
         call("DELETE", "https://api.github.com/repos/${p.target.repo}/git/refs/heads/${p.branch}", gh)
-        pending = null
+        pending = null; saveJob(null)
         if (p.target === APP && prev.isNotEmpty()) {   // 2.40.0: marks before; the new code is examined again and undone if they drop
             val mergeSha = try { JSONObject(t).optString("sha") } catch (e: Exception) { "" }
             if (mergeSha.isNotEmpty()) try { Guard.record(store, p.target.repo, prev, mergeSha, p.summary) } catch (e: Throwable) { }
@@ -582,7 +642,7 @@ object SelfEdit {
     fun discard(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         call("DELETE", "https://api.github.com/repos/${p.target.repo}/git/refs/heads/${p.branch}", gh)
-        pending = null
+        pending = null; saveJob(null)
         return "🗑 बदलाव हटा दिया, main वैसा ही है"
     }
 }

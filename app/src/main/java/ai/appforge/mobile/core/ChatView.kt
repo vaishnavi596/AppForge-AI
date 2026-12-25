@@ -73,10 +73,10 @@ internal fun AppCore.loadChat() {
     }
 }
 
-internal fun AppCore.saveChat() {
+internal fun AppCore.saveChat(now: Boolean = false) {
     val arr = JSONArray()
     chat.takeLast(60).forEach { arr.put(JSONObject().put("r", it.role).put("t", it.text).put("s", it.src).put("q", it.q)) }
-    prefs.edit().putString("chat_v2", arr.toString()).apply()
+    prefs.edit().putString("chat_v2", arr.toString()).let { if (now) it.commit() else it.apply() }   // 2.72.6: the owner's own message is on disk before any network call
     try { val js = arr.toString(); MemorySync.chatSchedule({ secrets.get("github") ?: "" }, { prefs.getString("chat_v2", js) ?: js }) } catch (e: Exception) { }
 }
 
@@ -340,9 +340,10 @@ internal fun AppCore.renderChat() {
         val gh0 = secrets.get("github") ?: ""
         runSelfJob("GitHub काम देखना") { say -> FixAgent.resume(gh0, say)?.let { fixOutcome(gh0, it, say) } }
     }
-    else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null }) {   // 2.15: app reopened with a change waiting: carry on
+    else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null || it.hasJob() }) {   // 2.15 / 2.72.6: app reopened with an unfinished job: carry on from its stage
         selfResumed = true
-        runSelfJob("बदलाव जारी") { say -> SelfEdit.resume(secrets.get("github") ?: "", say) }
+        SelfEdit.groqKey = secrets.get("groq") ?: ""; SelfEdit.orKey = secrets.get("openrouter") ?: ""
+        runSelfJob("अधूरा काम जारी") { say -> SelfEdit.resume(secrets.get("github") ?: "", secrets.get("nvidia") ?: "", say) }
     }
     else {   // 2.10.0: an unfinished question (app was closed / killed / net lost) is picked up again, at most twice
         val pq = prefs.getString("pending_q", "") ?: ""
@@ -359,7 +360,7 @@ internal fun AppCore.renderChat() {
 internal fun AppCore.add(m: Msg) {
     chat.add(m)
     if (m.role == "model") rememberList(m.text)   // 2.45.0: a numbered list is kept whole for "N नंबर" later
-    saveChat()
+    saveChat(now = m.role == "user")
     val v = bubble(m)
     if (m.role == "user") lastUserView = v
     insertInChat(v)
