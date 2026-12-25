@@ -1,0 +1,123 @@
+"""Replays 4G AI 2.72.3 SelfEdit.propose (BOT KING / TV) on a GitHub runner with the owner's AI keys from repo secrets.
+Same file filter, same prompts, same excerpt and the same exact-once apply rule. It writes nothing to any repo: it prints the result
+and saves the patched files as an artifact."""
+import json, os, re, sys, base64, urllib.request, difflib, time, pathlib
+
+SYS = "आप अनुभवी सॉफ़्टवेयर इंजीनियर हैं। सिर्फ़ मांगा गया JSON लौटाएँ, कोई और शब्द नहीं। कोड सिर्फ़ उन्हीं फ़ाइलों से लें जो आपको दी गईं; कोई नाम गढ़ें नहीं।"
+MAX_FILES, PER_FILE, EXCERPT_TOTAL, MAX_EDITS = 5, 45000, 45000, 12
+TARGETS = {
+    "BK": dict(key="BOT KING", repo="vaishnavi596/volume-king", base="pilot/v1-pure-original-clone-phone-20261120", prefixes=["backend/", "src/", "tests/"], exts=[".py"], lang="Python 3.9"),
+    "TV": dict(key="TV ऐप", repo="vaishnavi596/tv-app", base="main", prefixes=["src/", "tools/", "tests/"], exts=[".py"], lang="Python (Flet)"),
+}
+GH = os.environ.get("GITHUB_TOKEN", "")
+
+def http(url, data=None, headers=None, timeout=180):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:
+        return -1, type(e).__name__ + " " + str(e)
+
+def gh(url, raw=False):
+    h = {"Authorization": "Bearer " + GH, "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json"}
+    return http(url, headers=h)
+
+def ask(lane, prompt):
+    t0 = time.time()
+    if lane.startswith("gemini:"):
+        model = lane.split(":", 1)[1]
+        body = {"systemInstruction": {"parts": [{"text": SYS}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+        c, t = http("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s" % (model, os.environ["GEMINI_API_KEY"]),
+                    json.dumps(body).encode(), {"Content-Type": "application/json"}, timeout=240)
+        if c != 200: return None, "HTTP %s %s" % (c, t[:200]), time.time() - t0
+        try: return "".join(p.get("text", "") for p in json.loads(t)["candidates"][0]["content"]["parts"]), None, time.time() - t0
+        except Exception as e: return None, "parse " + t[:200], time.time() - t0
+    model = lane.split(":", 1)[1]
+    body = {"model": model, "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": prompt}], "max_tokens": 8000, "temperature": 0.2}
+    c, t = http("https://integrate.api.nvidia.com/v1/chat/completions", json.dumps(body).encode(),
+                {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"]}, timeout=300)
+    if c != 200: return None, "HTTP %s %s" % (c, t[:200]), time.time() - t0
+    try: return json.loads(t)["choices"][0]["message"].get("content") or "", None, time.time() - t0
+    except Exception: return None, "parse " + t[:200], time.time() - t0
+
+def js(text):
+    try: return json.loads(text[text.index("{"): text.rindex("}") + 1])
+    except Exception: return None
+
+def excerpt(src, words):
+    lines = src.split("\n")
+    w = [x.lower() for x in words if len(x) >= 3]
+    hits = [i for i in range(len(lines)) if any(k in lines[i].lower() for k in w)][:10]
+    keep = sorted({j for i in hits for j in range(i - 40, i + 41) if 0 <= j < len(lines)}) or list(range(min(150, len(lines))))
+    out, prev = [], -2
+    for j in keep:
+        if j != prev + 1: out.append("…")
+        out.append(lines[j]); prev = j
+        if sum(len(x) + 1 for x in out) > EXCERPT_TOTAL: break
+    return "\n".join(out) + "\n"
+
+def propose(tk, lane, request, outdir):
+    t = TARGETS[tk]; log = []
+    c, txt = gh("https://api.github.com/repos/%s/git/trees/%s?recursive=1" % (t["repo"], t["base"].replace("/", "%2F")))
+    tree = json.loads(txt).get("tree", [])
+    names = [o["path"] for o in tree if o["type"] == "blob" and any(o["path"].startswith(p) for p in t["prefixes"]) and any(o["path"].endswith(e) for e in t["exts"]) and "__pycache__" not in o["path"]]
+    log.append("files offered: %d (first 400 shown to the AI)" % len(names))
+    pick_prompt = ("%s (%s) की फ़ाइलें: " % (t["key"], t["lang"])) + ", ".join(names[:400]) + "\nमालिक का अनुरोध: " + request + \
+        "\nकौन सी (अधिकतम %d) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"%s\"],\"words\":[\"शब्द\"]}" % (MAX_FILES, names[0])
+    a, err, sec = ask(lane, pick_prompt)
+    if err: return log + ["pick FAILED: " + err]
+    pj = js(a) or {}
+    want = [f for f in pj.get("files", []) if f in names][:MAX_FILES]; words = pj.get("words", [])
+    log.append("pick (%.0fs): files=%s words=%s" % (sec, want, words))
+    if not want: return log + ["STOP: AI तय नहीं कर पाया कि कौन सी फ़ाइल बदलनी है. raw: " + (a or "")[:300]]
+    src, shown = {}, {}
+    for n in want:
+        c, body = gh("https://api.github.com/repos/%s/contents/%s?ref=%s" % (t["repo"], n, t["base"].replace("/", "%2F")), raw=True)
+        src[n] = body
+        shown[n] = excerpt(body, words + re.split(r"[^\w]+", request)) if len(body) > PER_FILE else body
+        log.append("  %s: %d chars, %s" % (n, len(body), "EXCERPT %d chars" % len(shown[n]) if len(body) > PER_FILE else "whole"))
+    code = "\n\n".join("=== %s%s ===\n%s" % (k, " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " if len(src[k]) > PER_FILE else "", v) for k, v in shown.items())
+    fmt = "सिर्फ़ यह JSON: {\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"%s\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम %d edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; %s में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें।" % (want[0], MAX_EDITS, t["lang"])
+    a, err, sec = ask(lane, "कोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt))
+    if err: return log + ["edit FAILED: " + err]
+    plan = js(a)
+    if not plan: return log + ["STOP: AI का जवाब JSON में नहीं था. raw: " + (a or "")[:400]]
+    log.append("edit (%.0fs): %s" % (sec, plan.get("summary", "")))
+    a, err, sec = ask(lane, "कोड:\n%s\n\nअनुरोध: %s\nप्रस्तावित बदलाव: %s\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या %s चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n%s" % (code, request, json.dumps(plan, ensure_ascii=False), t["lang"], fmt))
+    if not err:
+        r = js(a)
+        if r and isinstance(r.get("edits"), list): plan = r; log.append("review (%.0fs): took the reviewed plan" % sec)
+        else: log.append("review (%.0fs): unusable, kept first plan" % sec)
+    else: log.append("review FAILED: " + err)
+    edits = plan.get("edits") or []
+    if not edits or len(edits) > MAX_EDITS: return log + ["STOP: बदलावों की गिनती ठीक नहीं (%d)" % len(edits)]
+    out = dict(src)
+    for e in edits:
+        f, old, new = e.get("file", ""), e.get("old", ""), e.get("new", "")
+        if f not in out: return log + ["STOP: AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: " + f]
+        if not old or old == new: return log + ["STOP: एक बदलाव ख़ाली/बराबर था"]
+        n = out[f].count(old)
+        if n != 1: return log + ["STOP: %s में 'old' टुकड़ा %d बार मिला (ठीक 1 चाहिए). old=%r" % (f, n, old[:200])]
+        out[f] = out[f].replace(old, new)
+    for f in out:
+        if out[f] != src[f]:
+            p = pathlib.Path(outdir) / f; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(out[f], encoding="utf-8")
+            log.append("DIFF %s:\n" % f + "".join(difflib.unified_diff(src[f].splitlines(True), out[f].splitlines(True), f, f, n=1))[:4000])
+    log.append("RESULT: would push branch self/<time> with %d file(s)" % sum(1 for f in out if out[f] != src[f]))
+    return log
+
+if __name__ == "__main__":
+    jobs = json.load(open(sys.argv[1], encoding="utf-8"))
+    lanes = [l for l in os.environ.get("LANES", "").split(",") if l]
+    for job in jobs:
+        for lane in lanes:
+            if lane.startswith("gemini:") and not os.environ.get("GEMINI_API_KEY"): print("== skip", lane, "(no GEMINI_API_KEY secret)"); continue
+            if lane.startswith("nvidia:") and not os.environ.get("NVIDIA_API_KEY"): print("== skip", lane, "(no NVIDIA_API_KEY secret)"); continue
+            outdir = "out/%s/%s" % (job["id"], lane.replace(":", "_").replace("/", "_"))
+            print("\n==== %s | %s ====" % (job["id"], lane))
+            try:
+                for l in propose(job["target"], lane, job["request"], outdir): print(l)
+            except Exception as e: print("CRASH", type(e).__name__, e)
