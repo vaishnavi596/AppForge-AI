@@ -381,6 +381,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         Bk1.cLegend(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.66.0
         try { Shadow.math(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.71.0: the app does the shadow-block maths itself
         try { Err429.note(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.71.0: 429 from every line (BK1 and Q4)
+        try { Trades.note(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) } } catch (e: Exception) { }   // 2.72.0: the app adds up the trades itself
     }
     Bk1.cryptoLegend(question + "\n" + repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.69.0 / 2.70.0: also with no pasted report
     if (Regex("बॉट|बोट|bot|वोट|voting|किंग|king|सर्वर|टोकन|सिम्युलेटर", RegexOption.IGNORE_CASE).containsMatchIn(question)) {
@@ -582,6 +583,13 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             stage("फिर कोशिश " + tries + "/5")
             ans = compute()
         }
+        val groqKey = secrets.get("groq") ?: ""
+        if (ans.error != null && !isNetErr(ans.error) && groqKey.isNotBlank()) {   // 2.72.0: Gemini and NVIDIA both failed -> Groq, the third online AI
+            stage("Gemini और NVIDIA नहीं चले — Groq से पूछ रहा")
+            val g = try { AiClient.groq(groqKey, packed()) } catch (e: Exception) { AiAnswer("", emptyList(), "Groq: " + e.javaClass.simpleName) }
+            if (g.error == null) { usedSource = "Groq " + Groq.used; ans = AiAnswer(g.text + "\n\n(" + (ans.error ?: "").take(80) + ": जवाब Groq " + Groq.used.substringAfter('/') + " से)", emptyList()) }
+            else ans = AiAnswer("", emptyList(), (ans.error ?: "") + " • " + (g.error ?: ""))
+        }
         if (ans.error == null && Notebook.isDenial(ans.text)) {   // 2.13.0: the AI said "I have no access / paste it" -> the APP reads everything itself and asks again, with the real data
             stage("AI ने 'एक्सेस नहीं' कहा — ऐप खुद GitHub/याद/सर्वर पढ़कर दोबारा पूछ रहा")
             try {
@@ -636,7 +644,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 val (cleanT, dropped) = Bk1.dropStale(ans.text, repText)   // 2.68.0: a stale line is taken out of the answer, not only warned about
                 if (dropped.isNotEmpty()) ans = AiAnswer(cleanT + "\n\n✂ ऐप ने पुरानी सलाह वाली लाइन हटाई: " + dropped.joinToString("; "), ans.sources)
                 val cryptoQ = Bk1.CRYPTO.containsMatchIn(question.take(400))   // 2.69.0: the 429 check is for BOT KING market questions, not crypto ones
-                val mism = Bk1.check(ans.text, bkRows).filter { !(cryptoQ && it.contains("429")) } + (if (cryptoQ) emptyList() else Err429.check(ans.text, repText)) + Shadow.slips(ans.text, repText) + Bk1.unitAndNameSlips(ans.text, repText) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
+                val mism = Bk1.check(ans.text, bkRows).filter { !(cryptoQ && it.contains("429")) } + (if (cryptoQ) emptyList() else Err429.check(ans.text, repText)) + Shadow.slips(ans.text, repText) + Trades.check(ans.text, repText) + Bk1.unitAndNameSlips(ans.text, repText) + (if (pastedRep) Bk1.cMisread(ans.text) else emptyList()) + (if (pastedRep) Slip.check(ans.text, repText) else emptyList()) + (if (Brain.falseDoneClaim(ans.text)) listOf("AI ने काम \"कर दिया/चला दिया\" लिखा, जबकि वह कुछ चला या बदल नहीं सकता") else emptyList())
                 val t1 = Evidence.gateCommands(ans.text, pastedRep || bkRows.isNotEmpty())
                 val lock = if (plainRep) null else Evidence.lockedAnswer(question, t1, codeRead || RepoTools.readCount() > 0)
                 ans = if (lock != null) AiAnswer(lock, emptyList())

@@ -115,6 +115,53 @@ object MemorySync {
         }.start()
     }
 
+    /** 2.72.0: saved lists and settings choices are backed up too (memory/settings.json; never keys or the BOT KING login), so a reinstall
+     *  brings them back once the GitHub key is entered again. */
+    private const val SET_PATH = "memory/settings.json"
+    val SET_KEYS = listOf("lists_v1", "improve_list", "review_log", "primary_nv", "primary_claude", "ai_mode", "ai_model", "ai_provider", "ai_web", "auto_ai",
+        "learn", "local_ai", "stream_on", "nv_model", "nv_fallback", "extra_repos", "journal_auto", "agent_on", "free_web", "gem_primary_set")
+
+    fun settingsJson(p: android.content.SharedPreferences): String {
+        val o = JSONObject()
+        p.all.filterKeys { it in SET_KEYS }.forEach { (k, v) ->
+            when (v) {
+                is Boolean -> o.put(k, JSONObject().put("b", v))
+                is String -> if (!SECRET.containsMatchIn(v)) o.put(k, JSONObject().put("s", v))
+                is Long -> o.put(k, JSONObject().put("l", v))
+                is Int -> o.put(k, JSONObject().put("i", v))
+            }
+        }
+        return o.toString()
+    }
+
+    fun settingsBackup(tok: String, p: android.content.SharedPreferences): String {
+        if (tok.isBlank()) return ""
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$SET_PATH", tok)
+        val sha = if (c == 200) try { JSONObject(t).optString("sha") } catch (e: Exception) { null } else null
+        val body = JSONObject().put("message", "settings backup").put("content", Base64.encodeToString(settingsJson(p).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (!sha.isNullOrEmpty()) body.put("sha", sha)
+        val (pc, _) = call("PUT", "https://api.github.com/repos/$REPO/contents/$SET_PATH", tok, body.toString())
+        if (pc in 200..299) p.edit().putLong("set_bk_at", System.currentTimeMillis()).apply()
+        return if (pc in 200..299) "सेटिंग बैकअप ✓" else "सेटिंग बैकअप: HTTP $pc"
+    }
+
+    /** After a reinstall: puts back only what this phone does not have yet. */
+    fun settingsRestore(tok: String, p: android.content.SharedPreferences): String {
+        if (tok.isBlank() || p.getBoolean("settings_restored", false)) return ""
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$SET_PATH", tok)
+        if (c != 200) { if (c == 404) p.edit().putBoolean("settings_restored", true).apply(); return "" }
+        val o = try { JSONObject(String(Base64.decode(JSONObject(t).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)) } catch (e: Exception) { return "" }
+        val e = p.edit(); var n = 0
+        o.keys().forEach { k ->
+            if (k !in SET_KEYS || p.contains(k)) return@forEach
+            val v = o.optJSONObject(k) ?: return@forEach
+            when { v.has("b") -> e.putBoolean(k, v.getBoolean("b")); v.has("s") -> e.putString(k, v.getString("s")); v.has("l") -> e.putLong(k, v.getLong("l")); v.has("i") -> e.putInt(k, v.getInt("i")); else -> return@forEach }
+            n++
+        }
+        e.putBoolean("settings_restored", true).apply()
+        return "सेटिंग वापस आईं: $n"
+    }
+
     /** Debounced background backup after the Notebook changed. */
     fun schedule(tok: () -> String, nb: Notebook) {
         if (pending) return

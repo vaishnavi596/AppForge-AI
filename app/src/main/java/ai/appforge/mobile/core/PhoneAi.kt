@@ -6,9 +6,14 @@ object PhoneAi {
     val TOOLS = listOf("clock", "phone", "list", "memory", "file", "github", "none")
 
     /** 2.46.2: the one-button download (Qwen2.5 1.5B, Apache-2.0, not gated). Size from the model's own listing. */
-    const val DL_FILE = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"
-    const val DL_URL = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/" + DL_FILE
-    const val DL_SIZE = 1597913616L   // 2.46.3: the file's real size on the model page (2.46.2 had a wrong one)
+    /** 2.72.0: Ternary Bonsai 4B (PrismML, Apache-2.0), best of four in the 24 Dec trial. The PTQ1_0 packing of the same weights, run by
+     *  PrismML's llama.cpp: on an ARM computer it read questions 4x and wrote 2.6x faster than the Q2_0 file on upstream llama.cpp. */
+    const val DL_FILE = "Ternary-Bonsai-2-4B-PTQ1_0.gguf"
+    const val DL_URL = "https://huggingface.co/prism-ml/Ternary-Bonsai-2-4B-gguf/resolve/main/" + DL_FILE
+    const val DL_SIZE = 949000000L   // about 0.9 GB; the download takes the server's own size
+
+    /** 2.72.0: the phone AI stays on only if it is right and quick enough on the 10 fixed questions. */
+    fun gate(ok: Int, answered: Int, avgSec: Double): Boolean = ok >= 7 && answered >= 8 && avgSec <= 20.0
 
     // "bytes 0-99/1597913616" or "bytes (star)/1597913616" -> 1597913616; anything else -> -1
     fun rangeTotal(h: String?): Long = h?.substringAfterLast('/', "")?.trim()?.toLongOrNull() ?: -1L

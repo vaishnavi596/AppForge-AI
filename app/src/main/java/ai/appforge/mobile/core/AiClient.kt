@@ -234,10 +234,12 @@ object AiClient {
 
     // ---------- 1.5: NVIDIA Nemotron (OpenAI-style, free endpoint) + Hindi <-> English route ----------
     const val NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-    const val NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+    /** 2.72.0: checked on GitHub with the owner's key on 24 Dec: ultra-550b now answers 404 "Function not found" for this account;
+     *  super-vl-120b (2 s, clean Hindi, tool calls) and nano-omni-30b (2 s) answer. */
+    const val NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     @Volatile var nvModel: String = NVIDIA_MODEL   // 2.8.0: chosen in AI सेटिंग
     /** 2.62.0: checked on GitHub with the owner's key on 21 Dec: ultra-550b answered every call with 400 "DEGRADED function cannot be invoked" (down on NVIDIA's side); super-vl-120b answers tool calls. */
-    const val NV_BACKUP = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    const val NV_BACKUP = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     val NV_CHOICES = listOf(NVIDIA_MODEL, NV_BACKUP)   // 2.36.0: the other three are retired on the owner's key (410/404) - ONE model, no confusion
     private const val SYSTEM_EN = "You are AppForge AI, a private assistant for the owner. Answer briefly and clearly in plain English. " +
         "Do not state guesses as facts. If you suggest a command or code, say what it does and warn clearly about anything destructive."
@@ -376,13 +378,15 @@ object AiClient {
     }
 
     private val SYSTEM_NV: String get() = SYSTEM_NV_BASE + phoneNow
+    /** 2.72.0: the third online AI (Groq), with the same instructions as NVIDIA. */
+    fun groq(key: String, history: List<ChatTurn>): AiAnswer = Groq.ask(key, history, SYSTEM_NV)
     private const val SYSTEM_NV_BASE = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
         "आप ख़ुद वेब नहीं खोलते; ताज़ा भाव या ख़बर तभी बताएँ जब ऐप की नेट-खोज का नतीजा सबूत में हो, नहीं तो साफ़ कहें। अंदाज़े को तथ्य की तरह न लिखें। " +
         "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
 
     /** Route A: Hindi straight to Nemotron. */
     /** 2.13.1: quick everyday questions go to a fast model (about 3-6 s); the big 550B model (20-55 s) is kept for code/CI/BOT KING questions. */
-    const val NV_FAST = "nvidia/nemotron-3-ultra-550b-a55b"
+    const val NV_FAST = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"   // 2.72.0: ultra-550b is gone for this key
     // ---------- 2.16.0: model ladder (fast lane / quality lane), cool-down of failed models, speed test, ask-all ----------
     private val nvDown = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile var nvSpeed: Map<String, Double> = emptyMap()      // measured seconds per model (speed test), empty until measured

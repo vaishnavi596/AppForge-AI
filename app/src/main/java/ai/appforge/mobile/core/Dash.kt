@@ -66,7 +66,7 @@ internal fun AppCore.renderHome() {
     base("4G AI", "", "home")
     val yes = { k: String -> if (secrets.has(k)) "✓" else "✗" }
     val st = card()
-    st.addView(label("AI: NVIDIA " + yes("nvidia") + " • Gemini " + yes("gemini") + " • Claude " + yes("claude") + "  |  मुख्य: " + mainAiName(), 12f, TEXT))
+    st.addView(label("AI: NVIDIA " + yes("nvidia") + " • Gemini " + yes("gemini") + " • Claude " + yes("claude") + " • Groq " + yes("groq") + "  |  मुख्य: " + mainAiName(), 12f, TEXT))
     val ciL = label("CI: देख रहा…", 12f, MUTED)
     st.addView(ciL)
     st.addView(label("BOT KING: " + (if (secrets.has("botking")) "जुड़ा" else "नहीं जुड़ा") + "  |  याद " + notebook.all().size + "  |  परीक्षा: " + examTileText().substringBefore(" • कोड"), 12f, TEXT))

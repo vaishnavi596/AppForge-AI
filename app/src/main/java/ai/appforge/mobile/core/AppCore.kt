@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.71.0"
+        const val VERSION = "2.72.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -117,7 +117,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
         } catch (e: Exception) { }
         if (!prefs.contains("projects")) saveProjects(setOf("Global TV Hub", "BOT KING V3"))
         if (!prefs.contains("selected_project")) prefs.edit().putString("selected_project", "BOT KING V3").apply()
-        AiClient.nvModel = prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL
+        AiClient.nvModel = (prefs.getString("nv_model", AiClient.NVIDIA_MODEL) ?: AiClient.NVIDIA_MODEL).let { if (it in AiClient.NV_CHOICES) it else AiClient.NVIDIA_MODEL }   // 2.72.0: a saved model NVIDIA retired falls back to the main one
         AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
         try {   // 2.18.0: the tool loop waits while the app is in the background
             act.application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
@@ -146,6 +146,11 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
             } catch (e: Throwable) { }
         }.start()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
+            try {   // 2.72.0: saved lists and settings: back after a reinstall, and backed up every 6 hours
+                val tk = secrets.get("github") ?: ""
+                MemorySync.settingsRestore(tk, prefs)
+                if (System.currentTimeMillis() - prefs.getLong("set_bk_at", 0L) > 6L * 3600_000L) MemorySync.settingsBackup(tk, prefs)
+            } catch (e: Exception) { }
             try {   // 2.20.0: empty chat after a reinstall -> bring the backed-up conversation back
                 if (chat.isEmpty()) { val js = MemorySync.chatRestore(secrets.get("github") ?: ""); if (js.length > 2) runOnUiThread { try { prefs.edit().putString("chat_v2", js).apply(); loadChat(); renderHome() } catch (e: Exception) { } } }
             } catch (e: Exception) { }
