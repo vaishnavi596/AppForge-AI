@@ -133,7 +133,7 @@ object SelfEdit {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
         if (bigOnly) {   // 2.72.5: code is written by the big model only; small ones pick files and read
-            if (nv.isNotBlank()) repeat(2) { tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) }) }   // an empty or broken answer gets one more go on the same big model
+            if (nv.isNotBlank()) repeat(2) { tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000) }) }   // its thinking eats tokens: 3,500 left empty answers   // an empty or broken answer gets one more go on the same big model
         } else if (nv.isNotBlank()) {
             tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
             tries.add("NVIDIA-2" to { AiClient.nvidia(nv, h, SYS, AiClient.NV_BACKUP) })
@@ -169,6 +169,7 @@ object SelfEdit {
 
     private const val MAX_FILES = 5
     private const val PER_FILE = 45000
+    private const val MAX_CODE = 60000
     private const val EXCERPT_TOTAL = 45000
     private const val MAX_EDITS = 12
     private const val SYS = "आप अनुभवी सॉफ़्टवेयर इंजीनियर हैं। सिर्फ़ मांगा गया JSON लौटाएँ, कोई और शब्द नहीं। कोड सिर्फ़ उन्हीं फ़ाइलों से लें जो आपको दी गईं; कोई नाम गढ़ें नहीं।"
@@ -335,6 +336,8 @@ object SelfEdit {
             shown[n] = if (t1.length > PER_FILE) excerpt(t1, ph + anchors(request) + words + words(request)) else t1   // 2.72.4: the quoted output first, Hindi words stay whole
             shas[n] = JSONObject(t2).optString("sha")
         }
+        var room = MAX_CODE   // 2.72.5: too much code at once left the big model empty; the files the app found come first, the rest only while there is room
+        for (k in shown.keys.toList()) { val v = shown[k]!!; if (room <= 0) { shown.remove(k); continue }; if (v.length > room) shown[k] = v.take(room) + "\n…"; room -= v.length }
         val code = shown.entries.joinToString("\n\n") { "=== ${it.key}" + (if (src[it.key]!!.length > PER_FILE) " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " else "") + " ===\n${it.value}" }
         val fmt = "सिर्फ़ यह JSON: {\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"${want.first()}\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम $MAX_EDITS edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; ${t.lang} में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें।"
         val proof = t.allow != null
@@ -346,13 +349,13 @@ object SelfEdit {
             plan = p0 ?: return "⚠ बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + ") अभी बदलाव नहीं लिख पाया ($who)। छोटे मॉडल से कोड नहीं लिखवाते — कुछ नहीं बदला, थोड़ी देर बाद दोबारा कहें"
             writer = who
         } else {
-            val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL)   // 2.72.5: the big model writes
+            val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000)   // 2.72.5: the big model writes
             if (first.error != null) return "⚠ बड़ा मॉडल (NVIDIA) अभी नहीं चला: " + first.error!!.take(80) + " — छोटे मॉडल से कोड नहीं लिखवाते, कुछ नहीं बदला"
             plan = json(first.text) ?: return "⚠ AI का जवाब JSON में नहीं था — दोबारा कहें"
         }
         val revPrompt = "कोड:\n$code\n\nअनुरोध: $request\nप्रस्तावित बदलाव: ${plan}\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या ${t.lang} चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n" + (if (proof) fmtX else fmt)
         if (proof) askCode(nv, guide + revPrompt, bigOnly = true) { it.optJSONArray("edits") != null && it.optString("line").isNotBlank() }.first?.let { plan = it }   // 2.72.5: a review that rewrites is writing, so the big model only
-        else { val rev = AiClient.nvidia(nv, listOf(ChatTurn("user", revPrompt)), SYS, AiClient.NVIDIA_MODEL); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
+        else { val rev = AiClient.nvidia(nv, listOf(ChatTurn("user", revPrompt)), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
         val edits = plan.optJSONArray("edits") ?: return "⚠ AI ने कोई बदलाव नहीं दिया"
         if (edits.length() == 0 || edits.length() > MAX_EDITS) return "⚠ बदलावों की गिनती ठीक नहीं (${edits.length()})"
         val out = HashMap<String, String>(src)
@@ -363,6 +366,7 @@ object SelfEdit {
             if (t.allow != null && changesPercent(old, new)) return "🔒 AI ने % वाली संख्या बदली — यह नियम जैसा बदलाव है, फ़ोन से नहीं — कुछ नहीं बदला"
             if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return "⚠ सबूत नहीं मिला: AI की बताई लाइन वह ग़लत चीज़ (" + anchors(request).joinToString() + ") नहीं छापती — कुछ नहीं बदला"
             if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return "⚠ सबूत नहीं मिला: AI ने जो ग़लत लाइन बताई (" + plan.optString("line").take(80) + ") वह $f में नहीं है, या बदलाव उससे दूर है — कुछ नहीं बदला"
+            if (f !in shown) return "⚠ AI ने ऐसी फ़ाइल बदली जो उसे दिखाई ही नहीं गई: $f — कुछ नहीं बदला"
             val cur = out[f] ?: return "⚠ AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: $f — कुछ नहीं बदला"
             if (old.isEmpty() || old == new) return "⚠ एक बदलाव ख़ाली/बराबर था — कुछ नहीं बदला"
             val n = cur.split(old).size - 1
