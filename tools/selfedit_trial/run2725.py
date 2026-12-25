@@ -1,7 +1,7 @@
 """Replays 4G AI 2.72.5 SelfEdit on a GitHub runner with the app's AIs: the app finds the files that hold the quoted sentence,
 keeps a changed file in the next try, only the big model writes, and a red check plus the last change go back (3 rounds at most).
 Source is a local clone at a fixed commit (optionally with a planted fault); the judge test is copied in only to judge."""
-import json, os, re, sys, subprocess, shutil, difflib, pathlib
+import json, os, re, sys, subprocess, shutil, difflib, pathlib, time
 os.environ.setdefault("V2724", "1")
 sys.path.insert(0, os.path.dirname(__file__))
 import run as R
@@ -34,11 +34,20 @@ def why_empty():
         return "finish=%s usage=%s reasoning=%d chars" % (ch.get("finish_reason"), j.get("usage"), len(str(ch["message"].get("reasoning_content") or ch["message"].get("reasoning") or "")))
     except Exception as e: return "raw: " + _last.get("raw", "")[:200]
 
+def ask_big(prompt):
+    body = {"model": BIG.split(":", 1)[1], "messages": [{"role": "system", "content": R.SYS}, {"role": "user", "content": prompt}], "max_tokens": 8000, "temperature": 0.2,
+            "chat_template_kwargs": {"enable_thinking": True}, "reasoning_budget": 3000}
+    t0 = time.time()
+    c, t = R.http("https://integrate.api.nvidia.com/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"]}, timeout=300)
+    if c != 200: return None, "HTTP %s %s" % (c, t[:200]), time.time() - t0
+    try: return json.loads(t)["choices"][0]["message"].get("content") or "", None, time.time() - t0
+    except Exception: return None, "parse " + t[:200], time.time() - t0
+
 def ask_json(lanes, prompt, ok):
     why = []
     for lane in lanes:
         if lane.startswith("gemini:") and not os.environ.get("GEMINI_API_KEY"): continue
-        a, err, sec = R.ask(lane, prompt)
+        a, err, sec = ask_big(prompt) if lane == BIG and lanes[0] == BIG and len(lanes) <= 2 and lanes == [BIG] * len(lanes) else R.ask(lane, prompt)
         if err: why.append("%s: %s" % (lane, err[:60])); continue
         j = R.js(a or "")
         if j is not None and ok(j): return j, "%s (%.0fs)" % (lane.split("/")[-1], sec)
