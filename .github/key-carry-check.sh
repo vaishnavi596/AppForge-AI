@@ -11,6 +11,8 @@ adb uninstall $P
 adb shell ls -la /sdcard/Download/ | grep 4gkeys || { echo "FILE GONE AFTER UNINSTALL"; exit 1; }
 adb shell cat /sdcard/Download/4G-AI-chabiyan-TEST.4gkeys | grep -a -c "DUMMY" && { echo "PLAIN KEY IN FILE"; exit 1; }
 adb install $A || exit 1
+adb shell pm grant $P android.permission.POST_NOTIFICATIONS || true
+adb shell svc wifi disable; adb shell svc data disable   # keep the APK's own code (2.72.3): no download of the older published one
 # fresh app first: does Home offer the restore button?
 adb shell am start -W -n $P/.MainActivity; sleep 25
 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -2
