@@ -41,6 +41,7 @@ class KeyCarryRoundTripTest {
         val names = KeyCarry.apply(map, prefs) { n, v -> sb.put(n, v) }
         dummy.forEach { (k, v) -> assertEquals(k, v, sb.get(k)) }
         assertEquals(server, prefs.getString("bk_server", null))
+        assertTrue(prefs.edit().commit())   // the test process ends at once; the app's own process lives on and writes these by itself
         println("KEYCARRY_IMPORT_OK " + names.joinToString(","))
     }
 }
