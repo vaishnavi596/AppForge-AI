@@ -206,7 +206,10 @@ object Samjho {
         sb.append("- \"question\": they want an answer or a check (numbers, why, is it running, did the update go through). A question is never a change.\n")
         sb.append("- \"ask\": they want a change but you cannot tell exactly what or where (several places fit, nothing fits, or what they want instead is unclear). Then write ONE short question in simple Hindi.\n")
         sb.append("If the message has two matters, take the first and put the rest in \"more\". Use only a file from the code lines above or from the word memory.\n")
-        sb.append("For change, write \"request\" in Hindi in this form: \"<which report line or page> में '<the text it shows now, copied from the code line, with %s written as None>' छपता है। <what should show instead>; <what must stay as it is>. सिर्फ़ यही ठीक करो।\" Keep the shown text in single quotes.\n")
+        sb.append("For change, write \"request\" in Hindi in this form: \"<which report line or page> में '<the text it shows now>' छपता है। <what should show instead>; <what must stay as it is>. सिर्फ़ यही ठीक करो।\" Keep the shown text in single quotes, short (the part the owner talks about), written as the owner sees it: %s, %d and %.0f become None or a number, %% becomes %.\n")
+        sb.append("When None shows because a value is missing, the usual wish is '-' in its place while real values stay as they are; never promise a 'right value' the data does not have.\n")
+        sb.append("A complaint that a label is hard to understand is a change wish: kind \"ask\" with a question about the wording they want, unless they ask what it means.\n")
+        sb.append("If the word memory says the place is locked, still give kind \"change\" with that file: the app tells the owner it is locked.\n")
         sb.append("route: \"ci\" only for a question whether the last update / GitHub check went through, else \"none\".\n")
         sb.append("Answer JSON only: {\"app\":\"BK|APP|TV|NONE\",\"kind\":\"change|question|ask\",\"file\":\"path or empty\",\"seen\":\"short Hindi\",\"want\":\"short Hindi\",\"request\":\"...\",\"question\":\"...\",\"more\":\"...\",\"route\":\"ci|none\"}")
         return sb.toString()
@@ -221,7 +224,13 @@ object Samjho {
     } catch (e: Exception) { null }
 
     /** the app's own checks after the AI: a BOT KING file outside the allow-list or a trade rule = locked; a change with no request or no place = ask. */
-    fun check(g: Got, text: String, bkFiles: Set<String>): Got {
+    /** the quoted shown text, as the owner sees it: "%s"/"%d" -> None, "%%" -> "%" (the code writer's search turns None back into %s). */
+    fun cleanQuote(request: String): String = Regex("'([^'\\n]{2,140})'").replace(request) { m ->
+        "'" + m.groupValues[1].replace("%%", "%").replace(Regex("%[-+ 0#]*\\d*(?:\\.\\d+)?[sdif]"), "None") + "'"
+    }
+
+    fun check(g0: Got, text: String, bkFiles: Set<String>): Got {
+        val g = g0.copy(request = cleanQuote(g0.request))
         if (g.kind != "change") return g
         if (g.request.isBlank() || g.file.isBlank()) return g.copy(kind = "ask", question = g.question.ifBlank { "कौन सी जगह (कौन सा पेज या रिपोर्ट की कौन सी लाइन) बदलनी है, थोड़ा और बताइए?" })
         if (g.app == "BK") {
@@ -258,11 +267,12 @@ object Samjho {
     fun askAi(prompt: String, gem: String, nv: String, groq: String, or: String): Pair<Got?, String> {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
-        if (gem.isNotBlank()) {   // a busy model (503) or a slow one gets one more model, not a long wait
-            tries.add("Gemini" to { AiClient.geminiSys(gem, prompt, SYS) })
-            tries.add("Gemini lite" to { AiClient.geminiSys(gem, prompt, SYS, "gemini-flash-lite-latest", 0, 45000) })
+        // trial 25 Dec on GitHub: NVIDIA answered all 20 in 15-22 s once its thinking was capped; Gemini timed out (60 s) or was busy (503), then its day's limit ran out
+        if (nv.isNotBlank()) tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 4000, thinkBudget = 800) })
+        if (gem.isNotBlank()) {
+            tries.add("Gemini lite" to { AiClient.geminiSys(gem, prompt, SYS, "gemini-flash-lite-latest", 0, 30000) })
+            tries.add("Gemini" to { AiClient.geminiSys(gem, prompt, SYS, AiClient.DEFAULT_MODEL, 512, 45000) })
         }
-        if (nv.isNotBlank()) tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL, maxTokens = 4000, thinkBudget = 800) })   // its thinking ate 1,500 tokens (empty answer)
         if (groq.isNotBlank()) tries.add("Groq" to { Groq.ask(groq, h, SYS) })
         if (or.isNotBlank()) tries.add("OpenRouter" to { OpenRouter.ask(or, h, SYS) })
         val fails = ArrayList<String>()

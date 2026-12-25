@@ -78,3 +78,11 @@ class SamjhoTest {
         assertEquals("ask", Samjho.parse("ok {\"app\":\"bk\",\"kind\":\"ask\",\"question\":\"कौन सी लाइन?\"} done")!!.kind)
     }
 }
+
+class SamjhoQuoteTest {
+    @Test fun quotedCodeTextBecomesWhatTheOwnerSees() {
+        assertEquals("India VIX लाइन में 'बदलाव None%' छपता है।", Samjho.cleanQuote("India VIX लाइन में 'बदलाव %s%%' छपता है।"))
+        assertEquals("'dNone nNone' छपता है", Samjho.cleanQuote("'d%s n%s' छपता है"))
+        assertEquals("'कुल None बार'", Samjho.cleanQuote("'कुल %d बार'"))
+    }
+}
