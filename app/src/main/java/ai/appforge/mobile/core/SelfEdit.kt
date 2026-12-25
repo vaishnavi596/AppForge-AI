@@ -133,7 +133,7 @@ object SelfEdit {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
         if (bigOnly) {   // 2.72.5: code is written by the big model only; small ones pick files and read
-            if (nv.isNotBlank()) tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
+            if (nv.isNotBlank()) repeat(2) { tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) }) }   // an empty or broken answer gets one more go on the same big model
         } else if (nv.isNotBlank()) {
             tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
             tries.add("NVIDIA-2" to { AiClient.nvidia(nv, h, SYS, AiClient.NV_BACKUP) })
