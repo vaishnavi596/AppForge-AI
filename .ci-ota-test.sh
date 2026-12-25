@@ -11,6 +11,8 @@ adb shell am start -n $P/.MainActivity
 for i in $(seq 1 18); do sleep 5; b=$(adb shell run-as $P cat files/ota/build.txt 2>/dev/null); echo "t=$((i*5)) build=$b"; done
 st; doc
 adb logcat -d | grep -E "FATAL|AndroidRuntime|NoSuchMethod|NoClassDef|ClassNotFound" | head -20
+echo "--- activity starts (each line = the screen was created) ---"
+adb logcat -d -b events | grep -E "wm_on_create_called|am_on_create_called|wm_relaunch|am_relaunch" | grep -i appforge | head -20
 adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" | head -2
 echo "=== A2: second normal start (does the build stay?) ==="
 adb shell am force-stop $P; sleep 2; adb shell am start -n $P/.MainActivity; sleep 20; st; doc
