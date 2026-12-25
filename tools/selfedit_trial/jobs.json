@@ -1,14 +1,8 @@
 [
  {
-  "id": "bk-rules-age-1",
+  "id": "bk-rules-age-3-feedback",
   "target": "BK",
   "free": true,
-  "request": "Demo पेज पर रिकॉर्ड तालिका में \"हेज 8 औसत\", \"हेज 3 + 2\" और \"4 घंटे की चाल\" हर सिक्के पर \"—\" दिखाते हैं, जबकि सेवा एक घंटे से ज़्यादा से चल रही है। ठीक करो"
- },
- {
-  "id": "bk-rules-age-2-with-error",
-  "target": "BK",
-  "free": true,
-  "request": "Demo पेज पर रिकॉर्ड तालिका में \"हेज 8 औसत\", \"हेज 3 + 2\" और \"4 घंटे की चाल\" हर सिक्के पर \"—\" दिखाते हैं, जबकि सेवा एक घंटे से ज़्यादा से चल रही है। ठीक करो। जाँच का यह संदेश लाल है:\ntests/test_b695_rules_price_age.py:67: in test_gold_rule_opens_on_a_price_of_age_0\nE   AssertionError: unexpectedly None : gold rule switched on, 3 of 4 votes UP, ADX 25, price seen 0 seconds ago: expected a LONG to open, but no trade opened and the rule said: 'सोने का असली भाव पुराना: नया सौदा नहीं'\ntests/test_b695_rules_price_age.py:60: in test_record_table_fills_from_a_price_of_age_0\nE   AssertionError: Lists differ: [] != ['h32', 'h8', 'trend'] : record table for SOL: expected the hedge 8, hedge 3+2 and 4-hour lines to be filled from a price seen 0 seconds ago, but the row only had nothing\n2 failed, 2 passed"
+  "request": "Demo पेज पर रिकॉर्ड तालिका में \"हेज 8 औसत\", \"हेज 3 + 2\" और \"4 घंटे की चाल\" हर सिक्के पर \"—\" दिखाते हैं, जबकि सेवा एक घंटे से ज़्यादा से चल रही है। ठीक करो। जाँच का यह संदेश लाल है:\ntests/test_b695_rules_price_age.py:67: in test_gold_rule_opens_on_a_price_of_age_0\nE   AssertionError: unexpectedly None : gold rule switched on, 3 of 4 votes UP, ADX 25, price seen 0 seconds ago: expected a LONG to open, but no trade opened and the rule said: 'सोने का असली भाव पुराना: नया सौदा नहीं'\ntests/test_b695_rules_price_age.py:60: in test_record_table_fills_from_a_price_of_age_0\nE   AssertionError: Lists differ: [] != ['h32', 'h8', 'trend'] : record table for SOL: expected the hedge 8, hedge 3+2 and 4-hour lines to be filled from a price seen 0 seconds ago, but the row only had nothing\n2 failed, 2 passed\n\nपिछली कोशिश में यह बदलाव किया गया था:\n- backend/delta_rules.py: if not row.get(\"px\") or (row.get(\"px_age\") or 999) > 120 ...\n+ backend/delta_rules.py: if not row.get(\"px\") or (row.get(\"px_age\") or 999) >= 120 ...\nइसके बाद भी दोनों जाँच उसी संदेश से लाल रहीं (2 failed, 2 passed): सोने का नियम अब भी 'सोने का असली भाव पुराना: नया सौदा नहीं' कहता है, और SOL की रिकॉर्ड पंक्ति अब भी खाली ([] != ['h32', 'h8', 'trend'])। वह बदलाव ग़लत था, उसे मत दोहराओ।"
  }
 ]
