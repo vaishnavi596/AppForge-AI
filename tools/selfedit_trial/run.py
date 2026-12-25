@@ -10,6 +10,35 @@ TARGETS = {
     "TV": dict(key="TV ऐप", repo="vaishnavi596/tv-app", base="main", prefixes=["src/", "tools/", "tests/"], exts=[".py"], lang="Python (Flet)"),
 }
 GH = os.environ.get("GITHUB_TOKEN", "")
+V2724 = os.environ.get("V2724") == "1"
+ALLOW = ["backend/server_report.py", "src/v3_morning_page.py", "src/crypto_page.py", "src/v3_server_desk.py", "src/i18n.py"]
+GUIDE = open(os.path.join(os.path.dirname(__file__), "bk_guide.txt"), encoding="utf-8").read() if V2724 else ""
+def allowed(p):
+    if not p or ".." in p or "\\" in p or p.startswith("/") or "//" in p or p.startswith("./") or "/./" in p or any(c.isspace() for c in p): return False
+    return p in ALLOW
+def words(text):
+    out = []
+    for tok in re.split(r"[^\w\u0900-\u097F]+", text):
+        if len(tok) >= 3 and tok not in out: out.append(tok)
+        for m in re.findall(r"[A-Za-z0-9_]{3,}|[\u0900-\u097F]{2,}", tok):
+            if m != tok and m not in out: out.append(m)
+    return out
+def near(file, line, old, span=12):
+    li, oi = file.find(line), file.find(old)
+    if not line.strip() or li < 0 or oi < 0: return False
+    ln, on = file[:li].count("\n"), file[:oi].count("\n")
+    return on - span <= ln <= on + old.count("\n") + span
+CODE_LANES = ["nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "gemini:gemini-3.1-flash-lite"]
+def ask_code(prompt, ok):
+    why = []
+    for lane in CODE_LANES:
+        if lane.startswith("gemini:") and not os.environ.get("GEMINI_API_KEY"): continue
+        a, err, sec = ask(lane, prompt)
+        if err: why.append("%s: %s" % (lane, err[:60])); continue
+        j = js(a or "")
+        if j is not None and ok(j): return j, "%s (%.0fs)" % (lane, sec)
+        why.append("%s: %s" % (lane, "empty" if not (a or "").strip() else "bad JSON"))
+    return None, "; ".join(why)
 
 def http(url, data=None, headers=None, timeout=180):
     req = urllib.request.Request(url, data=data, headers=headers or {})
@@ -64,12 +93,19 @@ def propose(tk, lane, request, outdir):
     c, txt = gh("https://api.github.com/repos/%s/git/trees/%s?recursive=1" % (t["repo"], t["base"].replace("/", "%2F")))
     tree = json.loads(txt).get("tree", [])
     names = [o["path"] for o in tree if o["type"] == "blob" and any(o["path"].startswith(p) for p in t["prefixes"]) and any(o["path"].endswith(e) for e in t["exts"]) and "__pycache__" not in o["path"]]
+    if V2724 and tk == "BK": names = [n for n in names if allowed(n)]
     log.append("files offered: %d (first 400 shown to the AI)" % len(names))
     pick_prompt = ("%s (%s) की फ़ाइलें: " % (t["key"], t["lang"])) + ", ".join(names[:400]) + "\nमालिक का अनुरोध: " + request + \
         "\nकौन सी (अधिकतम %d) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"%s\"],\"words\":[\"शब्द\"]}" % (MAX_FILES, names[0])
-    a, err, sec = ask(lane, pick_prompt)
-    if err: return log + ["pick FAILED: " + err]
-    pj = js(a) or {}
+    bk = V2724 and tk == "BK"
+    if bk:
+        pj, who = ask_code(GUIDE + "\n\n" + pick_prompt, lambda j: isinstance(j.get("files"), list))
+        if pj is None: return log + ["STOP pick: " + who]
+        sec = 0; log.append("pick by " + who)
+    else:
+        a, err, sec = ask(lane, pick_prompt)
+        if err: return log + ["pick FAILED: " + err]
+        pj = js(a) or {}
     want = [f for f in pj.get("files", []) if f in names][:MAX_FILES]; words = pj.get("words", [])
     log.append("pick (%.0fs): files=%s words=%s" % (sec, want, words))
     if not want: return log + ["STOP: AI तय नहीं कर पाया कि कौन सी फ़ाइल बदलनी है. raw: " + (a or "")[:300]]
@@ -77,26 +113,41 @@ def propose(tk, lane, request, outdir):
     for n in want:
         c, body = gh("https://api.github.com/repos/%s/contents/%s?ref=%s" % (t["repo"], n, t["base"].replace("/", "%2F")), raw=True)
         src[n] = body
-        shown[n] = excerpt(body, words + re.split(r"[^\w]+", request)) if len(body) > PER_FILE else body
+        shown[n] = excerpt(body, words + (globals()["words"](request) if V2724 else re.split(r"[^\w]+", request))) if len(body) > PER_FILE else body
         log.append("  %s: %d chars, %s" % (n, len(body), "EXCERPT %d chars" % len(shown[n]) if len(body) > PER_FILE else "whole"))
     code = "\n\n".join("=== %s%s ===\n%s" % (k, " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " if len(src[k]) > PER_FILE else "", v) for k, v in shown.items())
     fmt = "सिर्फ़ यह JSON: {\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"%s\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम %d edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; %s में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें।" % (want[0], MAX_EDITS, t["lang"])
-    a, err, sec = ask(lane, "कोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt))
-    if err: return log + ["edit FAILED: " + err]
-    plan = js(a)
-    if not plan: return log + ["STOP: AI का जवाब JSON में नहीं था. raw: " + (a or "")[:400]]
+    if bk:
+        fmt = fmt.replace('{"summary":', '{"line":"वह असली कोड-लाइन (अक्षरशः) जो ग़लत चीज़ छापती/बनाती है","summary":') + " पहले line में वह लाइन लिखो, फिर बदलाव उसी लाइन पर करो।"
+        plan, who = ask_code(GUIDE + "\n\nकोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt), lambda j: isinstance(j.get("edits"), list))
+        if plan is None: return log + ["STOP edit: " + who]
+        sec = 0; log.append("edit by " + who)
+    else:
+        a, err, sec = ask(lane, "कोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt))
+        if err: return log + ["edit FAILED: " + err]
+        plan = js(a)
+        if not plan: return log + ["STOP: AI का जवाब JSON में नहीं था. raw: " + (a or "")[:400]]
     log.append("edit (%.0fs): %s" % (sec, plan.get("summary", "")))
-    a, err, sec = ask(lane, "कोड:\n%s\n\nअनुरोध: %s\nप्रस्तावित बदलाव: %s\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या %s चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n%s" % (code, request, json.dumps(plan, ensure_ascii=False), t["lang"], fmt))
+    rp = "कोड:\n%s\n\nअनुरोध: %s\nप्रस्तावित बदलाव: %s\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या %s चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n%s" % (code, request, json.dumps(plan, ensure_ascii=False), t["lang"], fmt)
+    if bk:
+        r, who = ask_code(GUIDE + "\n\n" + rp, lambda j: isinstance(j.get("edits"), list) and bool(str(j.get("line", "")).strip()))
+        if r: plan = r; log.append("review by " + who)
+        else: log.append("review: none usable, kept first plan (%s)" % who)
+        err = "skip"
+    else:
+        a, err, sec = ask(lane, rp)
     if not err:
         r = js(a)
         if r and isinstance(r.get("edits"), list): plan = r; log.append("review (%.0fs): took the reviewed plan" % sec)
         else: log.append("review (%.0fs): unusable, kept first plan" % sec)
-    else: log.append("review FAILED: " + err)
+    elif err != "skip": log.append("review FAILED: " + err)
     edits = plan.get("edits") or []
     if not edits or len(edits) > MAX_EDITS: return log + ["STOP: बदलावों की गिनती ठीक नहीं (%d)" % len(edits)]
     out = dict(src)
     for e in edits:
         f, old, new = e.get("file", ""), e.get("old", ""), e.get("new", "")
+        if bk and not allowed(f): return log + ["LOCK: %s पर ताला" % f]
+        if bk and not near(src.get(f, ""), str(plan.get("line", "")), old): return log + ["STOP proof: line=%r not found or edit far from it" % str(plan.get("line", ""))[:160]]
         if f not in out: return log + ["STOP: AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: " + f]
         if not old or old == new: return log + ["STOP: एक बदलाव ख़ाली/बराबर था"]
         n = out[f].count(old)
@@ -106,6 +157,7 @@ def propose(tk, lane, request, outdir):
         if out[f] != src[f]:
             p = pathlib.Path(outdir) / f; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(out[f], encoding="utf-8")
             log.append("DIFF %s:\n" % f + "".join(difflib.unified_diff(src[f].splitlines(True), out[f].splitlines(True), f, f, n=1))[:4000])
+    if bk: log.append("LINE: " + str(plan.get("line", ""))[:200])
     log.append("RESULT: would push branch self/<time> with %d file(s)" % sum(1 for f in out if out[f] != src[f]))
     return log
 
