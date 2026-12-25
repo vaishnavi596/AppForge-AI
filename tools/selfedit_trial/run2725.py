@@ -21,6 +21,19 @@ def rank(files, ph):
     r = [(f, sum(1 for k in keys if k in t)) for f, t in files.items() if not f.startswith("tests/") and "/test_" not in f]
     return sorted([x for x in r if x[1] > 0], key=lambda x: -x[1])
 
+_last = {}
+_http0 = R.http
+def _http(url, data=None, headers=None, timeout=180):
+    c, t = _http0(url, data, headers, timeout)
+    if "nvidia" in url: _last["raw"] = t
+    return c, t
+R.http = _http
+def why_empty():
+    try:
+        j = json.loads(_last.get("raw", "{}")); ch = j["choices"][0]
+        return "finish=%s usage=%s reasoning=%d chars" % (ch.get("finish_reason"), j.get("usage"), len(str(ch["message"].get("reasoning_content") or ch["message"].get("reasoning") or "")))
+    except Exception as e: return "raw: " + _last.get("raw", "")[:200]
+
 def ask_json(lanes, prompt, ok):
     why = []
     for lane in lanes:
@@ -29,7 +42,7 @@ def ask_json(lanes, prompt, ok):
         if err: why.append("%s: %s" % (lane, err[:60])); continue
         j = R.js(a or "")
         if j is not None and ok(j): return j, "%s (%.0fs)" % (lane.split("/")[-1], sec)
-        why.append("%s: %s" % (lane, "empty" if not (a or "").strip() else "bad JSON"))
+        why.append("%s: %s [%s, prompt %d chars]" % (lane, "empty" if not (a or "").strip() else "bad JSON", why_empty(), len(prompt)))
     return None, "; ".join(why)
 
 def load(root):
@@ -64,6 +77,11 @@ def propose(files, request, lock, keep):
     log.append("pick by %s: AI=%s -> shown=%s" % (who, pj.get("files"), want))
     if not want: return log + ["STOP: no file"], None, None
     shown = {n: (R.excerpt_new(files[n], ph + R.anchors(request) + words + R.words(request)) if len(files[n]) > R.PER_FILE else files[n]) for n in want}
+    room = 60000
+    for k in list(shown):
+        if room <= 0: shown.pop(k); continue
+        if len(shown[k]) > room: shown[k] = shown[k][:room] + "\n…"
+        room -= len(shown[k])
     code = "\n\n".join("=== %s%s ===\n%s" % (k, " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " if len(files[k]) > R.PER_FILE else "", v) for k, v in shown.items())
     fmt = "सिर्फ़ यह JSON: {\"line\":\"वह असली कोड-लाइन (अक्षरशः) जो ग़लत चीज़ छापती/बनाती है\",\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"%s\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम 12 edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; Python 3.9 में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें। पहले line में वह लाइन लिखो, फिर बदलाव उसी लाइन पर करो।" % want[0]
     plan, who = ask_json([BIG, BIG], guide + "\n\nकोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt), lambda j: isinstance(j.get("edits"), list))
@@ -81,7 +99,7 @@ def propose(files, request, lock, keep):
         if R.pct_change(str(old), str(new)): return log + ["STOP pct"], None, None
         if not R.anchored(files.get(f, ""), str(plan.get("line", "")), request): return log + ["STOP proof (quoted output): %r" % str(plan.get("line", ""))[:160]], None, None
         if not R.near(files.get(f, ""), str(plan.get("line", "")), old): return log + ["STOP proof: line=%r not found or edit far from it" % str(plan.get("line", ""))[:160]], None, None
-        if f not in want: return log + ["STOP: file not given: " + f], None, None
+        if f not in shown: return log + ["STOP: file not given: " + f], None, None
         if not old or old == new: return log + ["STOP: empty/same edit"], None, None
         n = out[f].count(old)
         if n != 1: return log + ["STOP: old found %d times in %s" % (n, f)], None, None

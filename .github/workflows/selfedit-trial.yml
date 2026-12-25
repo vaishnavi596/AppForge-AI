@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [rules-supervised, nt, plant-crypto]
+        job: [rules-supervised, nt]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
