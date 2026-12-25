@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [rules-supervised, nt]
+        job: [probe]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,4 +24,4 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           V2724: "1"
           JOB: ${{ matrix.job }}
-        run: python3 tools/selfedit_trial/run2725.py tools/selfedit_trial/jobs2725.json
+        run: if [ "$JOB" = probe ]; then python3 tools/selfedit_trial/probe.py; else python3 tools/selfedit_trial/run2725.py tools/selfedit_trial/jobs2725.json; fi
