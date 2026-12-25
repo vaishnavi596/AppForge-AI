@@ -66,11 +66,11 @@ def propose(files, request, lock, keep):
     shown = {n: (R.excerpt_new(files[n], ph + R.anchors(request) + words + R.words(request)) if len(files[n]) > R.PER_FILE else files[n]) for n in want}
     code = "\n\n".join("=== %s%s ===\n%s" % (k, " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " if len(files[k]) > R.PER_FILE else "", v) for k, v in shown.items())
     fmt = "सिर्फ़ यह JSON: {\"line\":\"वह असली कोड-लाइन (अक्षरशः) जो ग़लत चीज़ छापती/बनाती है\",\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"%s\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम 12 edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; Python 3.9 में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें। पहले line में वह लाइन लिखो, फिर बदलाव उसी लाइन पर करो।" % want[0]
-    plan, who = ask_json([BIG], guide + "\n\nकोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt), lambda j: isinstance(j.get("edits"), list))
+    plan, who = ask_json([BIG, BIG], guide + "\n\nकोड:\n%s\n\nमालिक का अनुरोध: %s\n%s" % (code, request, fmt), lambda j: isinstance(j.get("edits"), list))
     if plan is None: return log + ["STOP: big model wrote nothing (%s); small models never write" % who], None, None
     log.append("edit by %s: %s" % (who, plan.get("summary", "")))
     rp = "कोड:\n%s\n\nअनुरोध: %s\nप्रस्तावित बदलाव: %s\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या Python 3.9 चलेगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n%s" % (code, request, json.dumps(plan, ensure_ascii=False), fmt)
-    r2, who2 = ask_json([BIG], guide + "\n\n" + rp, lambda j: isinstance(j.get("edits"), list) and bool(str(j.get("line", "")).strip()))
+    r2, who2 = ask_json([BIG, BIG], guide + "\n\n" + rp, lambda j: isinstance(j.get("edits"), list) and bool(str(j.get("line", "")).strip()))
     if r2: plan = r2; log.append("review by " + who2)
     edits = plan.get("edits") or []
     if not edits or len(edits) > 12: return log + ["STOP: edit count %d" % len(edits)], None, None
