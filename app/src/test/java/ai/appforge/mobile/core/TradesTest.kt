@@ -1,6 +1,7 @@
 package ai.appforge.mobile.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,5 +42,18 @@ class TradesTest {
         assertTrue(!PhoneAi.gate(9, 10, 25.0))
         assertTrue(!PhoneAi.gate(6, 10, 5.0))
         assertTrue(!PhoneAi.gate(7, 5, 5.0))
+    }
+
+    @Test fun reportTotalLineWins() {
+        val r = "T|A|CE 1|0933-0934|TARGET|+602\nT|A|CE 1|0935-0936|STOP_LOSS|-921\nT=|n2|w1|-317\n"
+        val s = Trades.sum(r)!!
+        assertEquals(2, s.n); assertEquals(1, s.wins); assertEquals(-317, s.net); assertTrue(s.fromTotal)
+        assertTrue(Trades.check("कुल 2 सौदे, कुल नेट -319", r).isNotEmpty())
+        assertTrue(Trades.check("कुल 2 सौदे, कुल नेट -317", r).isEmpty())
+    }
+
+    @Test fun totalLineWithOtherCountIsIgnored() {
+        val s = Trades.sum("T|A|CE 1|0933-0934|TARGET|+602\nT=|n5|w3|+900\n")!!
+        assertEquals(602, s.net); assertFalse(s.fromTotal)
     }
 }

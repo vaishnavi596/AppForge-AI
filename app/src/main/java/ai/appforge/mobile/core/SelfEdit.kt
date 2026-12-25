@@ -13,11 +13,99 @@ import java.net.URL
  * (workflows, secrets and the frozen shell are out of reach).
  */
 object SelfEdit {
-    class Target(val key: String, val repo: String, val base: String, val prefixes: List<String>, val exts: List<String>, val lang: String)
+    class Target(val key: String, val repo: String, val base: String, val prefixes: List<String>, val exts: List<String>, val lang: String,
+                 val allow: List<String>? = null, val guide: String = "", val draftOnly: Boolean = false)
 
     val APP = Target("4G AI ऐप", "vaishnavi596/AppForge-AI", "main", listOf("app/src/main/java/ai/appforge/mobile/core/"), listOf(".kt"), "Kotlin")
     val TV = Target("TV ऐप", "vaishnavi596/tv-app", "main", listOf("src/", "tools/", "tests/"), listOf(".py"), "Python (Flet)")
-    val BK = Target("BOT KING", "vaishnavi596/volume-king", "pilot/v1-pure-original-clone-phone-20261120", listOf("backend/", "src/", "tests/"), listOf(".py"), "Python 3.9")
+    // 2.72.4: BOT KING = allow-listed display files only, its guide before every task, and "लगाओ" opens a draft PR (never the release branch)
+    val BK = Target("BOT KING", "vaishnavi596/volume-king", "pilot/v1-pure-original-clone-phone-20261120", listOf("backend/", "src/", "tests/"), listOf(".py"), "Python 3.9",
+        BkGuide.ALLOW, BkGuide.TEXT, true)
+    @Volatile var orKey = ""
+    @Volatile var groqKey: String = ""
+
+    /** 2.72.4: words to find code with. Hindi vowel signs are marks (\p{M}), so they must not split a word; mixed "hटाNone" also gives "hटा" and "None". */
+    fun words(text: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (tok in text.split(Regex("[^\\p{L}\\p{M}\\p{N}_]+"))) {
+            if (tok.length >= 3) out.add(tok)
+            Regex("[A-Za-z0-9_]{3,}|[\\p{IsDevanagari}A-Za-z]{2,}?[\\p{IsDevanagari}]+").findAll(tok).forEach { if (it.value.length >= 3 && it.value != tok) out.add(it.value) }
+            Regex("[\\p{IsDevanagari}]+").findAll(tok).forEach { if (it.value.length >= 2 && it.value != tok) out.add(it.value) }
+        }
+        return out.toList()
+    }
+
+    /** 2.72.4: the wrong output the owner quoted ('hटाNone', 'RAM NoneMB') turned into what the code prints there ("hटा%s", "RAM %sMB"). */
+    fun anchors(request: String): List<String> {
+        val out = ArrayList<String>()
+        Regex("['\"‘’“”]([^'\"‘’“”\\n]{3,60})['\"‘’“”]").findAll(request).forEach { m ->
+            val q = m.groupValues[1]
+            if (q.contains("None")) out.add(q.replace("None", "%s").trim())
+        }
+        return out.distinct()
+    }
+
+    /** The named line (or 3 lines around it) must print the quoted wrong output, when the owner quoted one. */
+    /** Line number of the AI's named line: its first non-blank line, matched trimmed (AIs add or drop spaces and line ends). -1 if absent. */
+    fun lineAt(file: String, line: String): Int {
+        val key = line.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return -1
+        return file.lines().indexOfFirst { it.trim().contains(key) }
+    }
+
+    fun anchored(file: String, line: String, request: String): Boolean {
+        val a = anchors(request)
+        if (a.isEmpty()) return true
+        val n = lineAt(file, line); if (n < 0) return false
+        val ls = file.lines()
+        val win = ls.subList(maxOf(0, n - 3), minOf(ls.size, n + 4 + line.trim().count { it == '\n' })).joinToString("\n")
+        return a.any { an -> win.contains(an) || an.split("%s").map { it.trim() }.filter { it.length >= 2 }.let { p -> p.isNotEmpty() && p.all { win.contains(it) } } }
+    }
+
+    /** 2.72.4 proof: the edit must sit on (or within 12 lines of) the line the AI named as the one that makes the wrong output. */
+    fun nearLine(file: String, line: String, old: String, span: Int = 12): Boolean {
+        val ln = lineAt(file, line); val oi = file.indexOf(old)
+        if (line.isBlank() || ln < 0 || oi < 0) return false
+        val on = file.substring(0, oi).count { it == '\n' }
+        val oEnd = on + old.count { it == '\n' }
+        return ln in (on - span)..(oEnd + span)
+    }
+
+    /** 2.72.4: code is written by NVIDIA first, then Groq, then Gemini; an empty or non-JSON answer goes to the next AI. */
+    private fun askCode(nv: String, prompt: String, ok: (JSONObject) -> Boolean): Pair<JSONObject?, String> {
+        val h = listOf(ChatTurn("user", prompt))
+        val tries = ArrayList<Pair<String, () -> AiAnswer>>()
+        if (nv.isNotBlank()) {
+            tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
+            tries.add("NVIDIA-2" to { AiClient.nvidia(nv, h, SYS, AiClient.NV_BACKUP) })
+        }
+        if (groqKey.isNotBlank()) tries.add("Groq" to { Groq.ask(groqKey, h, SYS) })
+        if (orKey.isNotBlank()) tries.add("OpenRouter" to { OpenRouter.ask(orKey, h, SYS, forCode = true) })
+        if (AiClient.gemKey.isNotBlank()) tries.add("Gemini" to { AiClient.geminiChainAsk(h, SYS) })
+        val why = ArrayList<String>()
+        for ((name, f) in tries) {
+            val a = try { f() } catch (e: Exception) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
+            if (a.error != null) { why.add(name + ": " + a.error!!.take(60)); continue }
+            val j = json(a.text)
+            if (j != null && ok(j)) return j to name
+            why.add(name + ": " + (if (a.text.isBlank()) "ख़ाली जवाब" else "JSON ठीक नहीं"))
+        }
+        return null to why.joinToString("; ")
+    }
+
+    /** 2.72.4: one readable line per try in the private memory repo (memory/selfedit-log.md). Never keys. */
+    private fun logTry(gh: String, t: Target, request: String, result: String) {
+        if (gh.isBlank()) return
+        try {
+            val clean = { s: String -> s.replace(Regex("nvapi-\\S+|AIza\\S+|github_pat_\\S+|ghp_\\S+|gsk_\\S+|sk-ant-\\S+|[A-Za-z0-9_\\-]{32,}"), "[छिपा]").replace("\n", " ").take(300) }
+            val line = "- " + java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US).format(java.util.Date()) + " | " + t.key + " | " + clean(request).take(140) + " | " + clean(result) + "\n"
+            val url = "https://api.github.com/repos/" + MemorySync.REPO + "/contents/memory/selfedit-log.md"
+            val (c, tx) = call("GET", url, gh)
+            val old = if (c == 200) String(Base64.decode(JSONObject(tx).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8) else "# 4G AI: हर सुधार-कोशिश का रिकॉर्ड\n\n"
+            val body = JSONObject().put("message", "selfedit log").put("content", Base64.encodeToString((old + line).toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            if (c == 200) body.put("sha", JSONObject(tx).optString("sha"))
+            call("PUT", url, gh, body.toString())
+        } catch (e: Exception) { }
+    }
 
     private const val MAX_FILES = 5
     private const val PER_FILE = 45000
@@ -84,19 +172,49 @@ object SelfEdit {
 
     private fun ask(nv: String, prompt: String): AiAnswer = AiClient.nvidiaChain(nv, listOf(ChatTurn("user", prompt)), SYS, false)   // 2.16: quality lane with fallback
 
-    private fun excerpt(src: String, words: List<String>): String {
+    /** 2.72.4: the rarest words first (a common word like "None" no longer crowds out "RAM %sMB"), and a hit on a "def" line keeps the whole function. */
+    internal fun excerpt(src: String, words: List<String>): String {
         val lines = src.lines()
-        val w = words.map { it.lowercase() }.filter { it.length >= 3 }
-        val hits = lines.indices.filter { i -> w.any { lines[i].lowercase().contains(it) } }.take(10)
-        val keep = hits.flatMap { (it - 40)..(it + 40) }.filter { it in lines.indices }.distinct().sorted().ifEmpty { (0 until 150).toList() }
+        val low = lines.map { it.lowercase() }
+        val w = words.map { it.lowercase() }.filter { it.length >= 3 }.distinct()
+        val per = w.map { k -> low.indices.filter { low[it].contains(k) } }.filter { it.isNotEmpty() }.sortedBy { it.size }
+        val hits = LinkedHashSet<Int>()
+        for (idx in per) { idx.take(3).forEach { hits.add(it) }; if (hits.size >= 12) break }
+        val keepSet = java.util.TreeSet<Int>()
+        for (h in hits) {
+            val t = lines[h].trimStart()
+            if (t.startsWith("def ") || t.startsWith("fun ") || t.startsWith("class ")) {
+                val ind = lines[h].length - t.length
+                var e = h + 1
+                while (e < lines.size && e - h < 160 && (lines[e].isBlank() || lines[e].length - lines[e].trimStart().length > ind)) e++
+                (maxOf(0, h - 3) until e).forEach { keepSet.add(it) }
+            } else ((h - 40)..(h + 40)).filter { it in lines.indices }.forEach { keepSet.add(it) }
+        }
+        val keep = keepSet.toList().ifEmpty { (0 until minOf(150, lines.size)).toList() }
         val sb = StringBuilder()
         var prev = -2
         for (j in keep) { if (j != prev + 1) sb.append("…\n"); sb.append(lines[j]).append("\n"); prev = j; if (sb.length > EXCERPT_TOTAL) break }
         return sb.toString()
     }
 
-    /** Blocking. Returns the text to show the owner. */
+    /** Blocking. Returns the text to show the owner. 2.72.4: every result is logged. */
     fun propose(gh: String, nv: String, request: String, t: Target = APP): String {
+        val r = propose0(gh, nv, request, t)
+        if (!r.startsWith("⚠ पिछला बदलाव")) logTry(gh, t, request, r.lines().take(3).joinToString(" "))
+        return r
+    }
+
+    /** 2.72.4: BOT KING's trade rules, orders, Demo/Delta, records and updater stay with the owner and Claude, not the phone. */
+    private val RULE_WORDS = Regex("(?i)स्टॉप|टारगेट|लॉट|ऑर्डर|डेल्टा|डेमो|अपडेटर|stop|target|\\blot\\b|order|delta|demo|updater|leverage|लीवरेज")
+    fun ruleAsk(request: String): Boolean = RULE_WORDS.containsMatchIn(request)
+    /** A changed number before a % sign (7% to 10%) is a rule change even inside a page's words. */
+    fun changesPercent(old: String, new: String): Boolean {
+        val r = Regex("(\\d+(?:\\.\\d+)?)\\s*%")
+        return r.findAll(old).map { it.groupValues[1] }.toList() != r.findAll(new).map { it.groupValues[1] }.toList()
+    }
+
+    private fun propose0(gh: String, nv: String, request: String, t: Target): String {
+        if (t.allow != null && ruleAsk(request)) return "🔒 स्टॉप, टारगेट, लॉट, ऑर्डर, Demo/Delta और अपडेटर जैसे बदलाव फ़ोन से नहीं होते — ये Claude के साथ, आपकी हाँ से होते हैं। कुछ नहीं बदला"
         if (gh.isBlank()) return "⚠ पहले AI सेटिंग में GitHub टोकन डालें"
         if (nv.isBlank()) return "⚠ पहले NVIDIA चाबी सेव करें"
         if (pending != null) return "⚠ पिछला बदलाव (${pending!!.branch}) अभी बाक़ी है: 'लगाओ' या 'रद्द' कहें"
@@ -109,11 +227,23 @@ object SelfEdit {
             val path = o.optString("path")
             if (o.optString("type") == "blob" && t.prefixes.any { path.startsWith(it) } && t.exts.any { path.endsWith(it) } && !path.contains("__pycache__")) names.add(path)
         }
+        if (t.allow != null) names.retainAll { BkGuide.allowed(it, t.allow) }   // 2.72.4: the lock
         if (names.isEmpty()) return "⚠ ${t.key} में बदलने लायक़ फ़ाइलें नहीं मिलीं"
-        val pick = ask(nv, "${t.key} (${t.lang}) की फ़ाइलें: " + names.take(400).joinToString(", ") + "\nमालिक का अनुरोध: " + request +
-            "\nकौन सी (अधिकतम $MAX_FILES) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"${names.first()}\"],\"words\":[\"शब्द\"]}")
-        if (pick.error != null) return "⚠ NVIDIA: " + pick.error
-        val pj = json(pick.text)
+        val guide = if (t.guide.isNotEmpty()) "\n\n" + t.guide + "\n" else ""
+        val pickPrompt = guide + "${t.key} (${t.lang}) की फ़ाइलें: " + names.take(400).joinToString(", ") + "\nमालिक का अनुरोध: " + request +
+            "\nकौन सी (अधिकतम $MAX_FILES) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"${names.first()}\"],\"words\":[\"शब्द\"]}"
+        val pj: JSONObject?
+        if (t.allow != null) {
+            val (pj0, who) = askCode(nv, pickPrompt) { it.optJSONArray("files") != null }
+            pj = pj0 ?: return "⚠ कोई AI फ़ाइल नहीं चुन पाया ($who) — कुछ नहीं बदला"
+        } else {
+            val pick = ask(nv, pickPrompt)
+            if (pick.error != null) return "⚠ NVIDIA: " + pick.error
+            pj = json(pick.text)
+        }
+        if (t.allow != null) pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) }.firstOrNull { !BkGuide.allowed(it, t.allow) } }?.let { bad ->
+            if ((pj.optJSONArray("files")?.length() ?: 0) == 1) return "🔒 $bad पर ताला है (पहले चरण में सिर्फ़ दिखने वाली फ़ाइलें बदल सकती हैं) — कुछ नहीं बदला"
+        }
         val want = pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }?.filter { it in names }?.take(MAX_FILES).orEmpty()
         val words = pj?.optJSONArray("words")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }.orEmpty()
         if (want.isEmpty()) return "⚠ AI तय नहीं कर पाया कि कौन सी फ़ाइल बदलनी है — अनुरोध को और साफ़ लिखें"
@@ -126,22 +256,37 @@ object SelfEdit {
             val (c2, t2) = call("GET", "https://api.github.com/repos/${t.repo}/contents/$enc?ref=" + t.base.replace("/", "%2F"), gh)
             if (c1 != 200 || c2 != 200) return "⚠ $n पढ़ नहीं पाया (HTTP $c1)"
             src[n] = t1
-            shown[n] = if (t1.length > PER_FILE) excerpt(t1, words + request.split(Regex("[^\\p{L}\\p{N}_]+"))) else t1
+            shown[n] = if (t1.length > PER_FILE) excerpt(t1, anchors(request) + words + words(request)) else t1   // 2.72.4: the quoted output first, Hindi words stay whole
             shas[n] = JSONObject(t2).optString("sha")
         }
         val code = shown.entries.joinToString("\n\n") { "=== ${it.key}" + (if (src[it.key]!!.length > PER_FILE) " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " else "") + " ===\n${it.value}" }
         val fmt = "सिर्फ़ यह JSON: {\"summary\":\"हिंदी में 1-2 वाक्य\",\"edits\":[{\"file\":\"${want.first()}\",\"old\":\"कोड का सटीक टुकड़ा जो पूरी फ़ाइल में ठीक एक बार है\",\"new\":\"उसकी जगह नया टुकड़ा\"}]}. अधिकतम $MAX_EDITS edits; old अक्षरशः (सफ़ेद जगह समेत) और अनूठा हो; ${t.lang} में सही चले; कुछ और न बदलें; टेस्ट न तोड़ें।"
-        val first = ask(nv, "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")
-        if (first.error != null) return "⚠ NVIDIA: " + first.error
-        var plan = json(first.text) ?: return "⚠ AI का जवाब JSON में नहीं था — दोबारा कहें"
-        val rev = ask(nv, "कोड:\n$code\n\nअनुरोध: $request\nप्रस्तावित बदलाव: ${plan}\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या ${t.lang} चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n$fmt")
-        if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it }
+        val proof = t.allow != null
+        val fmtX = if (!proof) fmt else fmt.replace("{\"summary\":", "{\"line\":\"वह असली कोड-लाइन (अक्षरशः) जो ग़लत चीज़ छापती/बनाती है\",\"summary\":") + " पहले line में वह लाइन लिखो, फिर बदलाव उसी लाइन पर करो।"
+        var plan: JSONObject
+        var writer = "NVIDIA"
+        if (proof) {
+            val (p0, who) = askCode(nv, guide + "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmtX") { it.optJSONArray("edits") != null }
+            plan = p0 ?: return "⚠ कोई AI बदलाव नहीं लिख पाया ($who) — कुछ नहीं बदला"
+            writer = who
+        } else {
+            val first = ask(nv, "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")
+            if (first.error != null) return "⚠ NVIDIA: " + first.error
+            plan = json(first.text) ?: return "⚠ AI का जवाब JSON में नहीं था — दोबारा कहें"
+        }
+        val revPrompt = "कोड:\n$code\n\nअनुरोध: $request\nप्रस्तावित बदलाव: ${plan}\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या ${t.lang} चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n" + (if (proof) fmtX else fmt)
+        if (proof) askCode(nv, guide + revPrompt) { it.optJSONArray("edits") != null && it.optString("line").isNotBlank() }.first?.let { plan = it }
+        else { val rev = ask(nv, revPrompt); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
         val edits = plan.optJSONArray("edits") ?: return "⚠ AI ने कोई बदलाव नहीं दिया"
         if (edits.length() == 0 || edits.length() > MAX_EDITS) return "⚠ बदलावों की गिनती ठीक नहीं (${edits.length()})"
         val out = HashMap<String, String>(src)
         for (i in 0 until edits.length()) {
             val e = edits.getJSONObject(i)
             val f = e.optString("file"); val old = e.optString("old"); val new = e.optString("new")
+            if (t.allow != null && !BkGuide.allowed(f, t.allow)) return "🔒 $f पर ताला है — कुछ नहीं बदला"   // 2.72.4: the lock, whatever the AI wrote
+            if (t.allow != null && changesPercent(old, new)) return "🔒 AI ने % वाली संख्या बदली — यह नियम जैसा बदलाव है, फ़ोन से नहीं — कुछ नहीं बदला"
+            if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return "⚠ सबूत नहीं मिला: AI की बताई लाइन वह ग़लत चीज़ (" + anchors(request).joinToString() + ") नहीं छापती — कुछ नहीं बदला"
+            if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return "⚠ सबूत नहीं मिला: AI ने जो ग़लत लाइन बताई (" + plan.optString("line").take(80) + ") वह $f में नहीं है, या बदलाव उससे दूर है — कुछ नहीं बदला"
             val cur = out[f] ?: return "⚠ AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: $f — कुछ नहीं बदला"
             if (old.isEmpty() || old == new) return "⚠ एक बदलाव ख़ाली/बराबर था — कुछ नहीं बदला"
             val n = cur.split(old).size - 1
@@ -155,7 +300,7 @@ object SelfEdit {
         val (bc, _) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
         if (bc != 201) return "⚠ नई शाखा नहीं बनी (HTTP $bc) — टोकन में इस रेपो के लिए 'Contents: Read and write' चाहिए"
         val changed = ArrayList<String>()
-        val summary = plan.optString("summary", request)
+        val summary = plan.optString("summary", request) + (if (proof) " (लिखा: $writer)" else "")
         for ((f, text) in out) {
             if (text == src[f]) continue
             val enc = f.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8") }
@@ -298,10 +443,11 @@ object SelfEdit {
             if (state == "cancel") { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
             if (state == "success") {
                 if (lastErrs.isNotEmpty()) FixBook.learn(store, lastErrs, p.summary)   // this try fixed what the last one broke: remember how
-                say(if (t === APP) apply(gh) else check(gh) + "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)"); return
+                logTry(gh, t, request, "CI हरा, शाखा ${p.branch}"); say(if (t === APP) apply(gh) else check(gh) + (if (t.draftOnly) "\n('लगाओ' लिखने पर सिर्फ़ एक मसौदा (draft PR) बनेगा; असली शाखा, सर्वर और फ़ोन नहीं बदलेंगे)" else "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")); return
             }
             if (state == "running" || state == "none") { say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें"); return }
             val steps = failedSteps(gh, p.target, p.branch)
+            logTry(gh, t, request, "CI लाल (कोशिश $attempt): $steps")
             discard(gh)
             val errText = CiErrors.brief(errs, 8)
             val hint = FixBook.hints(store, errs)
@@ -327,6 +473,16 @@ object SelfEdit {
     fun apply(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         if (ci(gh, p.target, p.branch) != "success") return check(gh) + "\n(CI हरा होने तक नहीं लगाऊँगा)"
+        if (p.target.draftOnly) {   // 2.72.4: BOT KING never goes to the release branch from the phone: a draft PR for review
+            val (c, t) = call("POST", "https://api.github.com/repos/${p.target.repo}/pulls", gh, JSONObject().put("title", "4G AI सुधार: " + p.summary.take(70))
+                .put("head", p.branch).put("base", p.target.base).put("draft", true)
+                .put("body", "4G AI ने यह बदलाव लिखा। CI हरा है। असली शाखा में अपने-आप नहीं जाएगा: जाँच के बाद ही मिलेगा।\n\nफ़ाइलें: " + p.files.joinToString()).toString())
+            if (c != 201) { logTry(gh, p.target, p.summary, "मसौदा नहीं बना HTTP $c"); return "⚠ मसौदा (draft PR) नहीं बना (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है" }
+            val num = try { JSONObject(t).optInt("number") } catch (e: Exception) { 0 }
+            pending = null
+            logTry(gh, p.target, p.summary, "मसौदा #$num बना, शाखा ${p.branch}")
+            return "📝 ${p.target.key}: मसौदा #$num बना (शाखा ${p.branch})। असली शाखा, सर्वर और फ़ोन वैसे ही हैं; जाँच के बाद ही मिलेगा।"
+        }
         val prev = try { val (rc, rt) = call("GET", "https://api.github.com/repos/${p.target.repo}/git/ref/heads/" + p.target.base, gh); if (rc == 200) JSONObject(rt).getJSONObject("object").getString("sha") else "" } catch (e: Exception) { "" }
         val (c, t) = call("POST", "https://api.github.com/repos/${p.target.repo}/merges", gh, JSONObject().put("base", p.target.base).put("head", p.branch).put("commit_message", "self-edit: " + p.summary.take(80)).toString())
         if (c != 201 && c != 204) return "⚠ main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है"

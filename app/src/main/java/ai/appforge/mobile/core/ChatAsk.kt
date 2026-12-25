@@ -109,6 +109,8 @@ internal fun AppCore.send() {
     val ghTok = secrets.get("github") ?: ""
     val selfReq = Cmd.selfEdit(text)   // 2.42.0: "ऐप बदलो: …", "app badlo …", "fix app: …"
     SelfEdit.restore(prefs)
+    SelfEdit.groqKey = secrets.get("groq") ?: ""
+    SelfEdit.orKey = secrets.get("openrouter") ?: ""   // 2.72.4: OpenRouter's free models write code after Groq   // 2.72.4: Groq writes code when NVIDIA fails
     val selfTarget = when (selfReq?.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
     val selfCmd = if (SelfEdit.pending != null || FixAgent.held() != null) Cmd.selfFollow(text) else null   // 2.60.0: a held GitHub fix answers "लगाओ" too
     if (selfReq != null || selfCmd != null) {
@@ -589,6 +591,13 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             val g = try { AiClient.groq(groqKey, packed()) } catch (e: Exception) { AiAnswer("", emptyList(), "Groq: " + e.javaClass.simpleName) }
             if (g.error == null) { usedSource = "Groq " + Groq.used; ans = AiAnswer(g.text + "\n\n(" + (ans.error ?: "").take(80) + ": जवाब Groq " + Groq.used.substringAfter('/') + " से)", emptyList()) }
             else ans = AiAnswer("", emptyList(), (ans.error ?: "") + " • " + (g.error ?: ""))
+        }
+        val orKey = secrets.get("openrouter") ?: ""
+        if (ans.error != null && !isNetErr(ans.error) && orKey.isNotBlank()) {   // 2.72.4: the spare after Gemini, NVIDIA and Groq; free models only, key-like text scrubbed
+            stage("बाक़ी AI नहीं चले — OpenRouter (मुफ़्त मॉडल) से पूछ रहा")
+            val o = try { AiClient.openRouter(orKey, packed()) } catch (e: Exception) { AiAnswer("", emptyList(), "OpenRouter: " + e.javaClass.simpleName) }
+            if (o.error == null) { usedSource = "OpenRouter " + OpenRouter.used; ans = AiAnswer(o.text + "\n\n(" + (ans.error ?: "").take(80) + ": जवाब OpenRouter " + OpenRouter.used.substringAfter('/') + " से)", emptyList()) }
+            else ans = AiAnswer("", emptyList(), (ans.error ?: "") + " • " + (o.error ?: ""))
         }
         if (ans.error == null && Notebook.isDenial(ans.text)) {   // 2.13.0: the AI said "I have no access / paste it" -> the APP reads everything itself and asks again, with the real data
             stage("AI ने 'एक्सेस नहीं' कहा — ऐप खुद GitHub/याद/सर्वर पढ़कर दोबारा पूछ रहा")
