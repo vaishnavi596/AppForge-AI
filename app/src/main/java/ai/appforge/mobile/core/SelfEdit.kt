@@ -34,6 +34,26 @@ object SelfEdit {
         return out.toList()
     }
 
+    /** 2.72.4: the wrong output the owner quoted ('hटाNone', 'RAM NoneMB') turned into what the code prints there ("hटा%s", "RAM %sMB"). */
+    fun anchors(request: String): List<String> {
+        val out = ArrayList<String>()
+        Regex("['\"‘’“”]([^'\"‘’“”\\n]{3,60})['\"‘’“”]").findAll(request).forEach { m ->
+            val q = m.groupValues[1]
+            if (q.contains("None")) out.add(q.replace("None", "%s").trim())
+        }
+        return out.distinct()
+    }
+
+    /** The named line (or 3 lines around it) must print the quoted wrong output, when the owner quoted one. */
+    fun anchored(file: String, line: String, request: String): Boolean {
+        val a = anchors(request)
+        if (a.isEmpty()) return true
+        val li = file.indexOf(line); if (li < 0) return false
+        val ls = file.lines(); val n = file.substring(0, li).count { it == '\n' }
+        val win = ls.subList(maxOf(0, n - 3), minOf(ls.size, n + 4 + line.count { it == '\n' })).joinToString("\n")
+        return a.any { an -> win.contains(an) || an.split("%s").map { it.trim() }.filter { it.length >= 2 }.let { p -> p.isNotEmpty() && p.all { win.contains(it) } } }
+    }
+
     /** 2.72.4 proof: the edit must sit on (or within 12 lines of) the line the AI named as the one that makes the wrong output. */
     fun nearLine(file: String, line: String, old: String, span: Int = 12): Boolean {
         val li = file.indexOf(line); val oi = file.indexOf(old)
@@ -144,11 +164,25 @@ object SelfEdit {
 
     private fun ask(nv: String, prompt: String): AiAnswer = AiClient.nvidiaChain(nv, listOf(ChatTurn("user", prompt)), SYS, false)   // 2.16: quality lane with fallback
 
-    private fun excerpt(src: String, words: List<String>): String {
+    /** 2.72.4: the rarest words first (a common word like "None" no longer crowds out "RAM %sMB"), and a hit on a "def" line keeps the whole function. */
+    internal fun excerpt(src: String, words: List<String>): String {
         val lines = src.lines()
-        val w = words.map { it.lowercase() }.filter { it.length >= 3 }
-        val hits = lines.indices.filter { i -> w.any { lines[i].lowercase().contains(it) } }.take(10)
-        val keep = hits.flatMap { (it - 40)..(it + 40) }.filter { it in lines.indices }.distinct().sorted().ifEmpty { (0 until 150).toList() }
+        val low = lines.map { it.lowercase() }
+        val w = words.map { it.lowercase() }.filter { it.length >= 3 }.distinct()
+        val per = w.map { k -> low.indices.filter { low[it].contains(k) } }.filter { it.isNotEmpty() }.sortedBy { it.size }
+        val hits = LinkedHashSet<Int>()
+        for (idx in per) { idx.take(3).forEach { hits.add(it) }; if (hits.size >= 12) break }
+        val keepSet = java.util.TreeSet<Int>()
+        for (h in hits) {
+            val t = lines[h].trimStart()
+            if (t.startsWith("def ") || t.startsWith("fun ") || t.startsWith("class ")) {
+                val ind = lines[h].length - t.length
+                var e = h + 1
+                while (e < lines.size && e - h < 160 && (lines[e].isBlank() || lines[e].length - lines[e].trimStart().length > ind)) e++
+                (maxOf(0, h - 3) until e).forEach { keepSet.add(it) }
+            } else ((h - 40)..(h + 40)).filter { it in lines.indices }.forEach { keepSet.add(it) }
+        }
+        val keep = keepSet.toList().ifEmpty { (0 until minOf(150, lines.size)).toList() }
         val sb = StringBuilder()
         var prev = -2
         for (j in keep) { if (j != prev + 1) sb.append("…\n"); sb.append(lines[j]).append("\n"); prev = j; if (sb.length > EXCERPT_TOTAL) break }
@@ -204,7 +238,7 @@ object SelfEdit {
             val (c2, t2) = call("GET", "https://api.github.com/repos/${t.repo}/contents/$enc?ref=" + t.base.replace("/", "%2F"), gh)
             if (c1 != 200 || c2 != 200) return "⚠ $n पढ़ नहीं पाया (HTTP $c1)"
             src[n] = t1
-            shown[n] = if (t1.length > PER_FILE) excerpt(t1, words + words(request)) else t1   // 2.72.4: Hindi words stay whole
+            shown[n] = if (t1.length > PER_FILE) excerpt(t1, anchors(request) + words + words(request)) else t1   // 2.72.4: the quoted output first, Hindi words stay whole
             shas[n] = JSONObject(t2).optString("sha")
         }
         val code = shown.entries.joinToString("\n\n") { "=== ${it.key}" + (if (src[it.key]!!.length > PER_FILE) " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " else "") + " ===\n${it.value}" }
@@ -232,6 +266,7 @@ object SelfEdit {
             val e = edits.getJSONObject(i)
             val f = e.optString("file"); val old = e.optString("old"); val new = e.optString("new")
             if (t.allow != null && !BkGuide.allowed(f, t.allow)) return "🔒 $f पर ताला है — कुछ नहीं बदला"   // 2.72.4: the lock, whatever the AI wrote
+            if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return "⚠ सबूत नहीं मिला: AI की बताई लाइन वह ग़लत चीज़ (" + anchors(request).joinToString() + ") नहीं छापती — कुछ नहीं बदला"
             if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return "⚠ सबूत नहीं मिला: AI ने जो ग़लत लाइन बताई (" + plan.optString("line").take(80) + ") वह $f में नहीं है, या बदलाव उससे दूर है — कुछ नहीं बदला"
             val cur = out[f] ?: return "⚠ AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: $f — कुछ नहीं बदला"
             if (old.isEmpty() || old == new) return "⚠ एक बदलाव ख़ाली/बराबर था — कुछ नहीं बदला"

@@ -39,4 +39,19 @@ class SelfEditLockTest {
         assertFalse(SelfEdit.nearLine(f, "return \"hटा%s\" % x.get(\"unsubs\", 0)", "x5 = 5"))
         assertFalse(SelfEdit.nearLine(f, "this line is not in the file", "x60 = 60"))
     }
+
+    @Test fun anchorsFromTheQuotedWrongOutput() {
+        assertEquals(listOf("hटा%s"), SelfEdit.anchors("WS लाइन में 'hटाNone' छपता है"))
+        assertEquals(listOf("RAM %sMB"), SelfEdit.anchors("W3 लाइन में 'RAM NoneMB' छपता है"))
+        assertEquals(listOf("d%s n%s w%s l%s"), SelfEdit.anchors("NT लाइन में 'dNone nNone wNone lNone' छपता है"))
+        val f = "a = 1\nreturn \"W3|RAM %sMB|\" % (o.get(\"mem\", \"-\"))\nx = 2\n" + (1..40).joinToString("\n") { "y$it = 0" } + "\nout += \"|cgNow gw%s\" % g\n"
+        assertTrue(SelfEdit.anchored(f, "return \"W3|RAM %sMB|\" % (o.get(\"mem\", \"-\"))", "'RAM NoneMB'"))
+        assertFalse(SelfEdit.anchored(f, "out += \"|cgNow gw%s\" % g", "'RAM NoneMB'"))
+    }
+
+    @Test fun excerptFindsTheRareLineAndWholeFunction() {
+        val src = (1..300).joinToString("\n") { "x$it = d.get(\"k$it\", None)" } + "\n\ndef _w3_line(base, now):\n    o = 1\n    return \"W3|RAM %sMB\" % o\n\n" + (1..300).joinToString("\n") { "z$it = None" }
+        val ex = SelfEdit.excerpt(src, listOf("RAM %sMB", "None", "_w3_line"))
+        assertTrue(ex.contains("def _w3_line(base, now):")); assertTrue(ex.contains("W3|RAM %sMB"))
+    }
 }
