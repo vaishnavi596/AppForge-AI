@@ -109,6 +109,7 @@ internal fun AppCore.send() {
     val ghTok = secrets.get("github") ?: ""
     val selfReq = Cmd.selfEdit(text)   // 2.42.0: "ऐप बदलो: …", "app badlo …", "fix app: …"
     SelfEdit.restore(prefs)
+    SelfEdit.groqKey = secrets.get("groq") ?: ""   // 2.72.4: Groq writes code when NVIDIA fails
     val selfTarget = when (selfReq?.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
     val selfCmd = if (SelfEdit.pending != null || FixAgent.held() != null) Cmd.selfFollow(text) else null   // 2.60.0: a held GitHub fix answers "लगाओ" too
     if (selfReq != null || selfCmd != null) {

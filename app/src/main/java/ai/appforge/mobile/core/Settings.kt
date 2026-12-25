@@ -85,20 +85,22 @@ internal var lastRestoreCall = 0L
 private fun AppCore.setKeys() {
     content.addView(label("चाबियाँ इसी फ़ोन के ताले (Android Keystore) में रहती हैं; APK या GitHub में नहीं जातीं।", 11f, MUTED))
     keyCarryCard()
-    listOf(Triple("nvidia", "NVIDIA", "nvapi-…"), Triple("gemini", "Gemini", "AIza…"), Triple("claude", "Claude", "sk-ant-…"), Triple("groq", "Groq (तीसरा AI, console.groq.com पर बनी चाबी)", "gsk_…"), Triple("github", "GitHub", "github_pat_…"), Triple("fixcode", "सुधार-कोड", "आपका छोटा कोड")).forEach { (k, name, hint) ->
+    listOf(Triple("nvidia", "NVIDIA", "nvapi-…"), Triple("gemini", "Gemini", "AIza…"), Triple("claude", "Claude", "sk-ant-…"), Triple("groq", "Groq", "gsk_… console.groq.com पर बनी"), Triple("github", "GitHub", "github_pat_…"), Triple("fixcode", "सुधार-कोड", "आपका छोटा कोड")).forEach { (k, name, hint) ->
         val c = card()
         c.orientation = LinearLayout.HORIZONTAL
         c.gravity = Gravity.CENTER_VERTICAL
-        c.setPadding(dp(10), dp(4), dp(6), dp(4))
+        c.setPadding(dp(10), dp(6), dp(6), dp(6))   // 2.72.4: the buttons were cut at the bottom
         val has = secrets.has(k)
         val n = label(name, 14f, GOLD, true); n.layoutParams = LinearLayout.LayoutParams(dp(80), LinearLayout.LayoutParams.WRAP_CONTENT)
         val s = label(if (has) "सेव है" else "नहीं है", 12f, if (has) GREEN else MUTED); s.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         c.addView(n); c.addView(s)
-        c.addView(mini(if (has) "बदलें" else "डालें") { keyDialog(k, name, hint) })
+        val b1 = mini(if (has) "बदलें" else "डालें") { keyDialog(k, name, hint) }
+        c.addView(b1)
         if (has) c.addView(mini("हटाएँ") {
             AlertDialog.Builder(this).setTitle("$name चाबी हटाएँ?").setNegativeButton("नहीं", null)
                 .setPositiveButton("हटाएँ") { _, _ -> secrets.put(k, ""); toast("$name चाबी हटा दी"); renderSettings("keys") }.show()
         })
+        for (i in 2 until c.childCount) { val v = c.getChildAt(i); (v.layoutParams as? LinearLayout.LayoutParams)?.let { it.setMargins(0, 0, dp(5), 0); v.layoutParams = it }; v.setPadding(dp(10), dp(6), dp(10), dp(6)) }
         content.addView(c)
     }
     content.addView(label("GitHub चाबी: ऐप ख़ुद को बदले, जर्नल लिखे, CI देखे • 3 रेपो: AppForge-AI, volume-king, tv-app", 11f, MUTED))

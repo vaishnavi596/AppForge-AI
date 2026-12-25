@@ -7,7 +7,7 @@ package ai.appforge.mobile.core
  */
 object Trades {
     data class T(val name: String, val reason: String, val pnl: Int)
-    data class Sum(val n: Int, val wins: Int, val losses: Int, val net: Int, val byName: Map<String, Pair<Int, Int>>, val byReason: Map<String, Int>)
+    data class Sum(val n: Int, val wins: Int, val losses: Int, val net: Int, val byName: Map<String, Pair<Int, Int>>, val byReason: Map<String, Int>, val fromTotal: Boolean = false)
 
     private val REASON = Regex("^[A-Z][A-Z_]{2,}$")
     private val NUM = Regex("^[+\\-−]?\\d{1,7}$")
@@ -22,11 +22,18 @@ object Trades {
         T(f[1], if (ri >= 0) f[ri] else "", p)
     }
 
+    /** 2.72.4: the report's own total line "T=|n40|w26|+647". Each T line is cut to whole rupees (24 Dec: they add to +640, the day is +647.25). */
+    private val TOTAL = Regex("^T=\\|n(\\d{1,5})\\|w(\\d{1,5})\\|([+\\-−]?\\d{1,8})")
+    fun reportTotal(text: String): Triple<Int, Int, Int>? = text.lines().asSequence().map { it.trim().trimStart('•', '-', ' ') }
+        .mapNotNull { TOTAL.find(it) }.lastOrNull()?.let { m -> Triple(m.groupValues[1].toInt(), m.groupValues[2].toInt(), num(m.groupValues[3]) ?: 0) }
+
     fun sum(text: String): Sum? {
         val t = parse(text)
         if (t.isEmpty()) return null
         val by = t.groupBy { it.name }.mapValues { (_, l) -> l.size to l.sumOf { it.pnl } }
         val br = t.filter { it.reason.isNotEmpty() }.groupBy { it.reason }.mapValues { it.value.size }
+        val tot = reportTotal(text)
+        if (tot != null && tot.first == t.size) return Sum(tot.first, tot.second, t.count { it.pnl < 0 }, tot.third, by, br, true)
         return Sum(t.size, t.count { it.pnl > 0 }, t.count { it.pnl < 0 }, t.sumOf { it.pnl }, by, br)
     }
 
@@ -37,7 +44,7 @@ object Trades {
         val s = sum(text) ?: return ""
         val names = s.byName.entries.sortedBy { it.value.second }.joinToString(", ") { it.key + " " + it.value.first + " सौदे " + sg(it.value.second) }
         val reasons = if (s.byReason.isEmpty()) "" else "; बंद होने की वजह: " + s.byReason.entries.joinToString(", ") { it.key + " " + it.value }
-        return "ऐप का पक्का जोड़ (रिपोर्ट की T लाइनों से, AI इसे दोबारा न जोड़े): कुल ${s.n} सौदे, जीते ${s.wins}, हारे ${s.losses}, कुल नेट ${sg(s.net)}$reasons। नाम से: $names। " +
+        return "ऐप का पक्का जोड़ (" + (if (s.fromTotal) "रिपोर्ट की अपनी T= लाइन से; नाम वाले जोड़ पूरे रुपये में कटे हैं, 2-5 रुपये ऊपर-नीचे हो सकते हैं" else "रिपोर्ट की T लाइनों से") + ", AI इसे दोबारा न जोड़े): कुल ${s.n} सौदे, जीते ${s.wins}, हारे ${s.losses}, कुल नेट ${sg(s.net)}$reasons। नाम से: $names। " +
             "जवाब में सौदों की गिनती और नेट यही लिखें।"
     }
 

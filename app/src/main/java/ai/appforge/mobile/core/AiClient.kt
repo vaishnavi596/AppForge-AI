@@ -422,7 +422,7 @@ object AiClient {
     @Volatile var gemSkip: Boolean = false   // true while NVIDIA is the fallback after Gemini already failed (do not ask Gemini twice)
     @Volatile var chainSrc: String = ""
 
-    private fun geminiChainAsk(history: List<ChatTurn>, system: String): AiAnswer {
+    internal fun geminiChainAsk(history: List<ChatTurn>, system: String): AiAnswer {
         var a = gemini(gemKey, gemModel, history, false, system)
         var n = 0
         while (a.error != null && a.error!!.contains("503") && n < 2) {
