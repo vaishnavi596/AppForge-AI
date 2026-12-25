@@ -148,6 +148,9 @@ object AiClient {
         } catch (e: Exception) { Pair(null, "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName}") } finally { conn.disconnect() }
     }
 
+    /** 2.73.0: one short Gemini call with its own system line (the intent step), 40 s at most. */
+    fun geminiSys(apiKey: String, prompt: String, system: String): AiAnswer = gemini(apiKey, "", listOf(ChatTurn("user", prompt)), false, system, 40000)
+
     private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
         val body = JSONObject()
         val contents = JSONArray()

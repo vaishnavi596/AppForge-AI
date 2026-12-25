@@ -88,6 +88,7 @@ internal fun AppCore.srcLabel(src: String): String = when (src) {
     "img" -> "🎨 चित्र"
     "cam" -> "📷 कैमरा"
     "calc" -> "🧮 ऐप का अपना हिसाब"
+    "intent" -> "🧭 मैंने यह समझा"
     else -> "ℹ"
 }
 
@@ -126,6 +127,10 @@ internal fun AppCore.bubble(m: Msg): View {
     box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
     if (!mine) {   // 2.44.0: all actions small, in one row (sideways scroll if needed)
         val btns = row()
+        if (m.src == "intent" && pendingIntent != null && chat.lastOrNull() == m) {   // 2.73.0: answer the card with one press
+            btns.addView(mini("✅ हाँ, शुरू करो") { if (!busy) quickSend("हाँ") })
+            btns.addView(mini("✋ नहीं") { if (!busy) quickSend("नहीं") })
+        }
         btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text) })
         if (m.src != "info") try {   // 2.51.0: a numbered fix list gets one green button: apply them all
             val fl = Lists.extract(m.text, System.currentTimeMillis())

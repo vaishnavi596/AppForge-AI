@@ -91,6 +91,13 @@ object SelfEdit {
 
     /** The release branch is not the default one, so GitHub's code search can't see it: the app reads the branch's own zip once (cached by commit) and searches every file. */
     @Volatile private var zipCache: Pair<String, Map<String, String>>? = null
+    /** 2.73.0: the files of a target's release branch (its own prefixes and file kinds), for the intent step's code search. Empty on any failure. */
+    internal fun filesOf(gh: String, t: Target): Map<String, String> = try {
+        val (hc, ht) = call("GET", "https://api.github.com/repos/${t.repo}/commits/" + t.base.replace("/", "%2F"), gh)
+        val sha = if (hc == 200) JSONObject(ht).optString("sha") else ""
+        if (sha.isEmpty()) emptyMap() else branchFiles(gh, t, sha).filterKeys { k -> t.prefixes.any { k.startsWith(it) } && t.exts.any { k.endsWith(it) } && !k.contains("__pycache__") }
+    } catch (e: Exception) { emptyMap() }
+
     private fun branchFiles(gh: String, t: Target, sha: String): Map<String, String> {
         zipCache?.let { if (it.first == t.repo + "@" + sha) return it.second }
         val out = HashMap<String, String>()
