@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: [gemini, nvidia]
+        only: [nvidia, all]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
