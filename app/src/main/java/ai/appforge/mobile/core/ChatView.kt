@@ -340,9 +340,10 @@ internal fun AppCore.renderChat() {
         val gh0 = secrets.get("github") ?: ""
         runSelfJob("GitHub काम देखना") { say -> FixAgent.resume(gh0, say)?.let { fixOutcome(gh0, it, say) } }
     }
-    else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null }) {   // 2.15: app reopened with a change waiting: carry on
+    else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null || it.hasJob() }) {   // 2.15 / 2.72.6: app reopened with an unfinished job: carry on from its stage
         selfResumed = true
-        runSelfJob("बदलाव जारी") { say -> SelfEdit.resume(secrets.get("github") ?: "", say) }
+        SelfEdit.groqKey = secrets.get("groq") ?: ""; SelfEdit.orKey = secrets.get("openrouter") ?: ""
+        runSelfJob("अधूरा काम जारी") { say -> SelfEdit.resume(secrets.get("github") ?: "", secrets.get("nvidia") ?: "", say) }
     }
     else {   // 2.10.0: an unfinished question (app was closed / killed / net lost) is picked up again, at most twice
         val pq = prefs.getString("pending_q", "") ?: ""
