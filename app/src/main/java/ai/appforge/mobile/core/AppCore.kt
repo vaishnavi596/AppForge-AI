@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.72.0"
+        const val VERSION = "2.72.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -158,6 +158,10 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
             try { notebook.purgeBad() } catch (e: Exception) { }
             try { review.daily(secrets.get("nvidia") ?: "", notebook) } catch (e: Exception) { } }.start()
         renderHome()
+        // 2.72.1: the shell trusts downloaded code only 6 s after start; a second start sooner blocked a good build for good
+        // (25 Dec: core 247 came at 09:35:27 and was cancelled at 09:35:32, so the phone fell back to the APK's own 2.46.0).
+        // Once the home screen has been drawn and lived 2 s, the code is trusted now.
+        try { window.decorView.postDelayed({ try { java.io.File(filesDir, "ota/trying.txt").delete() } catch (e: Exception) { } }, 2000L) } catch (e: Exception) { }
     }
 
     /** shell v2 calls this by name for "Share → 4G AI" (an older shell never calls it). */
