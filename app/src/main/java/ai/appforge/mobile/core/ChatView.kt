@@ -73,10 +73,10 @@ internal fun AppCore.loadChat() {
     }
 }
 
-internal fun AppCore.saveChat() {
+internal fun AppCore.saveChat(now: Boolean = false) {
     val arr = JSONArray()
     chat.takeLast(60).forEach { arr.put(JSONObject().put("r", it.role).put("t", it.text).put("s", it.src).put("q", it.q)) }
-    prefs.edit().putString("chat_v2", arr.toString()).apply()
+    prefs.edit().putString("chat_v2", arr.toString()).let { if (now) it.commit() else it.apply() }   // 2.72.6: the owner's own message is on disk before any network call
     try { val js = arr.toString(); MemorySync.chatSchedule({ secrets.get("github") ?: "" }, { prefs.getString("chat_v2", js) ?: js }) } catch (e: Exception) { }
 }
 
@@ -360,7 +360,7 @@ internal fun AppCore.renderChat() {
 internal fun AppCore.add(m: Msg) {
     chat.add(m)
     if (m.role == "model") rememberList(m.text)   // 2.45.0: a numbered list is kept whole for "N नंबर" later
-    saveChat()
+    saveChat(now = m.role == "user")
     val v = bubble(m)
     if (m.role == "user") lastUserView = v
     insertInChat(v)
