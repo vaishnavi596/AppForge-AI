@@ -70,11 +70,71 @@ object SelfEdit {
         return ln in (on - span)..(oEnd + span)
     }
 
+    /** 2.72.5: exact sentences the owner or a red check quoted: '…', "…", “…”, ‘…’ (4-90 characters, not pure numbers). */
+    fun phrases(text: String): List<String> {
+        val out = ArrayList<String>()
+        // overlapping on purpose (a lookahead): a stray quote between two quoted sentences must not swallow the second one
+        Regex("(?=[\"“”]([^\"“”\\n]{4,90})[\"“”])|(?=['‘’]([^'‘’\\n]{4,90})['‘’])").findAll(text).forEach { m ->
+            val q = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+            if (q.length >= 4 && !q.all { it.isDigit() || it.isWhitespace() || it in ".,:+-%" } && q !in out) out.add(q)
+        }
+        return out.take(16)
+    }
+
+    /** Files that hold the sentences: phrase -> count of distinct phrases per file. Tests are left out (they quote the same words). */
+    fun rankByPhrases(files: Map<String, String>, ph: List<String>): List<Pair<String, Int>> {
+        if (ph.isEmpty()) return emptyList()
+        val keys = ph.flatMap { p -> listOf(p) + (if (p.contains("None")) listOf(p.replace("None", "%s")) else emptyList()) }
+        return files.entries.filter { !it.key.startsWith("tests/") && !it.key.contains("/test_") }
+            .map { (f, t) -> f to keys.count { t.contains(it) } }.filter { it.second > 0 }.sortedByDescending { it.second }
+    }
+
+    /** The release branch is not the default one, so GitHub's code search can't see it: the app reads the branch's own zip once (cached by commit) and searches every file. */
+    @Volatile private var zipCache: Pair<String, Map<String, String>>? = null
+    private fun branchFiles(gh: String, t: Target, sha: String): Map<String, String> {
+        zipCache?.let { if (it.first == t.repo + "@" + sha) return it.second }
+        val out = HashMap<String, String>()
+        val c = URL("https://api.github.com/repos/${t.repo}/zipball/$sha").openConnection() as HttpURLConnection
+        var conn = c
+        try {
+            c.connectTimeout = 20000; c.readTimeout = 90000; c.instanceFollowRedirects = false
+            c.setRequestProperty("Authorization", "Bearer " + gh.filter { it.code in 33..126 })
+            c.setRequestProperty("User-Agent", "AppForgeAI")
+            var code = c.responseCode
+            if (code in 301..308) {   // the zip lives on codeload: follow without the token (the link carries its own)
+                val loc = c.getHeaderField("Location") ?: return out
+                conn = URL(loc).openConnection() as HttpURLConnection
+                conn.connectTimeout = 20000; conn.readTimeout = 90000; conn.setRequestProperty("User-Agent", "AppForgeAI")
+                code = conn.responseCode
+            }
+            if (code != 200) return out
+            java.util.zip.ZipInputStream(conn.inputStream.buffered()).use { z ->
+                var total = 0L
+                while (true) {
+                    val e = z.nextEntry ?: break
+                    val name = e.name.substringAfter('/')
+                    if (e.isDirectory || !t.prefixes.any { name.startsWith(it) } || !t.exts.any { name.endsWith(it) } || name.contains("__pycache__")) continue
+                    val b = z.readBytes(); total += b.size
+                    if (b.size <= 400_000) out[name] = String(b, Charsets.UTF_8)
+                    if (total > 40_000_000) break
+                }
+            }
+        } catch (e: Exception) { } finally { c.disconnect(); if (conn !== c) conn.disconnect() }
+        if (out.isNotEmpty()) zipCache = (t.repo + "@" + sha) to out
+        return out
+    }
+
+    /** A file a try changed stays in the next try of the same job. */
+    @Volatile var keepFiles: List<String> = emptyList()
+    @Volatile var lastChange = ""
+
     /** 2.72.4: code is written by NVIDIA first, then Groq, then Gemini; an empty or non-JSON answer goes to the next AI. */
-    private fun askCode(nv: String, prompt: String, ok: (JSONObject) -> Boolean): Pair<JSONObject?, String> {
+    private fun askCode(nv: String, prompt: String, bigOnly: Boolean = false, ok: (JSONObject) -> Boolean): Pair<JSONObject?, String> {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
-        if (nv.isNotBlank()) {
+        if (bigOnly) {   // 2.72.5: code is written by the big model only; small ones pick files and read
+            if (nv.isNotBlank()) tries.add("NVIDIA बड़ा" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
+        } else if (nv.isNotBlank()) {
             tries.add("NVIDIA" to { AiClient.nvidia(nv, h, SYS, AiClient.NVIDIA_MODEL) })
             tries.add("NVIDIA-2" to { AiClient.nvidia(nv, h, SYS, AiClient.NV_BACKUP) })
         }
@@ -227,10 +287,26 @@ object SelfEdit {
             val path = o.optString("path")
             if (o.optString("type") == "blob" && t.prefixes.any { path.startsWith(it) } && t.exts.any { path.endsWith(it) } && !path.contains("__pycache__")) names.add(path)
         }
+        // 2.72.5: the app itself finds the files that hold the quoted sentence; they are always shown, whatever the AI picks
+        val ph = phrases(request)
+        var found: List<Pair<String, Int>> = emptyList()
+        if (ph.isNotEmpty()) {
+            val (hc, ht) = call("GET", "https://api.github.com/repos/${t.repo}/commits/" + t.base.replace("/", "%2F"), gh)
+            val headSha = if (hc == 200) JSONObject(ht).optString("sha") else ""
+            if (headSha.isNotEmpty()) found = rankByPhrases(branchFiles(gh, t, headSha), ph)
+        }
+        val allNames = ArrayList(names)
         if (t.allow != null) names.retainAll { BkGuide.allowed(it, t.allow) }   // 2.72.4: the lock
+        val forcedAll = found.map { it.first }.filter { it in allNames }.take(3)
+        val forced = forcedAll.filter { it in names }
+        if (t.allow != null && forcedAll.isNotEmpty() && forced.isEmpty())
+            return "🔒 आपकी बताई बात (" + ph.take(2).joinToString(" / ") { "'" + it.take(40) + "'" } + ") फ़ाइल " + forcedAll.joinToString() + " में है, और उस पर ताला है (पहले चरण में सिर्फ़ दिखने वाली 5 फ़ाइलें)। यह सुधार Claude से करवाएँ — कुछ नहीं बदला"
+        val keep = keepFiles.filter { it in names }
         if (names.isEmpty()) return "⚠ ${t.key} में बदलने लायक़ फ़ाइलें नहीं मिलीं"
         val guide = if (t.guide.isNotEmpty()) "\n\n" + t.guide + "\n" else ""
-        val pickPrompt = guide + "${t.key} (${t.lang}) की फ़ाइलें: " + names.take(400).joinToString(", ") + "\nमालिक का अनुरोध: " + request +
+        val foundNote = if (forced.isEmpty() && keep.isEmpty()) "" else "\nऐप ने ख़ुद पक्का किया है कि ये फ़ाइलें ज़रूर देखनी हैं (आपकी बताई बात इनमें लिखी है, या पिछली कोशिश ने इन्हें बदला): " + (forced + keep).distinct().joinToString() +
+            (if (found.size > 3) " (और " + (found.size - 3) + " फ़ाइलों में भी मिली)" else "")
+        val pickPrompt = guide + "${t.key} (${t.lang}) की फ़ाइलें: " + names.take(400).joinToString(", ") + foundNote + "\nमालिक का अनुरोध: " + request +
             "\nकौन सी (अधिकतम $MAX_FILES) फ़ाइलें बदलनी पड़ेंगी (पूरा पाथ), और बड़ी फ़ाइल में कोड खोजने के 3-6 शब्द/फ़ंक्शन-नाम? सिर्फ़ यह JSON: {\"files\":[\"${names.first()}\"],\"words\":[\"शब्द\"]}"
         val pj: JSONObject?
         if (t.allow != null) {
@@ -244,7 +320,7 @@ object SelfEdit {
         if (t.allow != null) pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) }.firstOrNull { !BkGuide.allowed(it, t.allow) } }?.let { bad ->
             if ((pj.optJSONArray("files")?.length() ?: 0) == 1) return "🔒 $bad पर ताला है (पहले चरण में सिर्फ़ दिखने वाली फ़ाइलें बदल सकती हैं) — कुछ नहीं बदला"
         }
-        val want = pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }?.filter { it in names }?.take(MAX_FILES).orEmpty()
+        val want = (forced + keep + (pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }?.filter { it in names }.orEmpty())).distinct().take(MAX_FILES)
         val words = pj?.optJSONArray("words")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }.orEmpty()
         if (want.isEmpty()) return "⚠ AI तय नहीं कर पाया कि कौन सी फ़ाइल बदलनी है — अनुरोध को और साफ़ लिखें"
         val src = LinkedHashMap<String, String>()
@@ -256,7 +332,7 @@ object SelfEdit {
             val (c2, t2) = call("GET", "https://api.github.com/repos/${t.repo}/contents/$enc?ref=" + t.base.replace("/", "%2F"), gh)
             if (c1 != 200 || c2 != 200) return "⚠ $n पढ़ नहीं पाया (HTTP $c1)"
             src[n] = t1
-            shown[n] = if (t1.length > PER_FILE) excerpt(t1, anchors(request) + words + words(request)) else t1   // 2.72.4: the quoted output first, Hindi words stay whole
+            shown[n] = if (t1.length > PER_FILE) excerpt(t1, ph + anchors(request) + words + words(request)) else t1   // 2.72.4: the quoted output first, Hindi words stay whole
             shas[n] = JSONObject(t2).optString("sha")
         }
         val code = shown.entries.joinToString("\n\n") { "=== ${it.key}" + (if (src[it.key]!!.length > PER_FILE) " (बड़ी फ़ाइल: सिर्फ़ ज़रूरी टुकड़े; … = बीच का कोड छूटा) " else "") + " ===\n${it.value}" }
@@ -266,17 +342,17 @@ object SelfEdit {
         var plan: JSONObject
         var writer = "NVIDIA"
         if (proof) {
-            val (p0, who) = askCode(nv, guide + "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmtX") { it.optJSONArray("edits") != null }
-            plan = p0 ?: return "⚠ कोई AI बदलाव नहीं लिख पाया ($who) — कुछ नहीं बदला"
+            val (p0, who) = askCode(nv, guide + "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmtX", bigOnly = true) { it.optJSONArray("edits") != null }
+            plan = p0 ?: return "⚠ बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + ") अभी बदलाव नहीं लिख पाया ($who)। छोटे मॉडल से कोड नहीं लिखवाते — कुछ नहीं बदला, थोड़ी देर बाद दोबारा कहें"
             writer = who
         } else {
-            val first = ask(nv, "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")
-            if (first.error != null) return "⚠ NVIDIA: " + first.error
+            val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL)   // 2.72.5: the big model writes
+            if (first.error != null) return "⚠ बड़ा मॉडल (NVIDIA) अभी नहीं चला: " + first.error!!.take(80) + " — छोटे मॉडल से कोड नहीं लिखवाते, कुछ नहीं बदला"
             plan = json(first.text) ?: return "⚠ AI का जवाब JSON में नहीं था — दोबारा कहें"
         }
         val revPrompt = "कोड:\n$code\n\nअनुरोध: $request\nप्रस्तावित बदलाव: ${plan}\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या ${t.lang} चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n" + (if (proof) fmtX else fmt)
-        if (proof) askCode(nv, guide + revPrompt) { it.optJSONArray("edits") != null && it.optString("line").isNotBlank() }.first?.let { plan = it }
-        else { val rev = ask(nv, revPrompt); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
+        if (proof) askCode(nv, guide + revPrompt, bigOnly = true) { it.optJSONArray("edits") != null && it.optString("line").isNotBlank() }.first?.let { plan = it }   // 2.72.5: a review that rewrites is writing, so the big model only
+        else { val rev = AiClient.nvidia(nv, listOf(ChatTurn("user", revPrompt)), SYS, AiClient.NVIDIA_MODEL); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
         val edits = plan.optJSONArray("edits") ?: return "⚠ AI ने कोई बदलाव नहीं दिया"
         if (edits.length() == 0 || edits.length() > MAX_EDITS) return "⚠ बदलावों की गिनती ठीक नहीं (${edits.length()})"
         val out = HashMap<String, String>(src)
@@ -311,6 +387,8 @@ object SelfEdit {
             changed.add(f)
         }
         pending = Pending(branch, summary, changed, t)
+        keepFiles = changed.toList()
+        lastChange = (0 until edits.length()).joinToString("\n") { i -> edits.getJSONObject(i).let { e -> e.optString("file") + ":\n- " + e.optString("old").take(300) + "\n+ " + e.optString("new").take(300) } }
         return "🛠 ${t.key}: बदलाव तैयार (शाखा $branch, ${t.base} अभी वैसा ही है)\n$summary\nफ़ाइलें: ${changed.joinToString()}\n\nCI जाँच रहा है। कहें: 'जाँचो' (CI देखने), 'लगाओ' (मिलाकर चालू करना), 'रद्द' (हटाना)"
     }
 
@@ -419,6 +497,7 @@ object SelfEdit {
     fun auto(gh: String, nv: String, request: String, t: Target = APP, say: (String) -> Unit) {
         var req = request
         cancel = false
+        keepFiles = emptyList(); lastChange = ""   // 2.72.5: a new job starts clean; its own tries keep their files
         var lastErrs: List<CiErrors.CiError> = emptyList()   // errors of the previous failed try: learned when a later try turns green
         for (attempt in 1..3) {
             if (cancel) { say("⏹ रोक दिया — main में कुछ नहीं बदला"); return }
@@ -455,6 +534,7 @@ object SelfEdit {
             if (attempt == 3) { say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)" + (if (errText.isNotEmpty()) "\n$errText" else "") + "\nmain सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
             say("❌ CI लाल (फेल: $steps)। बदलाव हटाकर दूसरा तरीका आज़मा रहा हूँ…")
             req = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}." +
+                (if (lastChange.isNotEmpty()) "\nतुम्हारे पिछले बदलाव ने यह किया (यह काम नहीं आया, इसे मत दोहराओ):\n" + lastChange.take(1200) else "") +
                 (if (errText.isNotEmpty()) "\nCI की असली ग़लतियाँ (फ़ाइल:लाइन — संदेश):\n$errText" else "") +
                 (if (hint.isNotEmpty()) "\nपहले के सफल सुधार से सीख:\n$hint" else "") +
                 "\nइस बार इन्हीं ग़लतियों को ठीक करो, कम और सुरक्षित बदलाव करो, कम्पाइल पक्का करो।)"
