@@ -1,0 +1,61 @@
+name: "पक्की साइन-चाबी बनाना (एक बार)"
+
+# Run once by hand (Actions -> this workflow -> Run workflow). It makes the app's permanent signing key on GitHub's computer and
+# stores it only as two repository secrets (APPFORGE_KEYSTORE_B64, APPFORGE_KS_PASS), which the APK build already reads.
+# Nothing is printed, committed or uploaded. It needs a short-lived token in the secret KEYMAKER_TOKEN (fine-grained,
+# this repository only, permission "Secrets: Read and write"); delete that token afterwards. If the key already exists it changes nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Make the key and keep it only as secrets
+        env:
+          TOK: ${{ secrets.KEYMAKER_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install -q pynacl
+          python3 - <<'PY'
+          import base64, json, os, secrets, subprocess, sys, tempfile, urllib.request
+          from nacl import encoding, public
+          tok, repo = os.environ.get("TOK", "").strip(), os.environ["REPO"]
+          if not tok:
+              print("KEYMAKER_TOKEN नहीं मिला: पहले वह secret बनाइए। कुछ नहीं बदला।"); sys.exit(1)
+          def api(method, path, body=None):
+              r = urllib.request.Request("https://api.github.com/repos/" + repo + path, method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+              with urllib.request.urlopen(r) as f:
+                  t = f.read().decode(); return json.loads(t) if t else {}
+          names = [s["name"] for s in api("GET", "/actions/secrets?per_page=100").get("secrets", [])]
+          if "APPFORGE_KEYSTORE_B64" in names:
+              print("पक्की चाबी पहले से है: कुछ नहीं बदला (पुरानी चाबी बदलने से फ़ोन पर नया APK नहीं चढ़ेगा)।"); sys.exit(0)
+          pw = secrets.token_urlsafe(24)
+          print("::add-mask::" + pw)
+          d = tempfile.mkdtemp(); ks = os.path.join(d, "appforge.jks")
+          subprocess.run(["keytool", "-genkeypair", "-keystore", ks, "-alias", "appforge", "-keyalg", "RSA", "-keysize", "3072", "-validity", "15000",
+                          "-storepass", pw, "-keypass", pw, "-dname", "CN=AppForge AI"], check=True, capture_output=True)
+          b64 = base64.b64encode(open(ks, "rb").read()).decode()
+          pk = api("GET", "/actions/secrets/public-key")
+          box = public.SealedBox(public.PublicKey(pk["key"].encode(), encoding.Base64Encoder()))
+          for name, val in (("APPFORGE_KEYSTORE_B64", b64), ("APPFORGE_KS_PASS", pw)):
+              enc = base64.b64encode(box.encrypt(val.encode())).decode()
+              api("PUT", "/actions/secrets/" + name, {"encrypted_value": enc, "key_id": pk["key_id"]})
+          fp = subprocess.run(["keytool", "-list", "-v", "-keystore", ks, "-storepass", pw], capture_output=True, text=True).stdout
+          os.remove(ks)
+          sha = [l.split(":", 1)[1].strip() for l in fp.splitlines() if l.strip().startswith("SHA256:")]
+          print("पक्की साइन-चाबी बन गई और दो secrets में रखी गई ✓")
+          print("सार्वजनिक पहचान (SHA-256, छिपाने की ज़रूरत नहीं):", sha[0] if sha else "?")
+          print("अब KEYMAKER_TOKEN वाला टोकन GitHub से हटा दीजिए।")
+          PY
