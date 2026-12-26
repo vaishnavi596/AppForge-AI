@@ -66,12 +66,12 @@ object FixAgent {
         val prev = if (rc == 200) try { JSONObject(rt).getJSONObject("object").getString("sha") } catch (e: Exception) { "" } else ""
         val (c, t) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/merges", gh,
             JSONObject().put("base", "main").put("head", branch).put("commit_message", "ai-fix: " + summary.take(80)).toString())
-        if (c == 404) { dropHeld(); return "⚠ शाखा $branch GitHub पर नहीं मिली, सुधार हटा दिया" }
-        if (c != 201 && c != 204) return "⚠ main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा $branch बची है"
+        if (c == 404) { dropHeld(); return Plain.more("⚠ रुका हुआ सुधार GitHub पर नहीं मिला, उसे सूची से हटा दिया।", "शाखा $branch 404") }
+        if (c != 201 && c != 204) return Plain.ask(Plain.more("⚠ रुका हुआ सुधार जोड़ नहीं पाया; वह बचा है।", "merge HTTP $c ${t.take(80)} • शाखा $branch"), "🔁 फिर लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द")
         SelfEdit.call("DELETE", "https://api.github.com/repos/$REPO/git/refs/heads/$branch", gh)
         dropHeld()
         try { val sha = JSONObject(t).optString("sha"); if (prev.isNotEmpty() && sha.isNotEmpty()) Guard.record(SelfEdit.storeOrNull(), REPO, prev, sha, summary) } catch (e: Throwable) { }
-        return "✅ आपके कहने पर लगाया: " + summary + "\nCI/OTA अपने आप चलेंगे; ~5 मिनट बाद ऐप दोबारा खोलें।"
+        return Plain.more("✅ आपके कहने पर लगाया: " + summary + "\nजाँच के बाद यह फ़ोन पर अपने आप आएगा (करीब 5-10 मिनट); ऐप खुला छोड़ दें।", "मर्ज $branch → main")
     }
 
     private const val KEY = "fixjob_v1"
@@ -117,12 +117,12 @@ object FixAgent {
             dc == 204 -> ""
             dc == 404 -> "↪ GitHub पर ai-fix वर्कफ़्लो नहीं मिला"
             Actions.permError(dc, dt) -> "↪ GitHub चाबी को Actions चलाने की अनुमति नहीं है"
-            else -> "↪ वर्कफ़्लो शुरू नहीं हुआ (HTTP $dc ${dt.take(100)})"
+            else -> Plain.more("↪ GitHub पर सुधार का काम शुरू नहीं हो पाया।", "HTTP $dc ${dt.take(100)}")
         }
         if (bad.isNotEmpty()) return bad to (listOf(request) + rest)
         save(JSONObject().put("tag", tag).put("t0", t0).put("req", request.take(300)).put("rest", org.json.JSONArray()).put("queued", rest.size))   // phone keeps no parts: GitHub chains them (tools/ai_fix/queue.py)
         if (rest.isNotEmpty()) say("➕ बाक़ी " + rest.size + " हिस्से GitHub ख़ुद एक-एक करके चलाएगा — फ़ोन बंद हो तो भी।")
-        say("▶ GitHub पर AI-सुधार चालू (पूरा कोड + असली बिल्ड/टेस्ट + main में मिलाना)। 10-40 मिनट लगते हैं। फ़ोन बंद हो तो भी GitHub पर चलता रहेगा; ऐप दोबारा खुलने पर नतीजा यहीं बताएगा।")
+        say("▶ GitHub पर AI सुधार बना रहा है (पूरा कोड देखकर, असली जाँच के साथ)। 10-40 मिनट लगते हैं। फ़ोन बंद हो तो भी GitHub पर चलता रहेगा; ऐप दोबारा खुलने पर नतीजा यहीं बताएगा।")
         return waitJob(gh, say)
     }
 
@@ -155,7 +155,7 @@ object FixAgent {
         val note = annotation(gh, runId)
         if (conclusion != "success") {
             if (note.contains("Secrets") || note.contains("API_KEY")) return "↪ GitHub में AI की चाबी (Secret) नहीं है: " + note.take(200)
-            return "❌ GitHub पर सुधार नहीं बन पाया: " + (note.ifBlank { "रन $conclusion" }).take(300) + "\nmain सुरक्षित है, कुछ नहीं बदला।"
+            return Plain.more("❌ GitHub पर सुधार नहीं बन पाया। असली ऐप सुरक्षित है, कुछ नहीं बदला।", (note.ifBlank { "रन $conclusion" }).take(300))
         }
         val branch = "self/$tag"
         heldParts(note)?.let { (b, sm, why) ->   // 2.60.0: built and green, but not sure: never merged without the owner
@@ -164,28 +164,28 @@ object FixAgent {
         }
         if (note.contains("| MERGED")) {   // 2.51.2: the runner already put it on main and started the build; the phone is not needed
             val sm = note.substringAfter("| ", note).substringBefore(" | ").take(160)
-            return "✅ 4G AI: सुधार (बिल्ड+टेस्ट हरे) main में पहुँच गया: " + sm + "\nबिल्ड/OTA चल रहा है; ~6 मिनट बाद ऐप दोबारा खोलें।"
+            return "✅ 4G AI: सुधार जाँच में पास होकर लग गया: " + sm + "\nनया संस्करण बन रहा है; ऐप खुला रहने दें, कुछ मिनट में अपने आप आ जाएगा।"
         }
         if (note.contains("अपने-आप नहीं जुड़ी") || note.contains("push नहीं हुआ") || note.contains("मिलाना नहीं हुआ"))   // 2.52.1: the runner said why it did not merge: never merge behind its back
-            return "⚠ सुधार बन गया (बिल्ड+टेस्ट हरे) पर GitHub उसे main में मिला नहीं पाया। शाखा $branch बची है।\nकारण: " + note.substringAfterLast(" | ").take(220)
+            return Plain.more("⚠ सुधार बन गया और जाँच में पास है, पर GitHub उसे असली ऐप में जोड़ नहीं पाया। सुधार सँभालकर रखा है।", "शाखा $branch\nकारण: " + note.substringAfterLast(" | ").take(220))
         val (rc, rt) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/git/ref/heads/main", gh)
         val prev = if (rc == 200) try { JSONObject(rt).getJSONObject("object").getString("sha") } catch (e: Exception) { "" } else ""
         val summary = note.substringAfter("| ", note).substringBefore(" | ").take(160)
         val (c, t) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/merges", gh,
             JSONObject().put("base", "main").put("head", branch).put("commit_message", "ai-fix: " + summary.take(80)).toString())
-        if (c != 201 && c != 204) return "⚠ सुधार बन गया पर main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा $branch बची है"
+        if (c != 201 && c != 204) return Plain.more("⚠ सुधार बन गया, पर असली ऐप में जोड़ा नहीं जा सका। सुधार सँभालकर रखा है।", "HTTP $c ${t.take(80)} • शाखा $branch")
         SelfEdit.call("DELETE", "https://api.github.com/repos/$REPO/git/refs/heads/$branch", gh)
         try {
             val sha = JSONObject(t).optString("sha")
             if (prev.isNotEmpty() && sha.isNotEmpty()) Guard.record(SelfEdit.storeOrNull(), REPO, prev, sha, summary)
         } catch (e: Throwable) { }
-        return "✅ 4G AI: सुधार (बिल्ड+टेस्ट हरे) main में गया: " + summary + "\nCI/OTA अपने आप चलेंगे; ~5 मिनट बाद ऐप दोबारा खोलें।"
+        return "✅ 4G AI: सुधार जाँच में पास होकर लग गया: " + summary + "\nनया संस्करण बन रहा है; ऐप खुला रहने दें, कुछ मिनट में अपने आप आ जाएगा।"
     }
 
     /** 2.53.0: undo the newest ai-fix commit on main through the `ai-revert` workflow (GitHub does it; the phone need not stay open). */
     fun revertLast(gh: String): String {
         val (c, t) = SelfEdit.call("GET", "https://api.github.com/repos/$REPO/commits?sha=main&per_page=20", gh)
-        if (c != 200) return "⚠ GitHub से कमिट-सूची नहीं मिली (HTTP $c)"
+        if (c != 200) return Plain.more("⚠ GitHub से पिछले बदलावों की सूची नहीं मिली।", "HTTP $c")
         val arr = org.json.JSONArray(t)
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -195,7 +195,7 @@ object FixAgent {
                 val (dc, dt) = SelfEdit.call("POST", "https://api.github.com/repos/$REPO/actions/workflows/ai-revert.yml/dispatches", gh,
                     JSONObject().put("ref", "main").put("inputs", JSONObject().put("sha", sha)).toString())
                 return if (dc == 204) "↩ वापस लेना शुरू: \"" + msg.lines().first().take(90) + "\"\nGitHub ख़ुद पलटेगा, बिल्ड/OTA चलाएगा और जर्नल में लिखेगा (~6 मिनट)।"
-                else if (Actions.permError(dc, dt)) "⛔ " + Actions.PERM else "⚠ वापस लेना शुरू नहीं हुआ (HTTP $dc ${dt.take(100)})"
+                else if (Actions.permError(dc, dt)) "⛔ " + Actions.PERM else Plain.more("⚠ पिछला बदलाव वापस लेना शुरू नहीं हो पाया।", "HTTP $dc ${dt.take(100)}")
             }
         }
         return "पिछले 20 कमिट में कोई ai-fix बदलाव नहीं मिला, वापस लेने को कुछ नहीं।"

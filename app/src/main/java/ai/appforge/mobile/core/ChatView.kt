@@ -66,7 +66,7 @@ internal fun AppCore.loadChat() {
         val arr = JSONArray(prefs.getString("chat_v2", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            chat.add(Msg(o.getString("r"), o.getString("t"), o.optString("s"), o.optString("q")))
+            chat.add(Msg(o.getString("r"), o.getString("t"), o.optString("s"), o.optString("q"), o.optString("o")))
         }
     } catch (e: Exception) {
         chat.clear()
@@ -75,7 +75,7 @@ internal fun AppCore.loadChat() {
 
 internal fun AppCore.saveChat(now: Boolean = false) {
     val arr = JSONArray()
-    chat.takeLast(60).forEach { arr.put(JSONObject().put("r", it.role).put("t", it.text).put("s", it.src).put("q", it.q)) }
+    chat.takeLast(60).forEach { arr.put(JSONObject().put("r", it.role).put("t", it.text).put("s", it.src).put("q", it.q).put("o", it.opts)) }
     prefs.edit().putString("chat_v2", arr.toString()).let { if (now) it.commit() else it.apply() }   // 2.72.6: the owner's own message is on disk before any network call
     try { val js = arr.toString(); MemorySync.chatSchedule({ secrets.get("github") ?: "" }, { prefs.getString("chat_v2", js) ?: js }) } catch (e: Exception) { }
 }
@@ -124,14 +124,23 @@ internal fun AppCore.bubble(m: Msg): View {
         box.addView(br)
         return box
     }
-    box.addView(label(m.text, 14f, if (m.src == "info") MUTED else TEXT))
+    val pp = Plain.split(m.text)   // 2.73.2: the technical part waits behind "और जानकारी"
+    box.addView(label(pp.shown, 14f, if (m.src == "info") MUTED else TEXT))
+    if (!mine && m.opts.isNotEmpty()) {   // 2.73.2: the answers to this question, one press each; dead once anything newer is sent
+        val id = m.opts.substringBefore('\u0001').toLongOrNull() ?: 0L
+        val live = id != 0L && id == askLive
+        val br = row()
+        m.opts.split('\u0001').drop(1).mapNotNull { c -> c.split('\u0002').takeIf { it.size == 2 } }.forEach { (lab, cmd) ->
+            val b = action(lab) { if (!busy && id == askLive) { killAsks(); quickSend(cmd) } }
+            if (!live) { b.isEnabled = false; b.alpha = 0.35f } else askViews.add(id to b)
+            br.addView(b)
+        }
+        box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(br) })
+    }
     if (!mine) {   // 2.44.0: all actions small, in one row (sideways scroll if needed)
         val btns = row()
-        if (m.src == "intent" && pendingIntent != null && chat.lastOrNull() == m) {   // 2.73.0: answer the card with one press
-            btns.addView(mini("✅ हाँ, शुरू करो") { if (!busy) quickSend("हाँ") })
-            btns.addView(mini("✋ नहीं") { if (!busy) quickSend("नहीं") })
-        }
-        btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text) })
+        if (pp.detail.isNotEmpty()) btns.addView(mini("और जानकारी") { AlertDialog.Builder(act).setTitle("और जानकारी").setView(textBox(pp.detail.take(20000))).setPositiveButton("कॉपी") { _, _ -> copyText("जानकारी", pp.detail) }.setNegativeButton("बंद", null).show() })
+        btns.addView(mini(if (m.text.startsWith("📋")) "📋 लॉग कॉपी" else "कॉपी") { copyText("AppForge", m.text.replace(Plain.MORE, "\n\n")) })
         if (m.src != "info") try {   // 2.51.0: a numbered fix list gets one green button: apply them all
             val fl = Lists.extract(m.text, System.currentTimeMillis())
             if (fl != null && fl.items.isNotEmpty() && !Bubble.guessFlagged(m.text)) {   // 2.70.0: a list from an answer the app flagged as unsure gets no apply button
@@ -362,7 +371,13 @@ internal fun AppCore.renderChat() {
     scrollQuestionToTop()
 }
 
-internal fun AppCore.add(m: Msg) {
+internal fun AppCore.add(m0: Msg) {
+    // 2.73.2: buttons come in the text (Plain.ask); a new question kills the old buttons
+    val parts = Plain.split(m0.text)
+    val m = if (parts.choices.isEmpty() || m0.role == "user") m0 else {
+        killAsks(); askLive = ++askSeq
+        m0.copy(text = Plain.noAsk(m0.text), opts = askLive.toString() + parts.choices.joinToString("") { "\u0001" + it.first + "\u0002" + it.second })
+    }
     chat.add(m)
     if (m.role == "model") rememberList(m.text)   // 2.45.0: a numbered list is kept whole for "N नंबर" later
     saveChat(now = m.role == "user")
@@ -481,4 +496,11 @@ internal fun AppCore.fixOutcome(gh: String, out: Pair<String, List<String>>, say
         try { notebook.add("सुधार-इतिहास " + java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US).format(java.util.Date()), res.take(400)) } catch (e: Exception) { }   // 2.56.0: every job outcome goes into the app's own memory by itself
         if (res.startsWith("⚠") || res.startsWith("❌")) journalNote(res.lines().first().take(200))   // ✅ is written by the GitHub run itself
     }
+}
+
+/** 2.73.2: every waiting question's buttons go dead (the owner answered, or a newer question came). */
+internal fun AppCore.killAsks() {
+    askLive = 0L
+    askViews.forEach { (_, v) -> v.isEnabled = false; v.alpha = 0.35f }
+    askViews.clear()
 }

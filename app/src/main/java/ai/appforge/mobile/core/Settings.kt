@@ -91,7 +91,7 @@ private fun AppCore.setKeys() {
         c.gravity = Gravity.CENTER_VERTICAL
         c.setPadding(dp(10), dp(6), dp(6), dp(6))   // 2.72.4: the buttons were cut at the bottom
         val has = secrets.has(k)
-        val n = label(name, 14f, GOLD, true); n.layoutParams = LinearLayout.LayoutParams(dp(80), LinearLayout.LayoutParams.WRAP_CONTENT)
+        val n = label(name, 14f, GOLD, true); n.maxLines = 1; n.isSingleLine = true; n.layoutParams = LinearLayout.LayoutParams(dp(104), LinearLayout.LayoutParams.WRAP_CONTENT)   // 2.73.1: "OpenRouter" broke onto two lines at dp(80)
         val s = label(if (has) "सेव है" else "नहीं है", 12f, if (has) GREEN else MUTED); s.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         c.addView(n); c.addView(s)
         val b1 = mini(if (has) "बदलें" else "डालें") { keyDialog(k, name, hint) }

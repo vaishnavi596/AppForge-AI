@@ -69,7 +69,7 @@ class SamjhoTest {
 
     @Test fun theCardAsksBeforeAnyCode() {
         val c = Samjho.card(got("BK", "change", "backend/server_report.py"))
-        assertTrue(c.startsWith("🧭 मैंने यह समझा: BOT KING • server_report.py"))
+        assertTrue(c, c.startsWith("🧭 मैंने यह समझा: BOT KING • सर्वर की पूरी रिपोर्ट"))
         assertTrue(c.contains("शुरू करूँ?"))
     }
 

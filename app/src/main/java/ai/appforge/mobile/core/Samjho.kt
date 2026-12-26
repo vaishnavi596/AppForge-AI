@@ -17,10 +17,11 @@ import org.json.JSONObject
  */
 object Samjho {
     data class Entry(val said: List<String>, val means: String)
-    data class Learned(val said: String, val meant: String, val at: Long)
+    /** kind "m" = what a request meant (taught with "नहीं, …"); "v" = a word the voice wrote wrong and the owner fixed in the box (2.73.1). */
+    data class Learned(val said: String, val meant: String, val at: Long, val kind: String = "m")
     data class Hit(val file: String, val line: Int, val text: String, val score: Double)
     data class Got(val app: String, val kind: String, val file: String, val seen: String, val want: String,
-                   val request: String, val question: String, val more: String, val route: String)
+                   val request: String, val question: String, val more: String, val route: String, val heard: String = "")
 
     const val KEY = "intent_learned"
     const val MAX_LEARNED = 200
@@ -58,21 +59,21 @@ object Samjho {
     fun load(prefs: SharedPreferences) {
         learned = try {
             val a = JSONArray(prefs.getString(KEY, "[]"))
-            (0 until a.length()).map { val o = a.getJSONObject(it); Learned(o.optString("s"), o.optString("m"), o.optLong("t")) }.toMutableList()
+            (0 until a.length()).map { val o = a.getJSONObject(it); Learned(o.optString("s"), o.optString("m"), o.optLong("t"), o.optString("k", "m").ifEmpty { "m" }) }.toMutableList()
         } catch (e: Exception) { ArrayList() }
     }
 
     fun save(prefs: SharedPreferences) {
         val a = JSONArray()
-        learned.takeLast(MAX_LEARNED).forEach { a.put(JSONObject().put("s", it.said).put("m", it.meant).put("t", it.at)) }
+        learned.takeLast(MAX_LEARNED).forEach { a.put(JSONObject().put("s", it.said).put("m", it.meant).put("t", it.at).put("k", it.kind)) }
         prefs.edit().putString(KEY, a.toString()).commit()
     }
 
-    fun learn(said: String, meant: String, now: Long = System.currentTimeMillis()) {
-        val s = said.trim().take(300); val m = meant.trim().take(300)
-        if (s.length < 3 || m.length < 2) return
-        learned.removeAll { it.said == s }
-        learned.add(Learned(s, m, now))
+    fun learn(said: String, meant: String, now: Long = System.currentTimeMillis(), kind: String = "m") {
+        val sd = said.trim().take(300); val m = meant.trim().take(300)
+        if (sd.length < (if (kind == "v") 2 else 3) || m.length < 2 || sd == m) return
+        learned.removeAll { it.said == sd && it.kind == kind }
+        learned.add(Learned(sd, m, now, kind))
         while (learned.size > MAX_LEARNED) learned.removeAt(0)
     }
 
@@ -91,7 +92,7 @@ object Samjho {
         if (learned.isEmpty()) sb.append("आपकी सिखाई बातें: अभी कोई नहीं। 'मैंने यह समझा' ग़लत हो तो 'नहीं, …' लिखकर सही बात बताइए, मैं याद रखूँगा।")
         else {
             sb.append("आपकी सिखाई बातें (").append(learned.size).append("):\n")
-            learned.forEachIndexed { i, l -> sb.append(i + 1).append(". '").append(l.said.take(70)).append("' → '").append(l.meant.take(90)).append("'\n") }
+            learned.forEachIndexed { i, l -> sb.append(i + 1).append(if (l.kind == "v") ". 🎤 सुना '" else ". '").append(l.said.take(70)).append("' → '").append(l.meant.take(90)).append("'\n") }
             sb.append("किसी को हटाना हो तो लिखें: शब्द-याद हटाओ <नंबर>")
         }
         return sb.toString()
@@ -105,6 +106,7 @@ object Samjho {
         val out = ArrayList<String>()
         val tw = SelfEdit.words(text).map { norm(it) }.filter { it.length >= 3 }.toSet()
         for (l in learned.reversed()) {
+            if (l.kind != "m") continue
             val lw = SelfEdit.words(l.said).map { norm(it) }.filter { it.length >= 3 }.toSet()
             if (lw.isNotEmpty() && lw.intersect(tw).size >= minOf(2, lw.size)) out.add("मालिक ने पहले सिखाया: '" + l.said.take(80) + "' का मतलब '" + l.meant.take(120) + "'")
             if (out.size >= 3) break
@@ -244,27 +246,47 @@ object Samjho {
     /** trade rules first, without asking any AI: "स्टॉप लॉस 7 से 10 कर दो" is never a phone change. */
     fun ruleFirst(text: String): Boolean = SelfEdit.ruleAsk(text) && Regex("\\d").containsMatchIn(text) && CHANGE.containsMatchIn(text)
 
+    /** 2.73.2: a code file in the owner's words. */
+    fun place(file: String): String = when (file) {
+        "backend/server_report.py" -> "सर्वर की पूरी रिपोर्ट"
+        "src/crypto_page.py" -> "क्रिप्टो पेज"
+        "src/v3_morning_page.py" -> "होम / सुबह 09:31 वाला पेज"
+        "src/v3_server_desk.py" -> "सर्वर-डेस्क (Super Five)"
+        "src/i18n.py" -> "ऐप के अनुवाद वाले शब्द"
+        else -> when {
+            file.endsWith("ChatView.kt") || file.endsWith("ChatAsk.kt") -> "4G AI की चैट"
+            file.endsWith("Settings.kt") -> "4G AI की सेटिंग"
+            file.endsWith(".kt") -> "4G AI का " + file.substringAfterLast('/').removeSuffix(".kt") + " हिस्सा"
+            else -> file.substringAfterLast('/')
+        }
+    }
+
     fun appName(app: String) = when (app) { "BK" -> "BOT KING"; "TV" -> "TV ऐप"; else -> "4G AI" }
 
     fun card(g: Got): String {
-        val sb = StringBuilder("🧭 मैंने यह समझा: ").append(appName(g.app))
-        if (g.file.isNotBlank()) sb.append(" • ").append(g.file.substringAfterLast('/'))
+        val sb = StringBuilder()
+        if (g.heard.isNotBlank()) sb.append("🎤 आपकी बोली मैंने ऐसे पढ़ी: ").append(g.heard.take(200)).append("\n")
+        sb.append("🧭 मैंने यह समझा: ").append(appName(g.app))
+        if (g.file.isNotBlank()) sb.append(" • ").append(place(g.file))
         sb.append("\nअभी: ").append(g.seen.ifBlank { "—" }.take(160)).append("\nचाहिए: ").append(g.want.ifBlank { "—" }.take(160))
         if (g.more.isNotBlank()) sb.append("\nदूसरी बात (").append(g.more.take(80)).append(") इसके बाद अलग से करेंगे।")
-        sb.append("\nशुरू करूँ? (हाँ / नहीं; ग़लत हो तो 'नहीं, …' लिखकर सही बात बताइए)")
+        sb.append("\nशुरू करूँ? ग़लत समझा हो तो 'नहीं, …' लिखकर सही बात बताइए, मैं याद रखूँगा।")
         return sb.toString()
     }
 
     fun lockText(g: Got, text: String): String =
         if (SelfEdit.ruleAsk(text) || SelfEdit.ruleAsk(g.request)) "🔒 यह सौदे के नियम या Demo/Delta जैसा बदलाव लगता है (" + text.trim().take(60) + "). ऐसे बदलाव फ़ोन से नहीं होते; Claude से कहिए।"
-        else "🔒 यह जगह (" + g.file.ifBlank { "यह पेज" } + ") अभी फ़ोन से बदलने वाली सूची में नहीं है। पहले चरण में सिर्फ़ रिपोर्ट और कुछ दिखने वाले पेज बदलते हैं; इसे Claude से कहिए।"
+        else Plain.more("🔒 यह जगह (" + (if (g.file.isBlank()) "यह पेज" else place(g.file)) + ") अभी फ़ोन से नहीं बदलती। अभी सिर्फ़ रिपोर्ट और कुछ दिखने वाले पेज बदलते हैं; इसे Claude से कहिए।", g.file)
 
     const val SYS = "You read a phone owner's spoken Hindi and return one JSON object only. Never invent files. Prefer asking one short question over guessing."
 
-    data class Result(val got: Got?, val who: String, val error: String?)
+    data class Result(val got: Got?, val who: String, val error: String?, val oldNote: String = "")
 
     /** the AI that reads the job: Gemini first (best Hindi), then NVIDIA, Groq, OpenRouter (free). */
-    fun askAi(prompt: String, gem: String, nv: String, groq: String, or: String): Pair<Got?, String> {
+    fun askAi(prompt: String, gem: String, nv: String, groq: String, or: String): Pair<Got?, String> = askWith(prompt, gem, nv, groq, or) { parse(it) }
+
+    /** one prompt through the free models in order; the first answer that [read] accepts wins. */
+    fun <T> askWith(prompt: String, gem: String, nv: String, groq: String, or: String, read: (String) -> T?): Pair<T?, String> {
         val h = listOf(ChatTurn("user", prompt))
         val tries = ArrayList<Pair<String, () -> AiAnswer>>()
         // trial 25 Dec on GitHub: NVIDIA answered all 20 in 15-22 s once its thinking was capped; Gemini timed out (60 s) or was busy (503), then its day's limit ran out
@@ -278,7 +300,7 @@ object Samjho {
         val fails = ArrayList<String>()
         for ((who, f) in tries) {
             val a = try { f() } catch (e: Exception) { AiAnswer("", emptyList(), e.javaClass.simpleName) }
-            val g = if (a.error == null) parse(a.text) else null
+            val g = if (a.error == null) read(a.text) else null
             if (g != null) return g to who
             fails.add(who + ": " + (a.error ?: "JSON नहीं").take(40))
         }
@@ -288,8 +310,50 @@ object Samjho {
     val LOCK_NOTE = "BK changes from the phone are allowed only in these files: " + BkGuide.ALLOW.joinToString() +
         ". Trade rules (stop, target, lot, orders), Demo/Delta, records and the server updater are never changed from the phone."
 
-    /** the whole step: word memory, code search in the named app(s), one AI call, the app's own checks. */
-    fun understand(gh: String, gem: String, nv: String, groq: String, or: String, text: String, say: (String) -> Unit): Result {
+    /** 2.73.1: words the owner's projects use, for reading dictated text (general names only: this list is in a public repo). */
+    val PROJECT_WORDS = listOf("BOT KING V3 (बोट किंग वर्जन 3)", "4G AI", "TV ऐप", "सर्वर रिपोर्ट / पूरी रिपोर्ट", "रिपोर्ट की लाइनें: India VIX, 1-मिनट कैंडल, भाव, सिम्युलेटर, NT, W3, WS, RAM, UP, CS, EP",
+        "None (कोड में मान न होने पर छपता है)", "NIFTY, BANKNIFTY, SENSEX, BSE", "क्रिप्टो पेज, सुबह 09:31 वाला पेज, होम पेज, Demo / Delta पेज", "GitHub, CI, OpenRouter, Gemini, NVIDIA, Dhan")
+
+    fun voicePrompt(guesses: List<String>, hints: List<String>): String {
+        val sb = StringBuilder()
+        sb.append("The owner dictated one message in Hindi on a phone. Speech-to-text often turns the owner's project words into ordinary Hindi words that sound alike ")
+        sb.append("(for example 'BOT KING' written as 'बोट किंग' or 'हॉट किंग'). Below are the phone's guesses, best first, and the words the owner's projects use.\n")
+        sb.append("Write the sentence the owner most likely said, in Hindi with the project words in their real spelling. Change a word only when the project words and the rest of the sentence make the reading clearly better; ")
+        sb.append("an ordinary sentence about ordinary things stays exactly as it is. If two readings are equally likely, say so.\n\nPhone's guesses:\n")
+        guesses.take(5).forEachIndexed { i, g -> sb.append(i + 1).append(". ").append(g.trim().take(400)).append("\n") }
+        sb.append("\nProject words:\n").append(PROJECT_WORDS.joinToString("\n") { "- $it" }).append("\n")
+        if (hints.isNotEmpty()) sb.append("Word memory (hints):\n").append(hints.joinToString("\n") { "- $it" }).append("\n")
+        sb.append("\nAnswer JSON only: {\"heard\":\"the likely sentence\",\"sure\":true|false,\"other\":\"a second reading or empty\"}")
+        return sb.toString()
+    }
+
+    data class Heard(val text: String, val sure: Boolean, val other: String)
+
+    fun parseHeard(raw: String): Heard? = try {
+        val o = JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
+        val h = o.optString("heard").trim()
+        if (h.isEmpty()) null else Heard(h.take(500), o.optBoolean("sure", false), o.optString("other").trim().take(300))
+    } catch (e: Exception) { null }
+
+    /** the whole step: word memory, code search in the named app(s), one AI call, the app's own checks.
+     *  2.73.1: [voice] = the phone's guesses when the message was dictated: first one AI call reads the likely sentence from all of them. */
+    fun understand(gh: String, gem: String, nv: String, groq: String, or: String, text0: String, voice: List<String>? = null, say: (String) -> Unit): Result {
+        var text = text0
+        var heard = ""
+        if (!voice.isNullOrEmpty()) {
+            say("⏱ बोली हुई बात को सही शब्दों में पढ़ रहा")
+            val (h, _) = askWith(voicePrompt(listOf(text0) + voice.filter { it.trim() != text0.trim() }, hints(text0)), gem, nv, groq, or) { parseHeard(it) }
+            if (h != null) {
+                if (!h.sure && h.other.isNotBlank() && h.other != h.text)
+                    return Result(Got("NONE", "ask", "", "", "", "", "मैंने आपकी बोली दो तरह से पढ़ी: '" + h.text.take(120) + "' या '" + h.other.take(120) + "'। कौन सी सही है? (अपने शब्दों में लिख भी सकते हैं)", "", "none", h.text), "AI", null)
+                if (h.text != text0.trim()) { heard = h.text; text = h.text }
+            }
+        }
+        val r = understandText(gh, gem, nv, groq, or, text, say)
+        return if (heard.isEmpty() || r.got == null) r else r.copy(got = r.got.copy(heard = heard))
+    }
+
+    private fun understandText(gh: String, gem: String, nv: String, groq: String, or: String, text: String, say: (String) -> Unit): Result {
         if (ruleFirst(text)) return Result(Got("BK", "locked", "", "", "", "", "", "", "none"), "ऐप", null)
         val hits = LinkedHashMap<String, List<Hit>>()
         var bkFiles: Set<String> = emptySet()
