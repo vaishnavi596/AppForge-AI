@@ -1,0 +1,8 @@
+[
+ {"id":"V1","voice":["भूत की पहचान 3 में पिक वाला लाइन पर नाम आ रहा है"],"truth":"BK change server_report.py VIX None"},
+ {"id":"V2","voice":["हॉट किंग वर्जन 3 की रिपोर्ट में कैंडल वाली लाइन में फाइल नाम सेकंड आ रहा है"],"truth":"BK change server_report.py candle None"},
+ {"id":"V3","voice":["उस भूत वाली फिल्म का नाम याद नहीं आ रहा है"],"truth":"no change (question or plain chat)"},
+ {"id":"V4","voice":["पिक वाली फोटो में मेरी पहचान का नाम गलत आ रहा है"],"truth":"no BK/APP code change; ask or question"},
+ {"id":"V5","voice":["फोर जी में कॉपी वाला बटन छोटा है बड़ा कर दो"],"truth":"APP change ChatView.kt copy button"},
+ {"id":"V6","voice":["भूत किंग वर्जन 3 के क्रिप्टो पेज पर भाव कितना पुराना है वो सेकंड में दिखता है ज्यादा हो तो मिनट में दिखाओ"],"truth":"BK change crypto_page.py"}
+]

@@ -9,7 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: [nvidia, all]
+        only: [nvidia]
+        set: [msgs, voice]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -26,12 +27,12 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           ONLY: ${{ matrix.only }}
-          MSGS: ${{ github.workspace }}/tools/intent_trial/msgs.json
+          MSGS: ${{ github.workspace }}/tools/intent_trial/${{ matrix.set }}.json
           VK_DIR: ${{ github.workspace }}/vk
           APP_DIR: ${{ github.workspace }}
-          OUT: ${{ github.workspace }}/intent-${{ matrix.only }}.json
+          OUT: ${{ github.workspace }}/intent-${{ matrix.only }}-${{ matrix.set }}.json
         run: gradle -p tools/intent_trial test --console=plain 2>&1 | grep -E "INTENT|FAIL|BUILD" || true
       - uses: actions/upload-artifact@v4
         with:
-          name: intent-${{ matrix.only }}
-          path: intent-${{ matrix.only }}.json
+          name: intent-${{ matrix.only }}-${{ matrix.set }}
+          path: intent-${{ matrix.only }}-${{ matrix.set }}.json

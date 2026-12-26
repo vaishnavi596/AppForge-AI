@@ -14,6 +14,7 @@ class SamjhoLive {
 
     @Test fun run() {
         val msgs = System.getenv("MSGS") ?: return
+        if (!File(msgs).exists()) return
         val gem = System.getenv("GEMINI_API_KEY") ?: ""; val nv = System.getenv("NVIDIA_API_KEY") ?: ""
         val gq = System.getenv("GROQ_API_KEY") ?: ""; val orK = System.getenv("OPENROUTER_API_KEY") ?: ""
         val only = System.getenv("ONLY") ?: ""   // "gemini" or "nvidia": one model alone
@@ -23,9 +24,17 @@ class SamjhoLive {
         val a = JSONArray(File(msgs).readText())
         val out = JSONArray()
         for (i in 0 until a.length()) {
-            val o = a.getJSONObject(i); val text = o.getString("text")
+            val o = a.getJSONObject(i)
+            var text = if (o.has("voice")) Awaaz.best((0 until o.getJSONArray("voice").length()).map { o.getJSONArray("voice").getString(it) }).text else o.getString("text")
+            var heard = ""
+            if (o.has("voice")) {   // 2.73.1: the dictated message is read as a whole first
+                val gs = (0 until o.getJSONArray("voice").length()).map { Awaaz.fix(o.getJSONArray("voice").getString(it)).text }
+                val (h, _) = Samjho.askWith(Samjho.voicePrompt(gs, Samjho.hints(text)), if (only == "nvidia") "" else gem, if (only == "gemini") "" else nv, "", "") { Samjho.parseHeard(it) }
+                if (h != null) { heard = h.text + (if (!h.sure) " (पक्का नहीं; दूसरा: " + h.other + ")" else ""); text = h.text }
+                Thread.sleep(4000)
+            }
             val t0 = System.currentTimeMillis()
-            val r = JSONObject().put("id", o.getInt("id")).put("text", text)
+            val r = JSONObject().put("id", o.get("id").toString()).put("text", text).put("heard", heard)
             if (!Samjho.workish(text)) r.put("route", "question-path (no intent step)")
             if (Samjho.ruleFirst(text)) { r.put("kind", "locked").put("who", "app") }
             else if (Samjho.workish(text)) {
