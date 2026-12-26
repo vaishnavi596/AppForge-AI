@@ -50,6 +50,10 @@ internal fun AppCore.send() {
     val text = input.text.toString().trim()
     if ((text.isEmpty() && pendingImg == null && pendingDoc == null && pendingPdf == null) || busy) return
     input.setText("")
+    voiceBox?.let { vb ->   // 2.73.1: the owner fixed a word the voice wrote: remember the pair (same word memory, "शब्द-याद")
+        voiceBox = null
+        Awaaz.edit(vb, text)?.let { (heard, meant) -> Samjho.load(prefs); Samjho.learn(heard, meant, kind = "v"); Samjho.save(prefs); toast("🎤 याद रखा: '" + heard + "' → '" + meant + "' (शब्द-याद में दिखेगा)") }
+    }
     val doc = pendingDoc
     if (doc != null) {   // 2.41.0: a text / code / CSV file is attached: its text goes with the question (long files are read in pieces)
         pendingDoc = null

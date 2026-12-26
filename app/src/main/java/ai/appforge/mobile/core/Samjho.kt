@@ -17,7 +17,8 @@ import org.json.JSONObject
  */
 object Samjho {
     data class Entry(val said: List<String>, val means: String)
-    data class Learned(val said: String, val meant: String, val at: Long)
+    /** kind "m" = what a request meant (taught with "नहीं, …"); "v" = a word the voice wrote wrong and the owner fixed in the box (2.73.1). */
+    data class Learned(val said: String, val meant: String, val at: Long, val kind: String = "m")
     data class Hit(val file: String, val line: Int, val text: String, val score: Double)
     data class Got(val app: String, val kind: String, val file: String, val seen: String, val want: String,
                    val request: String, val question: String, val more: String, val route: String)
@@ -58,21 +59,21 @@ object Samjho {
     fun load(prefs: SharedPreferences) {
         learned = try {
             val a = JSONArray(prefs.getString(KEY, "[]"))
-            (0 until a.length()).map { val o = a.getJSONObject(it); Learned(o.optString("s"), o.optString("m"), o.optLong("t")) }.toMutableList()
+            (0 until a.length()).map { val o = a.getJSONObject(it); Learned(o.optString("s"), o.optString("m"), o.optLong("t"), o.optString("k", "m").ifEmpty { "m" }) }.toMutableList()
         } catch (e: Exception) { ArrayList() }
     }
 
     fun save(prefs: SharedPreferences) {
         val a = JSONArray()
-        learned.takeLast(MAX_LEARNED).forEach { a.put(JSONObject().put("s", it.said).put("m", it.meant).put("t", it.at)) }
+        learned.takeLast(MAX_LEARNED).forEach { a.put(JSONObject().put("s", it.said).put("m", it.meant).put("t", it.at).put("k", it.kind)) }
         prefs.edit().putString(KEY, a.toString()).commit()
     }
 
-    fun learn(said: String, meant: String, now: Long = System.currentTimeMillis()) {
-        val s = said.trim().take(300); val m = meant.trim().take(300)
-        if (s.length < 3 || m.length < 2) return
-        learned.removeAll { it.said == s }
-        learned.add(Learned(s, m, now))
+    fun learn(said: String, meant: String, now: Long = System.currentTimeMillis(), kind: String = "m") {
+        val sd = said.trim().take(300); val m = meant.trim().take(300)
+        if (sd.length < (if (kind == "v") 2 else 3) || m.length < 2 || sd == m) return
+        learned.removeAll { it.said == sd && it.kind == kind }
+        learned.add(Learned(sd, m, now, kind))
         while (learned.size > MAX_LEARNED) learned.removeAt(0)
     }
 
@@ -91,7 +92,7 @@ object Samjho {
         if (learned.isEmpty()) sb.append("आपकी सिखाई बातें: अभी कोई नहीं। 'मैंने यह समझा' ग़लत हो तो 'नहीं, …' लिखकर सही बात बताइए, मैं याद रखूँगा।")
         else {
             sb.append("आपकी सिखाई बातें (").append(learned.size).append("):\n")
-            learned.forEachIndexed { i, l -> sb.append(i + 1).append(". '").append(l.said.take(70)).append("' → '").append(l.meant.take(90)).append("'\n") }
+            learned.forEachIndexed { i, l -> sb.append(i + 1).append(if (l.kind == "v") ". 🎤 सुना '" else ". '").append(l.said.take(70)).append("' → '").append(l.meant.take(90)).append("'\n") }
             sb.append("किसी को हटाना हो तो लिखें: शब्द-याद हटाओ <नंबर>")
         }
         return sb.toString()
@@ -105,6 +106,7 @@ object Samjho {
         val out = ArrayList<String>()
         val tw = SelfEdit.words(text).map { norm(it) }.filter { it.length >= 3 }.toSet()
         for (l in learned.reversed()) {
+            if (l.kind != "m") continue
             val lw = SelfEdit.words(l.said).map { norm(it) }.filter { it.length >= 3 }.toSet()
             if (lw.isNotEmpty() && lw.intersect(tw).size >= minOf(2, lw.size)) out.add("मालिक ने पहले सिखाया: '" + l.said.take(80) + "' का मतलब '" + l.meant.take(120) + "'")
             if (out.size >= 3) break
