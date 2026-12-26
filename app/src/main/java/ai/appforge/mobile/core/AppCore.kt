@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.73.1"
+        const val VERSION = "2.73.2"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -70,6 +70,9 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     @Volatile internal var pendingPdf: List<String>? = null
     @Volatile internal var pendingWf: Pair<String, String>? = null
     @Volatile internal var askAllNext = false   // 2.46.2: "चारों से:" came empty; the next message goes to all four models
+    internal var askSeq = 0L   // 2.73.2: each question with buttons gets its own number; only the newest one's buttons work
+    internal var askLive = 0L
+    internal val askViews = mutableListOf<Pair<Long, View>>()
     @Volatile internal var voiceGuesses: List<String> = emptyList()   // 2.73.1: the phone's other guesses for the last voice entry
     @Volatile internal var sendVoice: List<String>? = null   // set by send(): the message was dictated and not changed by hand
     @Volatile internal var voiceBox: String? = null   // 2.73.1: the box text right after a voice entry; a fix by hand before sending is learned
@@ -77,7 +80,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     @Volatile internal var pendingWork: Pair<String, String>? = null   // 2.45.0: (APP|BK|TV, request) waiting for the owner's yes
     @Volatile internal var pendingMeta = ""   // 2.45.0: file / photo details that go with the next question
     @Volatile internal var journalCache: Pair<Long, String>? = null
-    data class Msg(val role: String, val text: String, val src: String = "", val q: String = "")
+    data class Msg(val role: String, val text: String, val src: String = "", val q: String = "", val opts: String = "")   // 2.73.2: opts = "id\u0001label\u0002cmd…" (buttons)
 
     internal val chat = mutableListOf<Msg>()
     internal var chatBox: LinearLayout? = null

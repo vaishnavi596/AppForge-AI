@@ -50,6 +50,7 @@ internal fun AppCore.send() {
     val text = input.text.toString().trim()
     if ((text.isEmpty() && pendingImg == null && pendingDoc == null && pendingPdf == null) || busy) return
     input.setText("")
+    killAsks()   // 2.73.2: any answer, pressed or typed, ends the old question's buttons
     sendVoice = if (voiceBox != null && voiceBox == text && voiceGuesses.isNotEmpty()) voiceGuesses else null   // 2.73.1: dictated and sent as it was
     voiceBox?.let { vb ->   // 2.73.1: the owner fixed a word the voice wrote: remember the pair (same word memory, "शब्द-याद")
         voiceBox = null; voiceGuesses = emptyList()
@@ -90,9 +91,19 @@ internal fun AppCore.send() {
         pendingIntent = null
         val t1 = text.trim('।', '.', ' ', '?', '!')
         if (pi.third == "card" && Cmd.yes(t1)) { startIntentWork(pi.second); return }
-        if (pi.third == "card" && Regex("^(?:नहीं|नही|ना|no|मत करो|रहने दो|रद्द|cancel)$", RegexOption.IGNORE_CASE).matches(t1)) {
-            pendingIntent = Triple(pi.first, pi.second, "no")
-            add(Msg("model", "ठीक है, कुछ नहीं बदला। सही बात अपने शब्दों में लिख दें: मैं उसे याद रखूँगा और दोबारा समझूँगा। (छोड़ना हो तो कुछ और पूछ लें)", "info"))
+        val stopWord = Regex("^(?:नहीं|नही|ना|no|मत करो|रहने दो|छोड़ दो|छोड़ो|रद्द|रद्द करो|cancel)$", RegexOption.IGNORE_CASE).matches(t1)
+        if (stopWord) {   // 2.73.2: say which thing was cancelled (the new job, not an old waiting change)
+            SelfEdit.restore(prefs)
+            val old = SelfEdit.pending
+            val what = "'" + (pi.second.want.ifBlank { pi.first }).take(80) + "'"
+            if (pi.third == "card" && Regex("^(?:नहीं|नही|ना|no)$", RegexOption.IGNORE_CASE).matches(t1)) {
+                pendingIntent = Triple(pi.first, pi.second, "no")
+                add(Msg("model", Plain.ask("ठीक है, यह नया काम ($what) शुरू नहीं किया, कुछ नहीं बदला।\nग़लत समझा था तो सही बात अपने शब्दों में लिख दें: मैं उसे याद रखूँगा और दोबारा समझूँगा।" +
+                    (if (old != null) "\nपहले का एक बदलाव भी बाक़ी है: " + old.summary.lines().first().take(80) else ""),
+                    *(listOf("✋ छोड़ दो" to "रहने दो") + (if (old != null) listOf("🗑 पुराना बदलाव हटाओ" to "रद्द") else emptyList())).toTypedArray()), "info"))
+            } else add(Msg("model", Plain.ask("ठीक है, यह नया काम ($what) छोड़ दिया, कुछ नहीं बदला।" +
+                    (if (old != null) "\nपहले का एक बदलाव अब भी बाक़ी है: " + old.summary.lines().first().take(80) + ". उसे भी हटाना हो तो नीचे दबाएँ।" else ""),
+                    *(if (old != null) arrayOf("🗑 पुराना बदलाव हटाओ" to "रद्द") else emptyArray())), "info"))
             return
         }
         val corr = Regex("^(?:नहीं|नही|no)[,।.\\s]+(.{2,})$", RegexOption.IGNORE_CASE).find(t1)?.groupValues?.get(1)
@@ -152,7 +163,7 @@ internal fun AppCore.send() {
         Thread {
             val r = try {
                 when {
-                    selfCmd == "check" && SelfEdit.pending == null -> FixAgent.held()?.let { "⏸ रुका सुधार: " + it.optString("summary") + "\nकारण: " + it.optString("why") + "\n'लगाओ' लिखें या 'रद्द'।" } ?: "कोई रुका सुधार नहीं"
+                    selfCmd == "check" && SelfEdit.pending == null -> FixAgent.held()?.let { Plain.ask(Plain.more("⏸ एक सुधार रुका हुआ है: " + it.optString("summary") + "\nक्यों रुका: " + it.optString("why"), "शाखा " + it.optString("branch")), "✅ लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द") } ?: "कोई रुका सुधार नहीं"
                     selfCmd == "check" -> SelfEdit.check(ghTok)
                     selfCmd == "apply" -> if (FixAgent.held() != null) FixAgent.applyHeld(ghTok) else SelfEdit.apply(ghTok)   // 2.60.0: a held GitHub fix first
                     SelfEdit.pending == null && FixAgent.held() != null -> { val b = FixAgent.held()?.optString("branch").orEmpty(); FixAgent.dropHeld(); if (b.startsWith("self/")) SelfEdit.call("DELETE", "https://api.github.com/repos/" + FixAgent.REPO + "/git/refs/heads/" + b, ghTok); "🗑 रुका सुधार नहीं लगाया, हटा दिया" }
@@ -177,6 +188,7 @@ internal fun AppCore.send() {
     val work = pendingWork
     if (work != null) {
         pendingWork = null
+        if (Regex("^(?:नहीं|नही|ना|no|मत करो|रहने दो|छोड़ दो|रद्द)$", RegexOption.IGNORE_CASE).matches(t0)) { add(Msg("model", "ठीक है, यह काम शुरू नहीं किया, कुछ नहीं बदला।", "info")); return }   // 2.73.2
         if (Cmd.yes(t0)) {
             val tgt = when (work.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
             runSelfJob(text) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", work.second, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(200)) } }
@@ -194,8 +206,8 @@ internal fun AppCore.send() {
                 return
             }
             pendingWork = prop.first to prop.second   // a guess from plain words: say what will change, and wait for one more "हाँ"
-            add(Msg("model", "🛠 मैंने पिछले जवाब से यह काम समझा (" + tgt.key + "):\n" + prop.second.lines().first().take(300) +
-                "\n\nबदलाव अलग शाखा में बनेगा, CI जाँचेगी, और आपके 'लगाओ' पर ही जुड़ेगा। सही हो तो 'हाँ' लिखें।", "info"))
+            add(Msg("model", Plain.ask("🛠 मैंने पिछले जवाब से यह काम समझा (" + Plain.name(tgt) + "):\n" + prop.second.lines().first().take(300) +
+                "\n\nअसली ऐप अभी नहीं बदलेगा: बदलाव अलग बनेगा, उसकी जाँच होगी, और आपके 'लगाओ' पर ही जुड़ेगा। शुरू करूँ?", "✅ हाँ, शुरू करो" to "हाँ", "✋ नहीं" to "नहीं"), "info"))
             return
         }
     }
@@ -207,8 +219,8 @@ internal fun AppCore.send() {
         if (Lists.ref(text) != null && ref == null) { add(Msg("model", "आपने " + Lists.ref(text) + " नंबर कहा, पर ऐप में इतनी लंबी कोई सहेजी सूची नहीं मिली। वह सुधार अपने शब्दों में लिख दें।", "info")); return }
         val tname = when (wa.first) { "BK" -> SelfEdit.BK.key; "TV" -> SelfEdit.TV.key; else -> SelfEdit.APP.key }
         pendingWork = wa.first to req
-        add(Msg("model", "🛠 यह काम लगता है। मैं " + tname + " में यह बदलाव बनाऊँगा:\n" + req.lines().first().take(400) +
-            "\n\nबदलाव अलग शाखा में बनेगा, CI जाँचेगी, और आपके 'लगाओ' पर ही जुड़ेगा। शुरू करने के लिए 'हाँ' लिखें (कोई और बात लिखेंगे तो यह रद्द)।", "info"))
+        add(Msg("model", Plain.ask("🛠 यह काम लगता है। मैं " + tname + " में यह बदलाव बनाऊँगा:\n" + req.lines().first().take(400) +
+            "\n\nअसली ऐप अभी नहीं बदलेगा: बदलाव अलग बनेगा, उसकी जाँच होगी, और आपके 'लगाओ' पर ही जुड़ेगा। शुरू करूँ?", "✅ हाँ, शुरू करो" to "हाँ", "✋ नहीं" to "नहीं"), "info"))
         return
     }
     askRest(text)
@@ -224,7 +236,7 @@ internal fun AppCore.askRest(text: String) {
     }
     if (Cmd.askAllEmpty(text)) {
         askAllNext = true
-        add(Msg("model", "कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा। (रद्द करना हो तो 'रद्द' लिखें)", "info", text))
+        add(Msg("model", Plain.ask("कौन सा सवाल पूछूँ? अगला संदेश चारों AI मॉडलों से पूछूँगा।", "✋ रहने दो" to "नहीं"), "info", text))
         return
     }
     val allPre = Cmd.askAllPrefix(text)
@@ -762,8 +774,17 @@ internal fun AppCore.runIntent(text: String, original: String, voice: List<Strin
     val gh = secrets.get("github") ?: ""
     val gem = secrets.get("gemini") ?: ""; val nv = secrets.get("nvidia") ?: ""; val gq = secrets.get("groq") ?: ""; val orK = secrets.get("openrouter") ?: ""
     Thread {
-        val r = try { Samjho.understand(gh, gem, nv, gq, orK, text, voice) { m -> runOnUiThread { if (myGen == gen && m.startsWith("⏱")) stage(m.removePrefix("⏱").trim()) } } }
+        val r0 = try { Samjho.understand(gh, gem, nv, gq, orK, text, voice) { m -> runOnUiThread { if (myGen == gen && m.startsWith("⏱")) stage(m.removePrefix("⏱").trim()) } } }
                 catch (e: Exception) { Samjho.Result(null, "", e.javaClass.simpleName) }
+        var r = r0
+        if (r0.got?.kind == "change") {   // 2.73.2: look at an old waiting change BEFORE the card, not after the owner's yes
+            SelfEdit.restore(prefs)
+            val old = SelfEdit.pending
+            if (old != null) r = if (try { SelfEdit.alreadyIn(gh, old) } catch (e: Exception) { false }) {
+                SelfEdit.pending = null; SelfEdit.saveJobPublic(null)
+                r0.copy(oldNote = "\n✓ पहले का बदलाव (" + old.summary.lines().first().take(60) + ") लग चुका था, उसे बंद कर दिया।")
+            } else r0.copy(oldNote = "\n⚠ पहले का एक बदलाव (" + old.summary.lines().first().take(60) + ") अभी बाक़ी है; 'हाँ' दबाने पर मैं पूछूँगा कि उसे लगाएँ या हटाएँ, फिर यह काम अपने आप चलेगा।")
+        }
         runOnUiThread {
             if (myGen != gen) return@runOnUiThread
             busy = false; finishWork(r.got != null)
@@ -773,11 +794,15 @@ internal fun AppCore.runIntent(text: String, original: String, voice: List<Strin
                     val wa = Cmd.workAsk(original)
                     if (wa != null) {
                         pendingWork = wa.first to wa.second
-                        add(Msg("model", "🛠 यह काम लगता है (" + Samjho.appName(wa.first) + "):\n" + wa.second.take(300) + "\n\n(समझने वाला AI जवाब नहीं दे पाया: " + (r.error ?: "").take(80) + ")\nशुरू करने के लिए 'हाँ' लिखें।", "info"))
+                        add(Msg("model", Plain.ask(Plain.more("🛠 यह काम लगता है (" + Samjho.appName(wa.first) + "):\n" + wa.second.take(300) + "\n\nअभी समझने वाला AI जवाब नहीं दे पाया, इसलिए आपके शब्द वैसे ही जाएँगे। शुरू करूँ?", (r.error ?: "").take(200)), "✅ हाँ, शुरू करो" to "हाँ", "✋ नहीं" to "नहीं"), "info"))
                     } else askRest(original)
                 }
-                g.kind == "change" -> { pendingIntent = Triple(g.heard.ifBlank { original }, g, "card"); add(Msg("model", Samjho.card(g), "intent")) }
-                g.kind == "ask" -> { pendingIntent = Triple(g.heard.ifBlank { original }, g, "ask"); add(Msg("model", "❓ " + g.question.ifBlank { "थोड़ा और बताइए: कौन सा पेज या कौन सी लाइन, और वहाँ क्या दिखना चाहिए?" }, "info")) }
+                g.kind == "change" -> {
+                    pendingIntent = Triple(g.heard.ifBlank { original }, g, "card")
+                    val oldNote = r.oldNote
+                    add(Msg("model", Plain.ask(Samjho.card(g) + oldNote, "✅ हाँ, शुरू करो" to "हाँ", "✋ नहीं" to "नहीं"), "intent"))
+                }
+                g.kind == "ask" -> { pendingIntent = Triple(g.heard.ifBlank { original }, g, "ask"); add(Msg("model", Plain.ask("❓ " + g.question.ifBlank { "थोड़ा और बताइए: कौन सा पेज या कौन सी लाइन, और वहाँ क्या दिखना चाहिए?" } + "\n(जवाब लिखें या बोलें)", "✋ छोड़ दो" to "रहने दो"), "info")) }
                 g.kind == "locked" -> add(Msg("model", Samjho.lockText(g, original), "info"))
                 g.route == "ci" -> Thread { val c = try { CiStatus.report(gh) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", c, "info")) } }.start()
                 else -> askRest(g.heard.ifBlank { original })

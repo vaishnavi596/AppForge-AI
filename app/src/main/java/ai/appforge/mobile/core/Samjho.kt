@@ -246,26 +246,41 @@ object Samjho {
     /** trade rules first, without asking any AI: "स्टॉप लॉस 7 से 10 कर दो" is never a phone change. */
     fun ruleFirst(text: String): Boolean = SelfEdit.ruleAsk(text) && Regex("\\d").containsMatchIn(text) && CHANGE.containsMatchIn(text)
 
+    /** 2.73.2: a code file in the owner's words. */
+    fun place(file: String): String = when (file) {
+        "backend/server_report.py" -> "सर्वर की पूरी रिपोर्ट"
+        "src/crypto_page.py" -> "क्रिप्टो पेज"
+        "src/v3_morning_page.py" -> "होम / सुबह 09:31 वाला पेज"
+        "src/v3_server_desk.py" -> "सर्वर-डेस्क (Super Five)"
+        "src/i18n.py" -> "ऐप के अनुवाद वाले शब्द"
+        else -> when {
+            file.endsWith("ChatView.kt") || file.endsWith("ChatAsk.kt") -> "4G AI की चैट"
+            file.endsWith("Settings.kt") -> "4G AI की सेटिंग"
+            file.endsWith(".kt") -> "4G AI का " + file.substringAfterLast('/').removeSuffix(".kt") + " हिस्सा"
+            else -> file.substringAfterLast('/')
+        }
+    }
+
     fun appName(app: String) = when (app) { "BK" -> "BOT KING"; "TV" -> "TV ऐप"; else -> "4G AI" }
 
     fun card(g: Got): String {
         val sb = StringBuilder()
         if (g.heard.isNotBlank()) sb.append("🎤 आपकी बोली मैंने ऐसे पढ़ी: ").append(g.heard.take(200)).append("\n")
         sb.append("🧭 मैंने यह समझा: ").append(appName(g.app))
-        if (g.file.isNotBlank()) sb.append(" • ").append(g.file.substringAfterLast('/'))
+        if (g.file.isNotBlank()) sb.append(" • ").append(place(g.file))
         sb.append("\nअभी: ").append(g.seen.ifBlank { "—" }.take(160)).append("\nचाहिए: ").append(g.want.ifBlank { "—" }.take(160))
         if (g.more.isNotBlank()) sb.append("\nदूसरी बात (").append(g.more.take(80)).append(") इसके बाद अलग से करेंगे।")
-        sb.append("\nशुरू करूँ? (हाँ / नहीं; ग़लत हो तो 'नहीं, …' लिखकर सही बात बताइए)")
+        sb.append("\nशुरू करूँ? ग़लत समझा हो तो 'नहीं, …' लिखकर सही बात बताइए, मैं याद रखूँगा।")
         return sb.toString()
     }
 
     fun lockText(g: Got, text: String): String =
         if (SelfEdit.ruleAsk(text) || SelfEdit.ruleAsk(g.request)) "🔒 यह सौदे के नियम या Demo/Delta जैसा बदलाव लगता है (" + text.trim().take(60) + "). ऐसे बदलाव फ़ोन से नहीं होते; Claude से कहिए।"
-        else "🔒 यह जगह (" + g.file.ifBlank { "यह पेज" } + ") अभी फ़ोन से बदलने वाली सूची में नहीं है। पहले चरण में सिर्फ़ रिपोर्ट और कुछ दिखने वाले पेज बदलते हैं; इसे Claude से कहिए।"
+        else Plain.more("🔒 यह जगह (" + (if (g.file.isBlank()) "यह पेज" else place(g.file)) + ") अभी फ़ोन से नहीं बदलती। अभी सिर्फ़ रिपोर्ट और कुछ दिखने वाले पेज बदलते हैं; इसे Claude से कहिए।", g.file)
 
     const val SYS = "You read a phone owner's spoken Hindi and return one JSON object only. Never invent files. Prefer asking one short question over guessing."
 
-    data class Result(val got: Got?, val who: String, val error: String?)
+    data class Result(val got: Got?, val who: String, val error: String?, val oldNote: String = "")
 
     /** the AI that reads the job: Gemini first (best Hindi), then NVIDIA, Groq, OpenRouter (free). */
     fun askAi(prompt: String, gem: String, nv: String, groq: String, or: String): Pair<Got?, String> = askWith(prompt, gem, nv, groq, or) { parse(it) }

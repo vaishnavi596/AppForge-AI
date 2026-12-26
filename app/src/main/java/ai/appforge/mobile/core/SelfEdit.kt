@@ -213,12 +213,22 @@ object SelfEdit {
 
     /** 2.72.6: the job written down at every stage (see SelfJob). */
     @Volatile var job: SelfJob.Job? = null
+    internal fun saveJobPublic(j: SelfJob.Job?) = saveJob(j)
+
     private fun saveJob(j: SelfJob.Job?) {
         job = j
         try { store?.edit()?.apply { if (j == null) remove(SelfJob.KEY) else putString(SelfJob.KEY, SelfJob.toJson(j)) }?.commit() } catch (_: Exception) {}   // commit: on disk before the next step
     }
     fun hasJob(): Boolean = job != null || (store?.getString(SelfJob.KEY, null) != null)
     private fun targetOf(i: Int) = listOf(APP, TV, BK).getOrElse(i) { APP }
+
+    /** 2.73.2: the three waiting states in plain words, each with its buttons. */
+    internal fun stopped(p: Pending) = Plain.ask(Plain.more("⏹ रोक दिया। बना हुआ बदलाव (" + p.summary.lines().first().take(80) + ") बचा है।", "शाखा ${p.branch}"),
+        "🔄 जाँच देखो" to "जाँचो", "✅ लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द")
+    internal fun slow(p: Pending) = Plain.ask(Plain.more("⏳ GitHub की जाँच बहुत देर ले रही है। बना हुआ बदलाव (" + p.summary.lines().first().take(80) + ") बचा है; ऐप खोलने पर मैं फिर देखूँगा।", "शाखा ${p.branch}"),
+        "🔄 फिर देखो" to "जाँचो", "🗑 हटाओ" to "रद्द")
+    internal fun red(p: Pending) = Plain.ask(Plain.more("❌ बदलाव (" + p.summary.lines().first().take(80) + ") जाँच में पास नहीं हुआ। असली " + Plain.name(p.target) + " सुरक्षित है। इसे हटाकर बात दोबारा कहें।", "शाखा ${p.branch}"),
+        "🗑 हटाओ" to "रद्द")
 
     /** 2.73.1: every file of the waiting change reads the same on the released branch as on its own branch (e.g. it went out in a bundle). */
     internal fun alreadyIn(gh: String, p: Pending): Boolean = try {
@@ -319,9 +329,9 @@ object SelfEdit {
         if (t.allow != null && ruleAsk(request)) return "🔒 स्टॉप, टारगेट, लॉट, ऑर्डर, Demo/Delta और अपडेटर जैसे बदलाव फ़ोन से नहीं होते — ये Claude के साथ, आपकी हाँ से होते हैं। कुछ नहीं बदला"
         if (gh.isBlank()) return "⚠ पहले AI सेटिंग में GitHub टोकन डालें"
         if (nv.isBlank()) return "⚠ पहले NVIDIA चाबी सेव करें"
-        if (pending != null) return "⚠ पिछला बदलाव (${pending!!.branch}) अभी बाक़ी है: 'लगाओ' या 'रद्द' कहें"
+        if (pending != null) return Plain.ask(Plain.more("⚠ पहले का एक बदलाव अभी बाक़ी है: " + pending!!.summary.lines().first().take(120), "शाखा " + pending!!.branch), "✅ पुराना लगाओ" to "लगाओ", "🗑 पुराना हटाओ" to "रद्द")
         val (lc, ltext) = call("GET", "https://api.github.com/repos/${t.repo}/git/trees/" + t.base.replace("/", "%2F") + "?recursive=1", gh)
-        if (lc != 200) return "⚠ ${t.key} की फ़ाइल-सूची नहीं मिली (HTTP $lc) — टोकन में इस रेपो की अनुमति या नेट देखें"
+        if (lc != 200) return Plain.more("⚠ " + Plain.name(t) + " का कोड नहीं पढ़ पाया। इंटरनेट देखें, या सेटिंग → चाबियाँ में GitHub चाबी की अनुमति। कुछ नहीं बदला।", "फ़ाइल-सूची HTTP $lc (${t.repo})")
         val names = ArrayList<String>()
         val arr = JSONObject(ltext).optJSONArray("tree") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -343,7 +353,7 @@ object SelfEdit {
         val forcedAll = (found.map { it.first } + listOfNotNull(hf.takeIf { it.isNotBlank() })).distinct().filter { it in allNames }.take(3)
         val forced = forcedAll.filter { it in names }
         if (t.allow != null && forcedAll.isNotEmpty() && forced.isEmpty())
-            return "🔒 आपकी बताई बात (" + ph.take(2).joinToString(" / ") { "'" + it.take(40) + "'" } + ") फ़ाइल " + forcedAll.joinToString() + " में है, और उस पर ताला है (पहले चरण में सिर्फ़ दिखने वाली 5 फ़ाइलें)। यह सुधार Claude से करवाएँ — कुछ नहीं बदला"
+            return Plain.more("🔒 आपकी बताई बात (" + ph.take(2).joinToString(" / ") { "'" + it.take(40) + "'" } + ") उस हिस्से में है जिस पर अभी ताला है। अभी फ़ोन से सिर्फ़ रिपोर्ट और कुछ दिखने वाले पेज बदलते हैं; यह सुधार Claude से करवाएँ। कुछ नहीं बदला।", "फ़ाइल: " + forcedAll.joinToString())
         val keep = keepFiles.filter { it in names }
         if (names.isEmpty()) return "⚠ ${t.key} में बदलने लायक़ फ़ाइलें नहीं मिलीं"
         val guide = if (t.guide.isNotEmpty()) "\n\n" + t.guide + "\n" else ""
@@ -354,18 +364,18 @@ object SelfEdit {
         val pj: JSONObject?
         if (t.allow != null) {
             val (pj0, who) = askCode(nv, pickPrompt) { it.optJSONArray("files") != null }
-            pj = pj0 ?: return "⚠ कोई AI फ़ाइल नहीं चुन पाया ($who) — कुछ नहीं बदला"
+            pj = pj0 ?: return Plain.more("⚠ AI तय नहीं कर पाया कि कहाँ बदलना है। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", who)
         } else {
             val pick = ask(nv, pickPrompt)
-            if (pick.error != null) return "⚠ NVIDIA: " + pick.error
+            if (pick.error != null) return Plain.more("⚠ AI अभी जवाब नहीं दे पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "NVIDIA: " + pick.error)
             pj = json(pick.text)
         }
         if (t.allow != null) pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) }.firstOrNull { !BkGuide.allowed(it, t.allow) } }?.let { bad ->
-            if ((pj.optJSONArray("files")?.length() ?: 0) == 1) return "🔒 $bad पर ताला है (पहले चरण में सिर्फ़ दिखने वाली फ़ाइलें बदल सकती हैं) — कुछ नहीं बदला"
+            if ((pj.optJSONArray("files")?.length() ?: 0) == 1) return Plain.more("🔒 यह हिस्सा अभी फ़ोन से नहीं बदलता (अभी सिर्फ़ रिपोर्ट और कुछ दिखने वाले पेज)। कुछ नहीं बदला।", "फ़ाइल: $bad")
         }
         val want = (forced + keep + (pj?.optJSONArray("files")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }?.filter { it in names }.orEmpty())).distinct().take(MAX_FILES)
         val words = pj?.optJSONArray("words")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) } }.orEmpty()
-        if (want.isEmpty()) return "⚠ AI तय नहीं कर पाया कि कौन सी फ़ाइल बदलनी है — अनुरोध को और साफ़ लिखें"
+        if (want.isEmpty()) return "⚠ AI तय नहीं कर पाया कि कहाँ बदलना है। कौन सा पेज या रिपोर्ट की कौन सी लाइन है, थोड़ा और बताकर दोबारा कहें।"
         val src = LinkedHashMap<String, String>()
         val shown = LinkedHashMap<String, String>()
         val shas = HashMap<String, String>()
@@ -373,7 +383,7 @@ object SelfEdit {
             val enc = n.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8") }
             val (c1, t1) = call("GET", "https://api.github.com/repos/${t.repo}/contents/$enc?ref=" + t.base.replace("/", "%2F"), gh, accept = "application/vnd.github.raw")
             val (c2, t2) = call("GET", "https://api.github.com/repos/${t.repo}/contents/$enc?ref=" + t.base.replace("/", "%2F"), gh)
-            if (c1 != 200 || c2 != 200) return "⚠ $n पढ़ नहीं पाया (HTTP $c1)"
+            if (c1 != 200 || c2 != 200) return Plain.more("⚠ कोड का एक हिस्सा पढ़ नहीं पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "$n HTTP $c1")
             src[n] = t1
             shown[n] = if (t1.length > PER_FILE) excerpt(t1, ph + anchors(request) + words + words(request)) else t1   // 2.72.4: the quoted output first, Hindi words stay whole
             shas[n] = JSONObject(t2).optString("sha")
@@ -388,40 +398,40 @@ object SelfEdit {
         var writer = "NVIDIA"
         if (proof) {
             val (p0, who) = askCode(nv, guide + "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmtX", bigOnly = true) { it.optJSONArray("edits") != null }
-            plan = p0 ?: return "⚠ बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + ") अभी बदलाव नहीं लिख पाया ($who)। छोटे मॉडल से कोड नहीं लिखवाते — कुछ नहीं बदला, थोड़ी देर बाद दोबारा कहें"
+            plan = p0 ?: return Plain.more("⚠ AI अभी बदलाव नहीं लिख पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + "): $who; छोटे मॉडल से कोड नहीं लिखवाते")
             writer = who
         } else {
             val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000, thinkBudget = 3000)   // 2.72.5: the big model writes
-            if (first.error != null) return "⚠ बड़ा मॉडल (NVIDIA) अभी नहीं चला: " + first.error!!.take(80) + " — छोटे मॉडल से कोड नहीं लिखवाते, कुछ नहीं बदला"
-            plan = json(first.text) ?: return "⚠ AI का जवाब JSON में नहीं था — दोबारा कहें"
+            if (first.error != null) return Plain.more("⚠ AI अभी बदलाव नहीं लिख पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "बड़ा मॉडल (NVIDIA): " + first.error!!.take(120))
+            plan = json(first.text) ?: return Plain.more("⚠ AI का जवाब पढ़ने लायक़ नहीं था। कुछ नहीं बदला; दोबारा कहें।", "JSON नहीं")
         }
         val revPrompt = "कोड:\n$code\n\nअनुरोध: $request\nप्रस्तावित बदलाव: ${plan}\nइसे जाँचो: क्या old हर जगह फ़ाइल में ठीक एक बार है? क्या ${t.lang} चलेगा/कम्पाइल होगा? क्या कुछ तोड़ेगा या टेस्ट फेल करेगा? ज़रूरत हो तो सुधारकर, वरना वही, उसी JSON रूप में लौटाओ।\n" + (if (proof) fmtX else fmt)
         if (proof) askCode(nv, guide + revPrompt, bigOnly = true) { it.optJSONArray("edits") != null && it.optString("line").isNotBlank() }.first?.let { plan = it }   // 2.72.5: a review that rewrites is writing, so the big model only
         else { val rev = AiClient.nvidia(nv, listOf(ChatTurn("user", revPrompt)), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000, thinkBudget = 3000); if (rev.error == null) json(rev.text)?.takeIf { it.optJSONArray("edits") != null }?.let { plan = it } }
-        val edits = plan.optJSONArray("edits") ?: return "⚠ AI ने कोई बदलाव नहीं दिया"
-        if (edits.length() == 0 || edits.length() > MAX_EDITS) return "⚠ बदलावों की गिनती ठीक नहीं (${edits.length()})"
+        val edits = plan.optJSONArray("edits") ?: return "⚠ AI ने कोई बदलाव नहीं दिया। कुछ नहीं बदला।"
+        if (edits.length() == 0 || edits.length() > MAX_EDITS) return Plain.more("⚠ AI का बदलाव बहुत बड़ा या ख़ाली था। कुछ नहीं बदला; बात छोटी करके दोबारा कहें।", "edits: ${edits.length()}")
         val out = HashMap<String, String>(src)
         for (i in 0 until edits.length()) {
             val e = edits.getJSONObject(i)
             val f = e.optString("file"); val old = e.optString("old"); val new = e.optString("new")
-            if (t.allow != null && !BkGuide.allowed(f, t.allow)) return "🔒 $f पर ताला है — कुछ नहीं बदला"   // 2.72.4: the lock, whatever the AI wrote
-            if (t.allow != null && changesPercent(old, new)) return "🔒 AI ने % वाली संख्या बदली — यह नियम जैसा बदलाव है, फ़ोन से नहीं — कुछ नहीं बदला"
-            if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return "⚠ सबूत नहीं मिला: AI की बताई लाइन वह ग़लत चीज़ (" + anchors(request).joinToString() + ") नहीं छापती — कुछ नहीं बदला"
-            if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return "⚠ सबूत नहीं मिला: AI ने जो ग़लत लाइन बताई (" + plan.optString("line").take(80) + ") वह $f में नहीं है, या बदलाव उससे दूर है — कुछ नहीं बदला"
-            if (f !in shown) return "⚠ AI ने ऐसी फ़ाइल बदली जो उसे दिखाई ही नहीं गई: $f — कुछ नहीं बदला"
-            val cur = out[f] ?: return "⚠ AI ने ऐसी फ़ाइल बताई जो दी ही नहीं गई: $f — कुछ नहीं बदला"
-            if (old.isEmpty() || old == new) return "⚠ एक बदलाव ख़ाली/बराबर था — कुछ नहीं बदला"
+            if (t.allow != null && !BkGuide.allowed(f, t.allow)) return Plain.more("🔒 AI ने उस हिस्से को बदलना चाहा जिस पर ताला है। कुछ नहीं बदला।", "फ़ाइल: $f")   // 2.72.4: the lock, whatever the AI wrote
+            if (t.allow != null && changesPercent(old, new)) return "🔒 AI ने % वाली कोई संख्या बदलनी चाही। यह सौदे के नियम जैसा बदलाव है, फ़ोन से नहीं होता। कुछ नहीं बदला।"
+            if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return Plain.more("⚠ AI ने ग़लत जगह बदलनी चाही (वहाँ से '" + anchors(request).joinToString().replace("%s", "None").take(60) + "' नहीं छपता)। कुछ नहीं बदला; मैं दूसरी कोशिश में सही जगह ढूँढूँगा, या आप बात दोबारा कहें।", "line: " + plan.optString("line").take(160))
+            if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return Plain.more("⚠ AI का बदलाव उस जगह से दूर था जहाँ गड़बड़ है। कुछ नहीं बदला; बात दोबारा कहें।", "line: " + plan.optString("line").take(120) + " • $f")
+            if (f !in shown) return Plain.more("⚠ AI ने ऐसा हिस्सा बदलना चाहा जो उसने पढ़ा ही नहीं था। कुछ नहीं बदला।", "फ़ाइल: $f")
+            val cur = out[f] ?: return Plain.more("⚠ AI ने ऐसा हिस्सा बताया जो उसे दिया ही नहीं गया था। कुछ नहीं बदला।", "फ़ाइल: $f")
+            if (old.isEmpty() || old == new) return "⚠ AI का एक बदलाव ख़ाली था। कुछ नहीं बदला; दोबारा कहें।"
             val n = cur.split(old).size - 1
-            if (n != 1) return "⚠ $f में AI का 'old' टुकड़ा $n बार मिला (ठीक 1 चाहिए) — कुछ नहीं बदला, दोबारा कहें"
+            if (n != 1) return Plain.more("⚠ AI ने जो जगह बताई वह कोड में ठीक से नहीं मिली। कुछ नहीं बदला; दोबारा कहें।", "$f: old टुकड़ा $n बार मिला (ठीक 1 चाहिए)")
             out[f] = cur.replace(old, new)
         }
         val (rc, rt) = call("GET", "https://api.github.com/repos/${t.repo}/git/ref/heads/" + t.base, gh)
-        if (rc != 200) return "⚠ ${t.base} की जानकारी नहीं मिली (HTTP $rc)"
+        if (rc != 200) return Plain.more("⚠ GitHub से " + Plain.name(t) + " का ताज़ा कोड नहीं मिला। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "${t.base} HTTP $rc")
         val sha = JSONObject(rt).getJSONObject("object").getString("sha")
         val branch = "self/" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         job?.let { saveJob(it.copy(branch = branch)) }   // 2.72.6: noted before it exists, so a half-made branch is found and removed after a restart
         val (bc, _) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
-        if (bc != 201) return "⚠ नई शाखा नहीं बनी (HTTP $bc) — टोकन में इस रेपो के लिए 'Contents: Read and write' चाहिए"
+        if (bc != 201) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई। सेटिंग → चाबियाँ में GitHub चाबी को लिखने की अनुमति चाहिए। कुछ नहीं बदला।", "नई शाखा HTTP $bc; टोकन में 'Contents: Read and write'")
         val changed = ArrayList<String>()
         val summary = plan.optString("summary", request) + (if (proof) " (लिखा: $writer)" else "")
         for ((f, text) in out) {
@@ -430,13 +440,13 @@ object SelfEdit {
             val body = JSONObject().put("message", "self-edit: " + summary.take(80)).put("branch", branch)
                 .put("sha", shas[f]).put("content", Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             val (pc, _) = call("PUT", "https://api.github.com/repos/${t.repo}/contents/$enc", gh, body.toString())
-            if (pc !in 200..201) { call("DELETE", "https://api.github.com/repos/${t.repo}/git/refs/heads/$branch", gh); return "⚠ $f लिखा नहीं गया (HTTP $pc) — शाखा हटा दी, ${t.base} सुरक्षित" }
+            if (pc !in 200..201) { call("DELETE", "https://api.github.com/repos/${t.repo}/git/refs/heads/$branch", gh); return Plain.more("⚠ बदलाव GitHub पर लिखा नहीं जा सका। कुछ नहीं बदला, असली " + Plain.name(t) + " सुरक्षित है।", "$f HTTP $pc; शाखा हटा दी") }
             changed.add(f)
         }
         pending = Pending(branch, summary, changed, t)
         keepFiles = changed.toList()
         lastChange = (0 until edits.length()).joinToString("\n") { i -> edits.getJSONObject(i).let { e -> e.optString("file") + ":\n- " + e.optString("old").take(300) + "\n+ " + e.optString("new").take(300) } }
-        return "🛠 ${t.key}: बदलाव तैयार (शाखा $branch, ${t.base} अभी वैसा ही है)\n$summary\nफ़ाइलें: ${changed.joinToString()}\n\nCI जाँच रहा है। कहें: 'जाँचो' (CI देखने), 'लगाओ' (मिलाकर चालू करना), 'रद्द' (हटाना)"
+        return Plain.more("🛠 " + Plain.name(t) + ": बदलाव तैयार। असली " + Plain.name(t) + " अभी वैसा ही है।\n$summary\nअब GitHub पर इसकी जाँच चल रही है।", "शाखा $branch • फ़ाइलें: ${changed.joinToString()}")
     }
 
     /** "success" / "failure" / "running" / "none": ALL workflows that ran for the newest commit of the branch must be done and green. */
@@ -511,16 +521,16 @@ object SelfEdit {
         val p = pending ?: return
         var state = "running"
         for (i in 1..45) {
-            if (cancel) { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
+            if (cancel) { say(stopped(p)); return }
             state = ci(gh, p.target, p.branch)
             if (state != "running" && state != "none") break
-            say("⏱ CI चल रहा है • जाँच $i/45")
+            say("⏱ GitHub पर जाँच चल रही है ($i/45)")
             try { Thread.sleep(20000L) } catch (e: Exception) { }
         }
         when (state) {
             "success" -> say(if (p.target === APP) apply(gh) else check(gh))
-            "running", "none" -> say("⏳ CI बहुत देर लगा रहा है। शाखा ${p.branch} बची है; बाद में 'जाँचो' / 'लगाओ' कहें")
-            else -> say("❌ CI लाल। 'रद्द' कहें और अनुरोध दोबारा दें (main सुरक्षित)")
+            "running", "none" -> say(slow(p))
+            else -> say(red(p))
         }
     }
 
@@ -530,7 +540,7 @@ object SelfEdit {
         for (i in from.coerceIn(1, 45)..45) {   // up to ~15 min
             if (cancel) return "cancel"
             job?.let { if (it.branch == p.branch) saveJob(it.copy(checks = i)) }   // 2.72.6: how far the check got survives a restart
-            say("⏱ CI चल रहा है • जाँच $i/45")
+            say("⏱ GitHub पर जाँच चल रही है ($i/45)")
             try { Thread.sleep(20000L) } catch (e: Exception) { }
             state = ci(gh, p.target, p.branch)
             if (state == "success" || (state != "running" && state != "none")) break
@@ -570,11 +580,11 @@ object SelfEdit {
     fun auto(gh: String, nv: String, request: String, t: Target = APP, say: (String) -> Unit) {
         pending?.let { p ->   // 2.73.1: an old change that is already in the released branch is closed by itself; otherwise say what it was, and keep the new job
             if (alreadyIn(gh, p)) {
-                say("✓ पिछला बदलाव (" + p.summary.lines().first().take(80) + ") असली शाखा में पहले से है, उसे बंद करके आपका नया काम शुरू कर रहा")
+                say("✓ पिछला बदलाव (" + p.summary.lines().first().take(80) + ") असली ऐप में पहले से लगा है, उसे बंद करके आपका नया काम शुरू कर रहा")
                 pending = null; saveJob(null)
             } else {
                 queue(request, t); hintFile = ""
-                say("⚠ पहले का एक बदलाव अभी बाक़ी है: " + p.summary.lines().first().take(120) + " (शाखा " + p.branch + ")।\n'लगाओ' लिखें तो उसका " + (if (t.draftOnly) "मसौदा (draft PR)" else "बदलाव") + " बनेगा, 'रद्द' लिखें तो वह हटेगा। उसके बाद आपका नया काम अपने आप शुरू होगा, दोबारा लिखना नहीं पड़ेगा।")
+                say(Plain.ask(Plain.more("⚠ पहले का एक बदलाव अभी बाक़ी है: " + p.summary.lines().first().take(120) + "\nपहले उसे लगाएँ या हटाएँ; उसके बाद आपका नया काम अपने आप शुरू होगा, दोबारा कहना नहीं पड़ेगा।", "शाखा " + p.branch), "✅ पुराना लगाओ" to "लगाओ", "🗑 पुराना हटाओ" to "रद्द"))
                 return
             }
         }
@@ -593,16 +603,16 @@ object SelfEdit {
             val j = job ?: return
             val attempt = j.attempt
             val request = j.req
-            if (cancel) { saveJob(null); say("⏹ रोक दिया — main में कुछ नहीं बदला"); return }
+            if (cancel) { saveJob(null); say("⏹ रोक दिया। कुछ नहीं बदला।"); return }
             if (!skipWrite) {
                 saveJob(j.copy(stage = "writing", branch = "", checks = 0))
                 say("⏱ AI से बदलाव बनवा रहा (कोशिश $attempt/3)")
                 val r = propose(gh, nv, j.cur, t)
-                if (cancel) { if (pending != null) discard(gh) else saveJob(null); say("⏹ रोक दिया — बदलाव हटा दिया, main वैसा ही है"); return }
+                if (cancel) { if (pending != null) discard(gh) else saveJob(null); say("⏹ रोक दिया। बना हुआ बदलाव हटा दिया, असली " + Plain.name(t) + " वैसा ही है।"); return }
                 if (!r.startsWith("🛠")) { saveJob(null); say(r); return }
                 val p0 = pending ?: run { saveJob(null); return }
                 saveJob((job ?: j).copy(stage = "ci", branch = p0.branch, keep = keepFiles, last = lastChange, checks = 0))
-                say("🛠 कोशिश $attempt: ${p0.summary}\nफ़ाइलें: ${p0.files.joinToString()}\nGitHub जाँच चल रही है। " + (if (t === APP) "हरी होते ही ख़ुद लग जाएगा।" else if (t.draftOnly) "हरी होने पर आप 'लगाओ' लिखेंगे, तो सिर्फ़ एक मसौदा (draft PR) बनेगा।" else "हरी होने पर आपकी मंज़ूरी के बाद ही लगेगा।"))
+                say(Plain.more("🛠 कोशिश $attempt: ${p0.summary}\nअब GitHub पर इसकी जाँच चल रही है। " + (if (t === APP) "जाँच में पास होते ही यह 4G AI में जुड़ जाएगा।" else if (t.draftOnly) "पास होने पर 'लगाओ' दबाएँगे, तो यह Claude के देखने के लिए अलग रखा जाएगा; असली बोट तब भी नहीं बदलेगा।" else "पास होने पर आपकी हाँ के बाद ही लगेगा।"), "शाखा ${p0.branch} • फ़ाइलें: ${p0.files.joinToString()}"))
             }
             val p = pending ?: run { saveJob(null); return }
             var state = waitCi(gh, p, say, if (skipWrite) (job?.checks ?: 1) else 1)
@@ -610,15 +620,15 @@ object SelfEdit {
             var errs: List<CiErrors.CiError> = emptyList()
             if (state == "failure") {   // 2.40.0: read the REAL errors; the sure-fix book tries first (no AI)
                 errs = try { CiErrors.fetch(gh, p.target.repo, p.branch) } catch (e: Exception) { emptyList() }
-                if (errs.isNotEmpty()) say("📖 CI की असली ग़लती:\n" + CiErrors.brief(errs, 5))
+                if (errs.isNotEmpty()) say(Plain.more("📖 जाँच में ग़लती मिली; उसे पढ़कर ठीक करने की कोशिश कर रहा हूँ।", CiErrors.brief(errs, 5)))
                 val fixed = if (errs.isEmpty()) "" else try { bookFix(gh, p, errs) } catch (e: Exception) { "" }
                 if (fixed.isNotEmpty()) {
-                    say("📗 पक्की किताब से सुधार (बिना AI):\n$fixed\nCI फिर जाँच रहा है…")
+                    say(Plain.more("📗 पहले सीखी बात से ग़लती ठीक की (बिना AI); फिर जाँच हो रही है…", fixed))
                     state = waitCi(gh, p, say)
                     if (state == "success") ai.appforge.mobile.ShellInfo.note("📗 पक्की किताब ने CI ठीक किया: " + fixed.take(120))
                 }
             }
-            if (state == "cancel") { say("⏹ रोक दिया — शाखा ${p.branch} बची है ('जाँचो' / 'लगाओ' / 'रद्द')"); return }
+            if (state == "cancel") { say(stopped(p)); return }
             if (state == "success") {
                 if (lastErrs.isNotEmpty()) FixBook.learn(store, lastErrs, p.summary)   // this try fixed what the last one broke: remember how
                 logTry(gh, t, request, "CI हरा, शाखा ${p.branch}")
@@ -626,7 +636,7 @@ object SelfEdit {
                 else { job?.let { saveJob(it.copy(stage = "green")) }; say(check(gh) + (if (t.draftOnly) "" else "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")) }
                 return
             }
-            if (state == "running" || state == "none") { say("⏳ GitHub जाँच बहुत देर लगा रही है। शाखा ${p.branch} बची है; ऐप खोलने पर फिर देखूँगा, या 'जाँचो' कहें"); return }
+            if (state == "running" || state == "none") { say(slow(p)); return }
             val steps = failedSteps(gh, p.target, p.branch)
             logTry(gh, t, request, "CI लाल (कोशिश $attempt): $steps")
             val keepNow = keepFiles; val lastNow = lastChange
@@ -634,8 +644,8 @@ object SelfEdit {
             val errText = CiErrors.brief(errs, 8)
             val hint = FixBook.hints(store, errs)
             if (errs.isNotEmpty()) lastErrs = errs
-            if (attempt == 3) { saveJob(null); say("❌ 3 कोशिशों में CI हरा नहीं हुआ (फेल: $steps)" + (if (errText.isNotEmpty()) "\n$errText" else "") + "\nmain सुरक्षित है, कुछ नहीं बदला। अनुरोध बदलकर या छोटा करके दोबारा कहें"); return }
-            say("❌ CI लाल (फेल: $steps)। बदलाव हटाकर दूसरा तरीका आज़मा रहा हूँ…")
+            if (attempt == 3) { saveJob(null); say(Plain.more("❌ 3 कोशिशों में भी बदलाव जाँच में पास नहीं हुआ। असली " + Plain.name(t) + " वैसा ही है, कुछ नहीं बदला। बात थोड़ी और साफ़ या छोटी करके दोबारा कहें।", "फेल: $steps" + (if (errText.isNotEmpty()) "\n$errText" else ""))); return }
+            say(Plain.more("❌ जाँच में ग़लती निकली। वह बदलाव हटाकर दूसरा तरीका आज़मा रहा हूँ…", "फेल: $steps"))
             val next = request + "\n(पिछली कोशिश CI में फेल हुई, फेल स्टेप: $steps; पिछला बदलाव: ${p.summary}." +
                 (if (lastNow.isNotEmpty()) "\nतुम्हारे पिछले बदलाव ने यह किया (यह काम नहीं आया, इसे मत दोहराओ):\n" + lastNow.take(1200) else "") +
                 (if (errText.isNotEmpty()) "\nCI की असली ग़लतियाँ (फ़ाइल:लाइन — संदेश):\n$errText" else "") +
@@ -649,41 +659,42 @@ object SelfEdit {
     fun check(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         return when (ci(gh, p.target, p.branch)) {
-            "success" -> if (p.target.draftOnly) "✅ ${p.target.key}: GitHub जाँच हरी। 'लगाओ' लिखें तो सिर्फ़ एक मसौदा (draft PR) बनेगा; असली शाखा, सर्वर और फ़ोन वैसे ही रहेंगे" else "✅ ${p.target.key}: CI हरा। 'लगाओ' कहें तो ${p.target.base} में मिलकर चालू होगा"
-            "running", "none" -> "⏳ CI अभी चल रहा है (2-4 मिनट) — फिर 'जाँचो' कहें"
-            else -> "❌ CI लाल: बदलाव में गड़बड़ है। 'रद्द' कहें और अनुरोध दोबारा दें (main सुरक्षित)"
+            "success" -> if (p.target.draftOnly) Plain.ask(Plain.more("✅ " + Plain.name(p.target) + " का बदलाव जाँच में पास: " + p.summary.lines().first().take(100) + "\n'लगाओ' दबाएँ तो यह Claude के देखने के लिए अलग रखा जाएगा; असली बोट, सर्वर और फ़ोन अभी नहीं बदलेंगे।", "शाखा ${p.branch}"), "✅ लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द")
+                else Plain.ask(Plain.more("✅ " + Plain.name(p.target) + " का बदलाव जाँच में पास: " + p.summary.lines().first().take(100) + "\n'लगाओ' दबाएँ तो यह चालू होगा।", "शाखा ${p.branch} → ${p.target.base}"), "✅ लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द")
+            "running", "none" -> Plain.ask("⏳ GitHub पर जाँच अभी चल रही है (2-4 मिनट)।", "🔄 फिर देखो" to "जाँचो")
+            else -> red(p)
         }
     }
 
     fun apply(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
-        if (ci(gh, p.target, p.branch) != "success") return check(gh) + "\n(CI हरा होने तक नहीं लगाऊँगा)"
+        if (ci(gh, p.target, p.branch) != "success") return check(gh).let { Plain.split(it).let { q -> Plain.ask(Plain.more(q.shown + "\nजाँच में पास होने तक नहीं लगाऊँगा।", q.detail), *q.choices.toTypedArray()) } }
         if (p.target.draftOnly) {   // 2.72.4: BOT KING never goes to the release branch from the phone: a draft PR for review
             val (c, t) = call("POST", "https://api.github.com/repos/${p.target.repo}/pulls", gh, JSONObject().put("title", "4G AI सुधार: " + p.summary.take(70))
                 .put("head", p.branch).put("base", p.target.base).put("draft", true)
                 .put("body", "4G AI ने यह बदलाव लिखा। CI हरा है। असली शाखा में अपने-आप नहीं जाएगा: जाँच के बाद ही मिलेगा।\n\nफ़ाइलें: " + p.files.joinToString()).toString())
-            if (c != 201) { logTry(gh, p.target, p.summary, "मसौदा नहीं बना HTTP $c"); return "⚠ मसौदा (draft PR) नहीं बना (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है" }
+            if (c != 201) { logTry(gh, p.target, p.summary, "मसौदा नहीं बना HTTP $c"); return Plain.ask(Plain.more("⚠ बदलाव को अलग रख नहीं पाया। बना हुआ बदलाव बचा है; थोड़ी देर बाद 'लगाओ' फिर दबाएँ।", "draft PR HTTP $c ${t.take(80)} • शाखा ${p.branch}"), "🔁 फिर लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द") }
             val num = try { JSONObject(t).optInt("number") } catch (e: Exception) { 0 }
             pending = null; saveJob(null)
             logTry(gh, p.target, p.summary, "मसौदा #$num बना, शाखा ${p.branch}")
-            return "📝 ${p.target.key}: मसौदा #$num बना (शाखा ${p.branch})। असली शाखा, सर्वर और फ़ोन वैसे ही हैं; जाँच के बाद ही मिलेगा।"
+            return Plain.more("📝 " + Plain.name(p.target) + ": बदलाव अलग रख दिया (नंबर #$num): " + p.summary.lines().first().take(100) + "\nअसली बोट, सर्वर और फ़ोन वैसे ही हैं। Claude इसे पढ़ेगा, फिर आपकी हाँ पर ही लगेगा।", "मसौदा (draft PR) #$num • शाखा ${p.branch}")
         }
         val prev = try { val (rc, rt) = call("GET", "https://api.github.com/repos/${p.target.repo}/git/ref/heads/" + p.target.base, gh); if (rc == 200) JSONObject(rt).getJSONObject("object").getString("sha") else "" } catch (e: Exception) { "" }
         val (c, t) = call("POST", "https://api.github.com/repos/${p.target.repo}/merges", gh, JSONObject().put("base", p.target.base).put("head", p.branch).put("commit_message", "self-edit: " + p.summary.take(80)).toString())
-        if (c != 201 && c != 204) return "⚠ main में मिलाना नहीं हुआ (HTTP $c ${t.take(80)}) — शाखा ${p.branch} बची है"
+        if (c != 201 && c != 204) return Plain.ask(Plain.more("⚠ बदलाव जोड़ नहीं पाया। बना हुआ बदलाव बचा है।", "merge HTTP $c ${t.take(80)} • शाखा ${p.branch}"), "🔁 फिर लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द")
         call("DELETE", "https://api.github.com/repos/${p.target.repo}/git/refs/heads/${p.branch}", gh)
         pending = null; saveJob(null)
         if (p.target === APP && prev.isNotEmpty()) {   // 2.40.0: marks before; the new code is examined again and undone if they drop
             val mergeSha = try { JSONObject(t).optString("sha") } catch (e: Exception) { "" }
             if (mergeSha.isNotEmpty()) try { Guard.record(store, p.target.repo, prev, mergeSha, p.summary) } catch (e: Throwable) { }
         }
-        return "✅ ${p.target.key}: ${p.target.base} में गया। CI फिर चलेगा; हरा होने पर आगे का काम अपने आप होगा (4G AI: ~5 मिनट बाद ऐप दोबारा खोलें; BOT KING: सर्वर ख़ुद अपडेट लेगा)"
+        return Plain.more("✅ " + Plain.name(p.target) + " में जुड़ गया: " + p.summary.lines().first().take(100) + "\n" + (if (p.target === APP) "जाँच के बाद यह फ़ोन पर अपने आप आएगा (करीब 5-10 मिनट); ऐप खुला छोड़ दें।" else "जाँच के बाद यह अपने आप चालू होगा।"), "मर्ज ${p.branch} → ${p.target.base}")
     }
 
     fun discard(gh: String): String {
         val p = pending ?: return "कोई बदलाव बाक़ी नहीं"
         call("DELETE", "https://api.github.com/repos/${p.target.repo}/git/refs/heads/${p.branch}", gh)
         pending = null; saveJob(null)
-        return "🗑 बदलाव हटा दिया, main वैसा ही है"
+        return Plain.more("🗑 बदलाव हटा दिया: " + p.summary.lines().first().take(100) + "\nअसली " + Plain.name(p.target) + " वैसा ही है।", "शाखा ${p.branch}")
     }
 }

@@ -50,10 +50,10 @@ object SelfJob {
         val what = j?.req?.take(60)?.let { "\"" + it.trim() + (if ((j.req.length) > 60) "…" else "") + "\" • " } ?: ""
         val n = j?.attempt ?: 1
         return when (act) {
-            Act.REWRITE -> "↻ अधूरा काम मिला: ${what}कोशिश $n/3 • AI कोड लिख रहा था, शाखा नहीं बनी थी → फिर लिखवा रहा हूँ"
-            Act.REWRITE_DROP_BRANCH -> "↻ अधूरा काम मिला: ${what}कोशिश $n/3 • आधी बनी शाखा ${j?.branch} हटाई (दूसरी शाखा नहीं बनेगी) → फिर लिखवा रहा हूँ"
-            Act.WAIT_CI -> "↻ अधूरा काम मिला: ${what}कोशिश $n/3 • कोड लिखा ✓ • शाखा ${branch ?: j?.branch} ✓ • GitHub जाँच चल रही" + (if ((j?.checks ?: 0) > 0) " (जाँच ${j!!.checks}/45 हो चुकी)" else "")
-            Act.READY -> "↻ अधूरा काम मिला: ${what}कोड लिखा ✓ • GitHub जाँच हरी ✓ • अब 'लगाओ' लिखें"
+            Act.REWRITE -> "↻ अधूरा काम मिला: ${what}कोशिश $n/3 • AI कोड लिख रहा था, GitHub पर कुछ नहीं रखा गया था → फिर लिखवा रहा हूँ"
+            Act.REWRITE_DROP_BRANCH -> "↻ अधूरा काम मिला: ${what}कोशिश $n/3 • GitHub पर आधा रखा बदलाव हटाया (दोहराया नहीं जाएगा) → फिर लिखवा रहा हूँ"
+            Act.WAIT_CI -> "↻ अधूरा काम मिला: ${what}कोशिश $n/3 • कोड लिखा ✓ • GitHub पर रखा ✓ • जाँच चल रही" + (if ((j?.checks ?: 0) > 0) " (जाँच ${j!!.checks}/45 हो चुकी)" else "")
+            Act.READY -> "↻ अधूरा काम मिला: ${what}कोड लिखा ✓ • जाँच में पास ✓ • अब 'लगाओ' दबाएँ"
             Act.NONE -> ""
         }
     }

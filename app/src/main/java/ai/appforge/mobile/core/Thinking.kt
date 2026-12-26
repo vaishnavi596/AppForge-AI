@@ -85,6 +85,7 @@ internal fun AppCore.workflowCommand(text: String): Boolean {
     val t = text.trim().trimEnd('।', '.', '?', '!')
     val wait = pendingWf
     if (wait != null && Cmd.yes(t)) { pendingWf = null; runWorkflow(wait.first, wait.second, true); return true }
+    if (wait != null && Regex("^(?:नहीं|नही|ना|no|मत चलाओ|रहने दो|रद्द)$", RegexOption.IGNORE_CASE).matches(t)) { pendingWf = null; add(Msg("model", "ठीक है, नहीं चलाया।", "info")); return true }   // 2.73.2
     val kind = Actions.command(t) ?: return false
     pendingWf = null
     runWorkflow(kind, t, false)
@@ -108,7 +109,7 @@ internal fun AppCore.runWorkflow(kind: String, words: String, confirmed: Boolean
     val (name, repo) = Actions.repoOf(words)
     if (kind != "list" && name != "4G AI" && !confirmed) {   // BOT KING / TV can deploy: ask once
         pendingWf = Pair(kind, words)
-        add(Msg("model", "⚠ यह " + name + " का workflow है; यह सर्वर/ऐप पर असर डाल सकता है। पक्का चलाना है? 'हाँ चलाओ' लिखें।", "info"))
+        add(Msg("model", Plain.ask("⚠ यह " + name + " का GitHub काम (workflow) है; यह सर्वर या ऐप पर असर डाल सकता है। पक्का चलाना है?", "▶ हाँ, चलाओ" to "हाँ चलाओ", "✋ नहीं" to "नहीं"), "info"))
         return
     }
     busy = true
