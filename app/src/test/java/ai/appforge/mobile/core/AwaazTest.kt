@@ -54,3 +54,30 @@ class AwaazTest {
         assertTrue(Samjho.forget(1)); assertTrue(Samjho.learned.isEmpty())
     }
 }
+
+class VoiceReadTest {
+    @Test fun ordinaryWordsFromTheTrialStayAsTheyAre() {   // 26 Dec: "भूत की पहचान 3 में पिक वाला लाइन पर नाम आ रहा है" (the AI reads the whole; the name fixer leaves it)
+        for (s in listOf("भूत की पहचान 3 में पिक वाला लाइन पर नाम आ रहा है", "उस भूत वाली फिल्म का नाम याद नहीं", "मेरी पहचान पक्की है", "पिक कर लो", "मेरा नाम लिखो"))
+            assertEquals(s, Awaaz.fix(s).text)
+    }
+
+    @Test fun theReadingPromptHoldsEveryGuessAndTheProjectWords() {
+        val p = Samjho.voicePrompt(listOf("भूत की पहचान 3 में पिक", "बूट की पहचान 3"), emptyList())
+        assertTrue(p.contains("1. भूत की पहचान 3 में पिक") && p.contains("2. बूट की पहचान 3"))
+        assertTrue(p.contains("BOT KING V3") && p.contains("India VIX") && p.contains("None"))
+        assertTrue(p.contains("ordinary sentence about ordinary things stays exactly as it is"))
+    }
+
+    @Test fun parseHeardNeedsASentence() {
+        assertEquals("BOT KING V3 में VIX", Samjho.parseHeard("x {\"heard\":\"BOT KING V3 में VIX\",\"sure\":true} y")!!.text)
+        assertEquals(null, Samjho.parseHeard("{\"heard\":\"\"}"))
+        assertEquals(false, Samjho.parseHeard("{\"heard\":\"a b\"}")!!.sure)
+    }
+
+    @Test fun theCardShowsHowTheVoiceWasRead() {
+        val g = Samjho.Got("BK", "change", "backend/server_report.py", "None", "-", "x", "", "", "none", "BOT KING V3 में VIX लाइन पर None")
+        val c = Samjho.card(g)
+        assertTrue(c.startsWith("🎤 आपकी बोली मैंने ऐसे पढ़ी: BOT KING V3 में VIX लाइन पर None\n🧭 मैंने यह समझा: BOT KING"))
+        assertTrue(c.contains("शुरू करूँ?"))
+    }
+}

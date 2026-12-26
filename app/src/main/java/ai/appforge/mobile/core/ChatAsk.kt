@@ -50,8 +50,9 @@ internal fun AppCore.send() {
     val text = input.text.toString().trim()
     if ((text.isEmpty() && pendingImg == null && pendingDoc == null && pendingPdf == null) || busy) return
     input.setText("")
+    sendVoice = if (voiceBox != null && voiceBox == text && voiceGuesses.isNotEmpty()) voiceGuesses else null   // 2.73.1: dictated and sent as it was
     voiceBox?.let { vb ->   // 2.73.1: the owner fixed a word the voice wrote: remember the pair (same word memory, "शब्द-याद")
-        voiceBox = null
+        voiceBox = null; voiceGuesses = emptyList()
         Awaaz.edit(vb, text)?.let { (heard, meant) -> Samjho.load(prefs); Samjho.learn(heard, meant, kind = "v"); Samjho.save(prefs); toast("🎤 याद रखा: '" + heard + "' → '" + meant + "' (शब्द-याद में दिखेगा)") }
     }
     val doc = pendingDoc
@@ -159,12 +160,19 @@ internal fun AppCore.send() {
                 }
             } catch (e: Exception) { "⚠ गड़बड़ी: " + e.javaClass.simpleName }
             if (selfCmd == "apply" && !r.startsWith("⚠")) journalNote("अपना बदलाव लगाया: " + r.lines().firstOrNull().orEmpty().take(160))
-            runOnUiThread { busy = false; add(Msg("model", r, "info")) }
+            runOnUiThread {
+                busy = false; add(Msg("model", r, "info"))
+                if ((selfCmd == "apply" || selfCmd == "discard") && SelfEdit.pending == null) SelfEdit.takeQueued()?.let { (q, qt) ->   // 2.73.1: the job said yes to before goes on
+                    add(Msg("model", "▶ अब आपका पिछला काम शुरू कर रहा: " + q.lines().first().take(160), "info"))
+                    runSelfJob(q) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", q, qt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(160)) } }
+                }
+            }
         }.start()
         return
     }
     // 2.73.0: plain spoken words -> "मैंने यह समझा: … शुरू करूँ?" before any code work (a plain question goes on as a question)
-    if (pendingWork == null && Samjho.workish(text) && ghTok.isNotBlank() && intentKeys()) { runIntent(text, text); return }
+    val sv = sendVoice; sendVoice = null
+    if (pendingWork == null && (Samjho.workish(text) || (sv != null && sv.any { Samjho.workish(it) })) && ghTok.isNotBlank() && intentKeys()) { runIntent(text, text, sv); return }
     // 0b. 2.45.0: a change asked in plain words ("5 नंबर वाला सुधार लगा दो") -> one line of what will change, then the owner's yes
     val work = pendingWork
     if (work != null) {
@@ -745,7 +753,7 @@ internal fun AppCore.autoAiOn(): Boolean = prefs.getBoolean("auto_ai", true) && 
 internal fun AppCore.intentKeys(): Boolean = listOf("gemini", "nvidia", "groq", "openrouter").any { !(secrets.get(it) ?: "").isBlank() }
 
 /** 2.73.0: read the job from plain words (code search + one AI call), then show what was understood. Nothing is changed here. */
-internal fun AppCore.runIntent(text: String, original: String) {
+internal fun AppCore.runIntent(text: String, original: String, voice: List<String>? = null) {
     if (busy) return
     busy = true
     val myGen = ++gen
@@ -754,7 +762,7 @@ internal fun AppCore.runIntent(text: String, original: String) {
     val gh = secrets.get("github") ?: ""
     val gem = secrets.get("gemini") ?: ""; val nv = secrets.get("nvidia") ?: ""; val gq = secrets.get("groq") ?: ""; val orK = secrets.get("openrouter") ?: ""
     Thread {
-        val r = try { Samjho.understand(gh, gem, nv, gq, orK, text) { m -> runOnUiThread { if (myGen == gen && m.startsWith("⏱")) stage(m.removePrefix("⏱").trim()) } } }
+        val r = try { Samjho.understand(gh, gem, nv, gq, orK, text, voice) { m -> runOnUiThread { if (myGen == gen && m.startsWith("⏱")) stage(m.removePrefix("⏱").trim()) } } }
                 catch (e: Exception) { Samjho.Result(null, "", e.javaClass.simpleName) }
         runOnUiThread {
             if (myGen != gen) return@runOnUiThread
@@ -768,11 +776,11 @@ internal fun AppCore.runIntent(text: String, original: String) {
                         add(Msg("model", "🛠 यह काम लगता है (" + Samjho.appName(wa.first) + "):\n" + wa.second.take(300) + "\n\n(समझने वाला AI जवाब नहीं दे पाया: " + (r.error ?: "").take(80) + ")\nशुरू करने के लिए 'हाँ' लिखें।", "info"))
                     } else askRest(original)
                 }
-                g.kind == "change" -> { pendingIntent = Triple(original, g, "card"); add(Msg("model", Samjho.card(g), "intent")) }
-                g.kind == "ask" -> { pendingIntent = Triple(original, g, "ask"); add(Msg("model", "❓ " + g.question.ifBlank { "थोड़ा और बताइए: कौन सा पेज या कौन सी लाइन, और वहाँ क्या दिखना चाहिए?" }, "info")) }
+                g.kind == "change" -> { pendingIntent = Triple(g.heard.ifBlank { original }, g, "card"); add(Msg("model", Samjho.card(g), "intent")) }
+                g.kind == "ask" -> { pendingIntent = Triple(g.heard.ifBlank { original }, g, "ask"); add(Msg("model", "❓ " + g.question.ifBlank { "थोड़ा और बताइए: कौन सा पेज या कौन सी लाइन, और वहाँ क्या दिखना चाहिए?" }, "info")) }
                 g.kind == "locked" -> add(Msg("model", Samjho.lockText(g, original), "info"))
                 g.route == "ci" -> Thread { val c = try { CiStatus.report(gh) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", c, "info")) } }.start()
-                else -> askRest(original)
+                else -> askRest(g.heard.ifBlank { original })
             }
         }
     }.start()

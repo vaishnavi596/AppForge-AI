@@ -220,6 +220,28 @@ object SelfEdit {
     fun hasJob(): Boolean = job != null || (store?.getString(SelfJob.KEY, null) != null)
     private fun targetOf(i: Int) = listOf(APP, TV, BK).getOrElse(i) { APP }
 
+    /** 2.73.1: every file of the waiting change reads the same on the released branch as on its own branch (e.g. it went out in a bundle). */
+    internal fun alreadyIn(gh: String, p: Pending): Boolean = try {
+        p.files.isNotEmpty() && p.files.all { f ->
+            val enc = f.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8") }
+            val (a, ta) = call("GET", "https://api.github.com/repos/${p.target.repo}/contents/$enc?ref=" + p.target.base.replace("/", "%2F"), gh, accept = "application/vnd.github.raw")
+            val (b, tb) = call("GET", "https://api.github.com/repos/${p.target.repo}/contents/$enc?ref=" + p.branch.replace("/", "%2F"), gh, accept = "application/vnd.github.raw")
+            a == 200 && b == 200 && ta == tb
+        }
+    } catch (e: Exception) { false }
+
+    /** 2.73.1: the job the owner said yes to while an old change waited; it starts by itself after 'लगाओ' or 'रद्द'. */
+    fun queue(request: String, t: Target) {
+        store?.edit()?.putString("selfedit_queued", JSONObject().put("r", request).put("t", listOf(APP, TV, BK).indexOf(t).coerceAtLeast(0)).put("f", hintFile).toString())?.commit()
+    }
+
+    fun takeQueued(): Pair<String, Target>? {
+        val st = store ?: return null
+        val raw = st.getString("selfedit_queued", null) ?: return null
+        st.edit().remove("selfedit_queued").commit()
+        return try { val o = JSONObject(raw); hintFile = o.optString("f"); o.getString("r") to targetOf(o.optInt("t")) } catch (e: Exception) { null }
+    }
+
     internal fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
@@ -546,7 +568,16 @@ object SelfEdit {
     const val WAIT_LINE = "GitHub की जाँच में आम तौर पर 5-10 मिनट लगते हैं। इस बीच आप ऐप से बाहर जा सकते हैं या स्क्रीन बंद कर सकते हैं, काम पीछे चलता रहेगा (ऊपर सूचना दिखेगी)। फ़ोन बंद हो जाए तो ऐप खोलते ही वहीं से आगे चलेगा।"
 
     fun auto(gh: String, nv: String, request: String, t: Target = APP, say: (String) -> Unit) {
-        pending?.let { say("⚠ पिछला बदलाव (${it.branch}) अभी बाक़ी है: 'लगाओ' या 'रद्द' कहें"); return }   // 2.72.6: the waiting job's notes stay as they are
+        pending?.let { p ->   // 2.73.1: an old change that is already in the released branch is closed by itself; otherwise say what it was, and keep the new job
+            if (alreadyIn(gh, p)) {
+                say("✓ पिछला बदलाव (" + p.summary.lines().first().take(80) + ") असली शाखा में पहले से है, उसे बंद करके आपका नया काम शुरू कर रहा")
+                pending = null; saveJob(null)
+            } else {
+                queue(request, t); hintFile = ""
+                say("⚠ पहले का एक बदलाव अभी बाक़ी है: " + p.summary.lines().first().take(120) + " (शाखा " + p.branch + ")।\n'लगाओ' लिखें तो उसका " + (if (t.draftOnly) "मसौदा (draft PR)" else "बदलाव") + " बनेगा, 'रद्द' लिखें तो वह हटेगा। उसके बाद आपका नया काम अपने आप शुरू होगा, दोबारा लिखना नहीं पड़ेगा।")
+                return
+            }
+        }
         cancel = false
         keepFiles = emptyList(); lastChange = ""   // 2.72.5: a new job starts clean; its own tries keep their files
         saveJob(SelfJob.Job(request, request, listOf(APP, TV, BK).indexOf(t).coerceAtLeast(0), 1, "writing", at = System.currentTimeMillis()))
