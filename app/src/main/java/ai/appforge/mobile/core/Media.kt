@@ -53,7 +53,8 @@ internal fun AppCore.startVoice() {
     i.putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 5000L)   // 2.4.1: it used to stop at the first short pause
     i.putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 5000L)
     i.putExtra("android.speech.extra.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 15000L)
-    i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+    i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)   // 2.73.1: several guesses; the one with the owner's names wins (Awaaz.best)
+    i.putStringArrayListExtra("android.speech.extra.BIASING_STRINGS", Awaaz.HINTS)   // Android 13+: the names as hints (older phones ignore it)
     try {
         @Suppress("DEPRECATION")
         startActivityForResult(i, voiceRequest)

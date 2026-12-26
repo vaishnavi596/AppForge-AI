@@ -86,3 +86,10 @@ class SamjhoQuoteTest {
         assertEquals("'कुल None बार'", Samjho.cleanQuote("'कुल %d बार'"))
     }
 }
+
+class SamjhoFindTest {
+    @Test fun spokenSpacesAroundNoneStillFindTheFile() {
+        val r = SelfEdit.rankByPhrases(mapOf("backend/server_report.py" to "x = \"RAM %sMB\" % m"), SelfEdit.phrases("लाइन में 'RAM None MB' छपता है"))
+        assertEquals("backend/server_report.py", r.firstOrNull()?.first)
+    }
+}

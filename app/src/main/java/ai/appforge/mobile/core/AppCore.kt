@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.73.0"
+        const val VERSION = "2.73.1"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -70,6 +70,9 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     @Volatile internal var pendingPdf: List<String>? = null
     @Volatile internal var pendingWf: Pair<String, String>? = null
     @Volatile internal var askAllNext = false   // 2.46.2: "चारों से:" came empty; the next message goes to all four models
+    @Volatile internal var voiceGuesses: List<String> = emptyList()   // 2.73.1: the phone's other guesses for the last voice entry
+    @Volatile internal var sendVoice: List<String>? = null   // set by send(): the message was dictated and not changed by hand
+    @Volatile internal var voiceBox: String? = null   // 2.73.1: the box text right after a voice entry; a fix by hand before sending is learned
     @Volatile internal var pendingIntent: Triple<String, Samjho.Got, String>? = null   // 2.73.0: (owner's words, what was understood, card|no|ask)
     @Volatile internal var pendingWork: Pair<String, String>? = null   // 2.45.0: (APP|BK|TV, request) waiting for the owner's yes
     @Volatile internal var pendingMeta = ""   // 2.45.0: file / photo details that go with the next question
@@ -214,10 +217,16 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
         if (requestCode == keyFileRequest && resultCode == Activity.RESULT_OK) { keyImportFile(data); return }
         if (requestCode == camRequest || requestCode == vidRequest) { onCaptured(requestCode == vidRequest, resultCode, data); return }
         if (requestCode == voiceRequest && resultCode == Activity.RESULT_OK) {
-            val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+            val all = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) ?: return
+            Samjho.load(prefs)
+            val out = Awaaz.best(all, Samjho.learned)   // 2.73.1: names fixed (BOT KING V3, VIX, …); the text stays in the box for the owner to read
+            if (out.text.isEmpty()) return
             val f = chatInput ?: return
-            f.setText((f.text.toString() + " " + said).trim())
+            f.setText((f.text.toString() + " " + out.text).trim())
             f.setSelection(f.text.length)
+            voiceBox = f.text.toString()
+            voiceGuesses = if (f.text.toString() == out.text) all.map { Awaaz.fix(it, Samjho.learned).text }.distinct() else emptyList()   // only a box filled by voice alone
+            if (out.changes.isNotEmpty()) toast("🎤 नाम ठीक किए: " + out.changes.take(3).joinToString(", ") { it.first + " → " + it.second })
         }
     }
 
