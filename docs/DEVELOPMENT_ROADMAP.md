@@ -100,3 +100,6 @@ All versions below are planned milestones, not claims of completed functionality
 
 ## 2.73.4
 - AI के नाम वाले किसी भी संदेश (लंबा चिपका पाठ भी) के साथ चैट-AI को ऐप के असली जुड़े AI की सूची दी जाती है।
+
+## 2.73.5
+- चैट-AI के जवाब से दो झूठी बातें ऐप ख़ुद काटता है: "OpenRouter जुड़ा नहीं" और "कोड बदलने को फ़ाइल जोड़ें"।

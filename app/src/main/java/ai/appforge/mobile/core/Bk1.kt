@@ -317,6 +317,29 @@ object AiList {
     /** 2.73.4: a chat AI is told these facts whenever the question (also a long pasted one) or the last turns name one of the AIs. */
     fun mentions(texts: List<String>): Boolean = texts.any { NAME.containsMatchIn(it) }
 
+    private val OR = Regex("openrouter|open router|ओपन ?राउटर", RegexOption.IGNORE_CASE)
+    private val OR_FALSE = Regex("प्लगइन|plugin|मॉडल[-ल ]{0,2}सूची|मॉडल्स की|सूची नहीं|जुड़ा नहीं|सक्रिय नहीं|सर्विस नहीं")
+    private val FILE_FALSE = Regex("(फ़ाइल[^।\\n]{0,25}(अटैच|जोड़ें|जोड़ें|जुड़ी नहीं))|((अटैच|जोड़ें)[^।\\n]{0,15}फ़ाइल)|बिना फ़ाइल")
+    private val CODE = Regex("कोड|बदलाव|बदल|\\.py|\\.kt|सेटिंग")
+
+    /** 2.73.5: two false claims are cut out of a chat AI's answer and replaced by the app's own fact: "OpenRouter is not connected" and "attach a file to change code". */
+    fun clean(answer: String, hasOpenRouter: Boolean, hasGithub: Boolean): String {
+        var orCut = false
+        var fileCut = false
+        val kept = answer.lines().filter { l ->
+            val o = hasOpenRouter && OR.containsMatchIn(l) && OR_FALSE.containsMatchIn(l)
+            val f = hasGithub && FILE_FALSE.containsMatchIn(l) && CODE.containsMatchIn(l)
+            if (o) orCut = true
+            if (f) fileCut = true
+            !o && !f
+        }
+        if (!orCut && !fileCut) return answer
+        val sb = StringBuilder(kept.joinToString("\n").trimEnd())
+        if (orCut) sb.append("\n\n✂ OpenRouter की ग़लत बात ऐप ने हटाई। सच: चाबी सेव है और वह जुड़ा है; Gemini, NVIDIA, Groq न चलें तो ख़ुद चलता है।")
+        if (fileCut) sb.append("\n\n✂ 'फ़ाइल जोड़ें' वाली ग़लत बात ऐप ने हटाई। कोड बदलवाने को फ़ाइल नहीं चाहिए: 'बॉट बदलो:' या 'ऐप बदलो:' लिखें।")
+        return sb.toString().trim()
+    }
+
     fun isAsk(text: String): Boolean {
         val t = text.trim()
         return t.length in 3..200 && t.lines().size <= 3 && !t.contains(":") && NAME.containsMatchIn(t) && ASKS.containsMatchIn(t) && !JOB.containsMatchIn(t)

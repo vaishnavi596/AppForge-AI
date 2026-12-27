@@ -70,6 +70,18 @@ class AiListTest {
         assertTrue(AiList.mentions(listOf("x".repeat(900) + " OpenRouter का प्लगइन नहीं")))
         assertFalse(AiList.mentions(listOf("SOL हेज की रिपोर्ट")))
     }
+    @Test fun falseClaimsAreCutFromTheAnswer() {
+        val bad = "चूंकि कोई फ़ाइल जुड़ी नहीं है, मैं कोड में कोई बदलाव नहीं कर सकता।\n1. SOL कुल +$9.84\n3. **OpenRouter**: चाबी तो है, लेकिन प्लगइन नहीं है।\n* अगर कोड ठीक करवाना है तो **ऐप में फ़ाइल जोड़ें**।\n* बिना फ़ाइल के बदलाव नहीं कर सकता।\n* OpenRouter के मॉडल्स की जानकारी के लिए नेट-खोज करनी होगी।"
+        val out = AiList.clean(bad, true, true)
+        assertTrue(out.contains("SOL कुल +$9.84"))
+        assertFalse(out.contains("प्लगइन नहीं"))
+        assertFalse(out.contains("नेट-खोज"))
+        assertFalse(out.contains("ऐप में फ़ाइल जोड़ें"))
+        assertFalse(out.contains("चूंकि"))
+        assertTrue(out.contains("✂"))
+        val fine = "SOL ठीक है। OpenRouter के आज के सवाल पूरे हो गए।"
+        assertTrue(AiList.clean(fine, true, true) == fine)
+    }
     @Test fun highConfidenceNeedsFileLine() {
         assertTrue(Evidence.finish("सब मेल खाता है", true, true, true, false, false, emptyList()).contains("भरोसा: मध्यम"))
         assertTrue(Evidence.finish("Bk1.kt:10 में है", true, true, true, false, false, emptyList()).contains("भरोसा: ऊँचा"))

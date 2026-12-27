@@ -719,6 +719,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 else AiAnswer(Evidence.finish(t1, pastedRep, logRead, codeRead || plainRep || RepoTools.readCount() > 0, twice, unver, mism), ans.sources)
             } catch (e: Exception) { }
         }
+        if (ans.error == null) ans = AiAnswer(AiList.clean(ans.text, !(secrets.get("openrouter") ?: "").isBlank(), !(secrets.get("github") ?: "").isBlank()), ans.sources)   // 2.73.5
         if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
             val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
             review.log(question, ans.text, if (cl.contains("ऊँचा")) "ऊँचा" else if (cl.contains("कम")) "कम" else if (cl.contains("मध्यम")) "मध्यम" else "अज्ञात")
