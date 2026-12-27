@@ -1,5 +1,6 @@
 package ai.appforge.mobile.core
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -85,5 +86,36 @@ class AiListTest {
     @Test fun highConfidenceNeedsFileLine() {
         assertTrue(Evidence.finish("सब मेल खाता है", true, true, true, false, false, emptyList()).contains("भरोसा: मध्यम"))
         assertTrue(Evidence.finish("Bk1.kt:10 में है", true, true, true, false, false, emptyList()).contains("भरोसा: ऊँचा"))
+    }
+}
+
+class OldAndAppliedTest {
+    private val now = java.time.LocalDateTime.of(2026, 12, 27, 23, 16)
+
+    @Test fun reportAgeIsReadFromItsOwnTime() {
+        assertTrue(Bk1.reportAge("BOT KING सर्वर रिपोर्ट • 27 Dec 00:24", now) > Bk1.OLD_MIN)
+        assertTrue(Bk1.reportAge("अपडेट: UP_TO_DATE • जाँच 2026-12-27 22:50", now) < Bk1.OLD_MIN)
+        assertEquals(-1L, Bk1.reportAge("कोई तारीख नहीं", now))
+    }
+
+    @Test fun appliedFixIsNotCalledPending() {
+        val commits = listOf(
+            AppliedFix.Commit("3bdbcf31aa", "self-edit: WS लाइन के ऑप्शन हिस्से में None", "2026-12-25T14:46:59Z"),
+            AppliedFix.Commit("a89cddf8aa", "self-edit: W3 लाइन में RAM None", "2026-12-25T15:40:12Z"))
+        val bad = "SOL ठीक है।\nWS और W3 सुधार लागू नहीं हुए।\nNT सुधार बाक़ी है।\n'बॉट बदलो: WS, W3 …' आदेश दें।"
+        val out = AppliedFix.clean(bad, commits)
+        assertTrue(out.contains("SOL ठीक है"))
+        assertFalse(out.contains("लागू नहीं हुए"))
+        assertFalse(out.contains("आदेश दें।"))
+        assertTrue(out.contains("NT सुधार बाक़ी है"))
+        assertTrue(out.contains("WS (2026-12-25, 3bdbcf3)"))
+        assertEquals("सब ठीक है।", AppliedFix.clean("सब ठीक है।", commits))
+        assertEquals(bad, AppliedFix.clean(bad, emptyList()))
+    }
+
+    @Test fun addFileLineIsCut() {
+        val out = AiList.clean("ठीक है।\nसुधार के लिए 'फ़ाइल जोड़ो' आदेश दें।", false, true)
+        assertFalse(out.contains("आदेश दें"))
+        assertTrue(out.contains("ठीक है"))
     }
 }

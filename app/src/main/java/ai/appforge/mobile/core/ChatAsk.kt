@@ -426,13 +426,17 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         }
         found
     }
-    val repText = if (hereRep) question else prevRep
+    // 2.73.6: an earlier report that is some hours old is not the base of a new answer
+    val prevAge = if (prevRep.isEmpty()) -1L else Bk1.reportAge(prevRep, java.time.LocalDateTime.now())
+    val prevOld = prevAge > Bk1.OLD_MIN
+    if (prevOld) history.add(history.size - 1, ChatTurn("user", "ध्यान: पहले चिपकाई गई रिपोर्ट " + (prevAge / 60) + " घंटे पुरानी है। उसे आधार न बनाएँ और उसकी गड़बड़ को अभी की न कहें; अभी का हाल चाहिए तो नई रिपोर्ट माँगें।"))
+    val repText = if (hereRep) question else if (prevOld) "" else prevRep
     val bkRows = Bk1.parse(repText)   // 2.47.0: a report pasted in this question is the base, not the old saved one
     val pastedRep = repText.isNotEmpty()
     if (pastedRep) {
         val at = Bk1.baseTime(repText)
         if (hereRep) prefs.edit().putString("bk_report", question).putLong("bk_report_at", System.currentTimeMillis()).apply()
-        if (prevDoc) history.add(history.size - 1, ChatTurn("user", "पिछले संदेश में जोड़ी गई रिपोर्ट-फ़ाइल (BK1 लाइनें और शुरुआत):\n" + Bk1.keyLines(repText)))
+        if (prevDoc && !prevOld) history.add(history.size - 1, ChatTurn("user", "पिछले संदेश में जोड़ी गई रिपोर्ट-फ़ाइल (BK1 लाइनें और शुरुआत):\n" + Bk1.keyLines(repText)))
         val where = if (hereRep) "इसी सवाल में" else "ठीक पिछले संदेश में"
         history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने $where BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
         if (Slip.detect(repText)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(repText, java.time.LocalDateTime.now()).text))
@@ -569,7 +573,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 stage("AI ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                 val rep = (prefs.getString("bk_report", "") ?: "")
                 val histA = ArrayList(packed())
-                if (rep.length > 200 && codeQ && !pastedRep) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
+                if (rep.length > 200 && codeQ && !pastedRep && System.currentTimeMillis() - prefs.getLong("bk_report_at", 0L) < Bk1.OLD_MIN * 60_000L && Bk1.reportAge(rep, java.time.LocalDateTime.now()) <= Bk1.OLD_MIN) histA.add(maxOf(0, histA.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; जीते-हारे सौदे, निकलने के कारण, फ़िल्टर यहीं देखें; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + rep.take(9000)))
                 val ar = Agent.runLane(nvKey, histA, ghTok) { m -> runOnUiThread { stage(m) } }
                 if (ar.error == null) {
                     bump("nv_ok"); usedSource = "NVIDIA " + ar.model.substringAfter('/') + " (टूल)"
@@ -621,7 +625,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
                 stage("Gemini ख़ुद कोड पढ़ेगा (टूल-रास्ता)")
                 val repG = (prefs.getString("bk_report", "") ?: "")
                 val histG = ArrayList(packed())
-                if (repG.length > 200 && codeQ && !pastedRep) histG.add(maxOf(0, histG.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + repG.take(9000)))
+                if (repG.length > 200 && codeQ && !pastedRep && System.currentTimeMillis() - prefs.getLong("bk_report_at", 0L) < Bk1.OLD_MIN * 60_000L && Bk1.reportAge(repG, java.time.LocalDateTime.now()) <= Bk1.OLD_MIN) histG.add(maxOf(0, histG.size - 1), ChatTurn("user", "सर्वर की BOT KING रिपोर्ट (ऐप में सेव; समय: " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("bk_report_at", 0L))) + "):\n" + repG.take(9000)))
                 val arG = Agent.runGemini(key, model, histG, ghG) { m -> runOnUiThread { stage(m) } }
                 if (arG.error == null) { bump("gemini_ok"); usedSource = "Gemini " + arG.model + " (टूल)"; agG = AiAnswer(arG.text + "\n\n📚 " + arG.coverage, emptyList()) }
                 else stage("Gemini टूल-रास्ता नहीं चला (" + (arG.error ?: "").take(40) + ") — सीधा सवाल")
@@ -720,6 +724,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
             } catch (e: Exception) { }
         }
         if (ans.error == null) ans = AiAnswer(AiList.clean(ans.text, !(secrets.get("openrouter") ?: "").isBlank(), !(secrets.get("github") ?: "").isBlank()), ans.sources)   // 2.73.5
+        val ghFix = secrets.get("github") ?: ""
+        if (ans.error == null && ghFix.isNotBlank() && AppliedFix.needs(ans.text)) ans = AiAnswer(AppliedFix.clean(ans.text, AppliedFix.commits(ghFix)), ans.sources)   // 2.73.6
         if (ans.error == null && serious) {   // 2.9: every serious answer is logged with its confidence for the daily self-review
             val cl = ans.text.lines().lastOrNull { it.contains("भरोसा:") } ?: ""
             review.log(question, ans.text, if (cl.contains("ऊँचा")) "ऊँचा" else if (cl.contains("कम")) "कम" else if (cl.contains("मध्यम")) "मध्यम" else "अज्ञात")

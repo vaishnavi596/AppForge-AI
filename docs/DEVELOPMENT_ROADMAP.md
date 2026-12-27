@@ -103,3 +103,8 @@ All versions below are planned milestones, not claims of completed functionality
 
 ## 2.73.5
 - चैट-AI के जवाब से दो झूठी बातें ऐप ख़ुद काटता है: "OpenRouter जुड़ा नहीं" और "कोड बदलने को फ़ाइल जोड़ें"।
+
+## 2.73.6 (27 Dec)
+- "सुधार बाक़ी" कहने से पहले ऐप volume-king के self-edit कमिट देखता है (AppliedFix)।
+- पिछले संदेश या ऐप में सेव 3 घंटे से पुरानी रिपोर्ट आधार नहीं बनती।
+- "फ़ाइल जोड़ो" वाली ग़लत लाइन भी कटती है।

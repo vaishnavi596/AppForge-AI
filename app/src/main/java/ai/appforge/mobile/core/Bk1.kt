@@ -150,6 +150,29 @@ object Bk1 {
 
     private fun mins(s: Int): String = if (s < 120) "$s सेकंड" else "%.0f मिनट".format(s / 60.0)
 
+    /** 2.73.6: a report from an earlier message (or one saved in the app) older than this is not used as the base. */
+    const val OLD_MIN = 180L
+    private val DAY_TIME = Regex("(?<!\\d)(\\d{1,2})\\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*,?\\s+(\\d{1,2}):(\\d{2})")
+    private val ISO = Regex("(20\\d{2})-(\\d{2})-(\\d{2})[ T](\\d{2}):(\\d{2})")
+    private val MON = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    /** Minutes from the newest time written in the report to now; -1 when the report carries no date. */
+    fun reportAge(text: String, now: java.time.LocalDateTime): Long {
+        val times = ArrayList<java.time.LocalDateTime>()
+        fun add(mon: Int, day: Int, h: Int, mi: Int, year: Int = now.year) {
+            try {
+                var t = java.time.LocalDateTime.of(year, mon, day, h, mi)
+                if (t.isAfter(now.plusDays(1))) t = t.minusYears(1)
+                times.add(t)
+            } catch (e: Exception) { }
+        }
+        parse(text).forEach { r -> val d = r.d.substringBefore('-'); if (d.length == 4 && r.hhmm >= 0) add(d.substring(0, 2).toIntOrNull() ?: 0, d.substring(2).toIntOrNull() ?: 0, r.hhmm / 100, r.hhmm % 100) }
+        DAY_TIME.findAll(text).forEach { val (d, m, h, mi) = it.destructured; add(MON.indexOf(m) + 1, d.toInt(), h.toInt(), mi.toInt()) }
+        ISO.findAll(text).forEach { val (y, m, d, h, mi) = it.destructured; add(m.toInt(), d.toInt(), h.toInt(), mi.toInt(), y.toInt()) }
+        val newest = times.maxOrNull() ?: return -1
+        return maxOf(0L, java.time.Duration.between(newest, now).toMinutes())
+    }
+
     /** The app's own count, in plain Hindi, sure (no guessing). */
     fun summary(rows: List<Row>): String {
         if (rows.isEmpty()) return ""
@@ -319,8 +342,9 @@ object AiList {
 
     private val OR = Regex("openrouter|open router|ओपन ?राउटर", RegexOption.IGNORE_CASE)
     private val OR_FALSE = Regex("प्लगइन|plugin|मॉडल[-ल ]{0,2}सूची|मॉडल्स की|सूची नहीं|जुड़ा नहीं|सक्रिय नहीं|सर्विस नहीं")
-    private val FILE_FALSE = Regex("(फ़ाइल[^।\\n]{0,25}(अटैच|जोड़ें|जोड़ें|जुड़ी नहीं))|((अटैच|जोड़ें)[^।\\n]{0,15}फ़ाइल)|बिना फ़ाइल")
-    private val CODE = Regex("कोड|बदलाव|बदल|\\.py|\\.kt|सेटिंग")
+    private fun nfd(s: String): String = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+    private val FILE_FALSE = Regex(nfd("(फ़ाइल[^।\\n]{0,25}(अटैच|जोड़ें|जुड़ी नहीं))|((अटैच|जोड़ें)[^।\\n]{0,15}फ़ाइल)|(फ़ाइल[^।\\n]{0,8}जोड़(ो| दें| दो))|बिना फ़ाइल"))
+    private val CODE = Regex("कोड|बदलाव|बदल|\\.py|\\.kt|सेटिंग|आदेश|सुधार")
 
     /** 2.73.5: two false claims are cut out of a chat AI's answer and replaced by the app's own fact: "OpenRouter is not connected" and "attach a file to change code". */
     fun clean(answer: String, hasOpenRouter: Boolean, hasGithub: Boolean): String {
@@ -328,7 +352,7 @@ object AiList {
         var fileCut = false
         val kept = answer.lines().filter { l ->
             val o = hasOpenRouter && OR.containsMatchIn(l) && OR_FALSE.containsMatchIn(l)
-            val f = hasGithub && FILE_FALSE.containsMatchIn(l) && CODE.containsMatchIn(l)
+            val f = hasGithub && FILE_FALSE.containsMatchIn(nfd(l)) && CODE.containsMatchIn(l)
             if (o) orCut = true
             if (f) fileCut = true
             !o && !f
@@ -440,4 +464,42 @@ object Slip {
         if (age > 30) sb.append("• यह पर्ची ").append(if (age >= 120) "${age / 60} घंटे ${age % 60} मिनट" else "$age मिनट").append(" पुरानी है; अभी की हालत के लिए 'स्थिति देखें' दोबारा चलाएँ\n")
         return Read(sb.toString().trimEnd(), probs + attn)
     }
+}
+
+/** 2.73.6: before an answer calls a BOT KING report-line fix pending, the app looks in GitHub for 4G AI's own fix commits. */
+object AppliedFix {
+    private val CODES = Regex("(?<![A-Za-z0-9_])(WS|W3|NT|CV|GP|DH)(?![A-Za-z0-9_])")
+    private val PENDING = Regex("लागू नहीं|लागू करें|लागू करने|लगा नहीं|नहीं लगा|बाक़ी|बाकी|पेंडिंग|pending|ठीक नहीं|सुधार ज़रूरी|सुधारना|बॉट बदलो|आदेश दें", RegexOption.IGNORE_CASE)
+    class Commit(val sha: String, val message: String, val date: String)
+
+    fun codes(text: String): Set<String> = CODES.findAll(text).map { it.value }.toCollection(LinkedHashSet())
+
+    /** True when GitHub is worth asking: the answer names a report line and speaks of something pending. */
+    fun needs(answer: String): Boolean = codes(answer).isNotEmpty() && PENDING.containsMatchIn(answer)
+
+    fun clean(answer: String, commits: List<Commit>): String {
+        if (!needs(answer)) return answer
+        val done = LinkedHashMap<String, Commit>()   // newest first: the first hit of a code stays
+        commits.filter { it.message.startsWith("self-edit:") }.forEach { c -> codes(c.message).forEach { if (!done.containsKey(it)) done[it] = c } }
+        val named = codes(answer).filter { done.containsKey(it) }
+        if (named.isEmpty()) return answer
+        val kept = answer.lines().filter { l ->
+            val here = codes(l)
+            !(here.isNotEmpty() && PENDING.containsMatchIn(l) && here.all { done.containsKey(it) })
+        }.joinToString("\n").trimEnd()
+        val list = named.joinToString(", ") { it + " (" + done.getValue(it).date.take(10) + ", " + done.getValue(it).sha.take(7) + ")" }
+        return (kept + "\n\n✂ ऐप ने GitHub देखा: इन लाइनों का सुधार-कमिट पहले से लगा है: " + list + "। इन्हें 'बाक़ी' मानकर दोबारा आदेश न भेजें; नई रिपोर्ट में वही गड़बड़ दिखे तभी।").trim()
+    }
+
+    /** The last 100 commits of the BOT KING working branch; empty when GitHub cannot be read. */
+    fun commits(token: String): List<Commit> = try {
+        val (rc, rt) = SelfEdit.call("GET", "https://api.github.com/repos/" + SelfEdit.BK.repo + "/commits?sha=" + SelfEdit.BK.base + "&per_page=100", token)
+        if (rc != 200) emptyList() else org.json.JSONArray(rt).let { a ->
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val c = o.getJSONObject("commit")
+                Commit(o.optString("sha"), c.optString("message"), c.optJSONObject("committer")?.optString("date") ?: "")
+            }
+        }
+    } catch (e: Exception) { emptyList() }
 }
