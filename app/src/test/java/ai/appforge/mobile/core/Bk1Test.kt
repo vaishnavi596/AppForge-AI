@@ -60,7 +60,7 @@ class Bk1Test {
     }
 
     @Test fun confidenceFromEvidence() {
-        val hi = Evidence.finish("जवाब\nभरोसा: ऊँचा\n(✔ कोड से दो बार जाँचा)", true, true, true, true, false, emptyList())
+        val hi = Evidence.finish("Bk1.kt:10 जवाब\nभरोसा: ऊँचा\n(✔ कोड से दो बार जाँचा)", true, true, true, true, false, emptyList())
         assertTrue(hi.endsWith("भरोसा: ऊँचा — चिपकाई रिपोर्ट और ताज़ा काम-लॉग पढ़े, आँकड़े मेल खाए (✔ कोड से दो बार जाँचा)"))
         assertEquals(1, hi.split("भरोसा").size - 1)
         val mid = Evidence.finish("जवाब\nभरोसा: ऊँचा", false, true, true, false, false, emptyList())

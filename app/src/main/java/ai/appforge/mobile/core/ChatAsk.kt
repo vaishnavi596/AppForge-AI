@@ -141,6 +141,7 @@ internal fun AppCore.send() {
         applyFixes(l, nums)
         return
     }
+    if (AiList.isAsk(text)) { add(Msg("model", AiList.answer { !(secrets.get(it) ?: "").isBlank() }, "info")); return }   // 2.73.3
     if (workflowCommand(text)) return   // 2.41.0: start / re-run GitHub workflows
     if (Cmd.selfEdit(text) == null && Cmd.selfHint(text)) {
         add(Msg("model", "ऐप से अपना कोड बदलवाने के लिए शुरुआत में 'ऐप बदलो:' (4G AI), 'बॉट बदलो:' (BOT KING) या 'टीवी बदलो:' (TV ऐप) लिखें, जैसे:\nऐप बदलो: चैट के अक्षर बड़े करो\nबॉट बदलो: स्टॉप की सीमा बदलो\nCI देखने के लिए 'CI देखो' लिखें।", "info"))

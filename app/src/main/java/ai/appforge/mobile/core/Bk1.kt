@@ -265,7 +265,7 @@ object Evidence {
         return answer.lines().any { CHANGE.containsMatchIn(it) && KNOB.containsMatchIn(it) }
     }
 
-    private val ABOUT_CHANGE = Regex("B\\d{2,4}|बदलाव|सुधार|कोड|वजह|कारण|क्यों नहीं|कैसे काम|क्या करता|मतलब", RegexOption.IGNORE_CASE)
+    private val ABOUT_CHANGE = Regex("B\\d{2,4}|बदलाव|सुधार|कोड|वजह|कारण|क्यों नहीं|कैसे काम|क्या करता|मतलब|प्लगइन|फ़ीचर", RegexOption.IGNORE_CASE)
 
     /** 2.58.0: HARD LOCK. An answer about what the app/bot's code or a change does is shown ONLY if the code was really read AND the answer cites file:line. Otherwise no guess is shown at all. */
     fun lockedAnswer(question: String, answer: String, codeRead: Boolean): String? {
@@ -292,15 +292,38 @@ object Evidence {
         if (unverified) why.add("कुछ नाम पढ़े कोड में नहीं मिले")
         if (mismatch.isNotEmpty()) why.add("AI का दावा ऐप की गिनती से अलग")
         val guess = guessedChange(body, codeRead)
+        val proof = codeRead && FILE_LINE.containsMatchIn(body)   // 2.73.3: "ऊँचा" only with file:line in the answer
         if (guess) { why.add("संख्या बदलने का सुझाव बिना कोड-सबूत के, अंदाज़ा है"); sb.append("\n\n⚠ यह सुझाव अंदाज़ा है (कोड की फ़ाइल:लाइन नहीं मिली)। इसे सुधार के लिए मत लगाइए, पहले कोड पढ़वाइए।") }
         val level = when {
-            why.isEmpty() -> "ऊँचा"
+            why.isEmpty() && proof -> "ऊँचा"
             mismatch.isNotEmpty() || !codeRead || unverified || guess -> "कम"
             else -> "मध्यम"
         }
         sb.append("\n\nभरोसा: ").append(level).append(" — ")
+        if (why.isEmpty() && !proof) why.add("जवाब में फ़ाइल:लाइन का सबूत नहीं")
         if (why.isEmpty()) sb.append("चिपकाई रिपोर्ट और ताज़ा काम-लॉग पढ़े, आँकड़े मेल खाए").append(if (twice) " (✔ कोड से दो बार जाँचा)" else "")
         else sb.append(why.joinToString("; "))
+        return sb.toString()
+    }
+}
+
+/** 2.73.3: "which AI / is OpenRouter connected?" is answered by the app from its own keys, never by a chat AI (it once said OpenRouter was not connected). */
+object AiList {
+    private val NAME = Regex("openrouter|open router|ओपन ?राउटर|\\bgroq\\b|nvidia|gemini|claude", RegexOption.IGNORE_CASE)
+    private val ASKS = Regex("कौन|क्या|है|नहीं|जुड़ा|चलता|चालू|मॉडल|टूल")
+    private val JOB = Regex("बदलो|लगाओ|जोड़ो|जोड़ दो|सुधार|फिक्स|हटाओ|क्यों|error|गड़बड़|रिपोर्ट|पूछकर|से पूछ|बताओ कि")
+    private val ALL = listOf("gemini" to "Gemini", "nvidia" to "NVIDIA", "groq" to "Groq", "openrouter" to "OpenRouter", "claude" to "Claude")
+
+    fun isAsk(text: String): Boolean {
+        val t = text.trim()
+        return t.length in 3..200 && t.lines().size <= 3 && !t.contains(":") && NAME.containsMatchIn(t) && ASKS.containsMatchIn(t) && !JOB.containsMatchIn(t)
+    }
+
+    fun answer(has: (String) -> Boolean): String {
+        val sb = StringBuilder("ऐप में जुड़े AI (ऐप ने ख़ुद अपनी सेटिंग से पढ़ा):\n")
+        ALL.forEach { (k, n) -> sb.append("• ").append(n).append(": ").append(if (has(k)) "चाबी सेव है ✅" else "चाबी नहीं").append("\n") }
+        sb.append("\nक्रम: पहले Gemini या NVIDIA, दोनों न चलें तो Groq, फिर OpenRouter।\n")
+        sb.append("OpenRouter कोई अलग प्लगइन नहीं, ऐप के अंदर बचाव वाला AI है; सिर्फ़ मुफ़्त मॉडल, दिन के ").append(OpenRouter.DAY_LIMIT).append(" सवाल तक। मॉडल ऐप ख़ुद चुनता है।")
         return sb.toString()
     }
 }

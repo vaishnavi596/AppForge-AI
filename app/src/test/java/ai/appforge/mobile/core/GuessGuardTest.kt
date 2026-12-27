@@ -56,3 +56,18 @@ class PhoneByteDecodeTest {
         assertTrue(PhoneAi.usable("आज बाज़ार बंद है और सब ठीक है।"))
     }
 }
+
+class AiListTest {
+    @Test fun openRouterQuestionIsAnsweredByTheApp() {
+        assertTrue(AiList.isAsk("क्या OpenRouter ऐप में जुड़ा है"))
+        assertFalse(AiList.isAsk("ऐप बदलो: OpenRouter हटाओ"))
+        assertFalse(AiList.isAsk("Gemini की गड़बड़ क्या है"))
+        val a = AiList.answer { it == "openrouter" }
+        assertTrue(a.contains("OpenRouter: चाबी सेव है"))
+        assertTrue(a.contains("Gemini: चाबी नहीं"))
+    }
+    @Test fun highConfidenceNeedsFileLine() {
+        assertTrue(Evidence.finish("सब मेल खाता है", true, true, true, false, false, emptyList()).contains("भरोसा: मध्यम"))
+        assertTrue(Evidence.finish("Bk1.kt:10 में है", true, true, true, false, false, emptyList()).contains("भरोसा: ऊँचा"))
+    }
+}
