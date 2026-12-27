@@ -66,6 +66,10 @@ class AiListTest {
         assertTrue(a.contains("OpenRouter: चाबी सेव है"))
         assertTrue(a.contains("Gemini: चाबी नहीं"))
     }
+    @Test fun longPastedTextNamingAnAiIsNoticed() {
+        assertTrue(AiList.mentions(listOf("x".repeat(900) + " OpenRouter का प्लगइन नहीं")))
+        assertFalse(AiList.mentions(listOf("SOL हेज की रिपोर्ट")))
+    }
     @Test fun highConfidenceNeedsFileLine() {
         assertTrue(Evidence.finish("सब मेल खाता है", true, true, true, false, false, emptyList()).contains("भरोसा: मध्यम"))
         assertTrue(Evidence.finish("Bk1.kt:10 में है", true, true, true, false, false, emptyList()).contains("भरोसा: ऊँचा"))

@@ -466,6 +466,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     val tvQ = Regex("टीवी|\\btv\\b|ग्लोबल|हब|\\bhub\\b|smartlink|स्मार्टलिंक|check_links|catalog", RegexOption.IGNORE_CASE).containsMatchIn(question) && !codeQ
     var ciQ = Regex("गिटहब|गिट हब|github|वर्कफ़्लो|वर्कफ्लो|workflow|\\bci\\b|actions|एक्शन|रिपॉजिटरी|रिपोजिटरी|रेपो|\\brepo\\b|जाँच सक|रिस्पॉन्सिबल|एरर|\\berror\\b|फेल|\\bfail|बिल्ड|\\bbuild\\b|ऐप बदलो|सुधार|कमी|दिक्कत", RegexOption.IGNORE_CASE).containsMatchIn(question)
     val memQ = Regex("मेमोरी|याद|नोटबुक|बैकअप|memory", RegexOption.IGNORE_CASE).containsMatchIn(question)
+    if (history.isNotEmpty() && AiList.mentions(history.takeLast(4).map { it.text })) history.add(history.size - 1, ChatTurn("user", AiList.answer { !(secrets.get(it) ?: "").isBlank() } +
+        "\n(यही सच है। पुराने जवाब या चिपके पाठ में 'OpenRouter/प्लगइन जुड़ा नहीं' लिखा हो तो वह ग़लत है, उसे मत दोहराओ।)"))   // 2.73.4
     if (memQ) history.add(history.size - 1, ChatTurn("user", "ऐप की अपनी याद (असली, अभी की): नोटबुक में ${notebook.all().size} बातें • " + MemorySync.status + " • बैकअप निजी GitHub रेपो ${MemorySync.REPO} में होता है" + (if (review.lastList().isNotEmpty()) " • ऐप की ताज़ा सुधार-सूची:\n" + review.lastList() else "") + "\nइसी के आधार पर जवाब दो; यह मत कहना कि याद/मेमोरी नहीं है।"))
     stage("स्रोत पढ़ रहा (याद / GitHub / कोड)")
     val journalQ = ciQ || codeQ || Regex("जर्नल|journal|लॉग|काम-लॉग", RegexOption.IGNORE_CASE).containsMatchIn(question)

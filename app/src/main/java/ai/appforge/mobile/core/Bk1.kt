@@ -314,6 +314,9 @@ object AiList {
     private val JOB = Regex("बदलो|लगाओ|जोड़ो|जोड़ दो|सुधार|फिक्स|हटाओ|क्यों|error|गड़बड़|रिपोर्ट|पूछकर|से पूछ|बताओ कि")
     private val ALL = listOf("gemini" to "Gemini", "nvidia" to "NVIDIA", "groq" to "Groq", "openrouter" to "OpenRouter", "claude" to "Claude")
 
+    /** 2.73.4: a chat AI is told these facts whenever the question (also a long pasted one) or the last turns name one of the AIs. */
+    fun mentions(texts: List<String>): Boolean = texts.any { NAME.containsMatchIn(it) }
+
     fun isAsk(text: String): Boolean {
         val t = text.trim()
         return t.length in 3..200 && t.lines().size <= 3 && !t.contains(":") && NAME.containsMatchIn(t) && ASKS.containsMatchIn(t) && !JOB.containsMatchIn(t)
