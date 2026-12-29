@@ -19,7 +19,7 @@ try:
     branch = open("/tmp/bkjob-branch").read().strip()
 except OSError:
     branch = ""
-if branch.startswith("self/"):
+if re.fullmatch(r"self/\d{8}-\d{6}", branch):
     print("branch removed:", call("DELETE", "https://api.github.com/repos/vaishnavi596/volume-king/git/refs/heads/" + branch))
 res = {"id": job, "state": "cancelled", "say": "", "branch": ""}
 url = "https://api.github.com/repos/vaishnavi596/4g-ai-memory/contents/jobs/%s.result.json" % job
