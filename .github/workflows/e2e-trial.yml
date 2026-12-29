@@ -19,6 +19,8 @@ jobs:
           repository: vaishnavi596/volume-king
           ref: f69312b41687def7a5b722862fc591c7517166de
           path: vk
+      - name: bench only - BOT KING test with a fixed expiry date that passed today (2026-12-29) gets a future one
+        run: sed -i 's/"2026-12-29", 0.30, now/"2027-12-29", 0.30, now/' vk/tests/test_b318_auto_bot.py && grep -c '"2027-12-29", 0.30, now' vk/tests/test_b318_auto_bot.py
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: python -m pip install -q 'flet==0.25.2' 'flet-webview==0.1.0' 'fastapi==0.115.12' 'httpx==0.28.1' pytest && python -m pip install -q -r vk/backend/requirements.txt
