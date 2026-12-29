@@ -1,0 +1,72 @@
+name: "4G AI: अपना मॉडल GitHub मशीन पर (परख, कुछ नहीं लिखता)"
+on:
+  push:
+    branches: [trial/localmodel]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gpt-oss-20b
+            url: https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf
+          - name: qwen2.5-coder-7b
+            url: https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/qwen2.5-coder-7b-instruct-q4_k_m.gguf
+    steps:
+      - name: room on disk (remove tools this job does not use)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vaishnavi596/volume-king
+          ref: f69312b41687def7a5b722862fc591c7517166de
+          path: vk
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install -q 'flet==0.25.2' 'flet-webview==0.1.0' 'fastapi==0.115.12' 'httpx==0.28.1' pytest && python -m pip install -q -r vk/backend/requirements.txt
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - name: llama.cpp (ggml-org release) and the model (maker's own Hugging Face page)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/llm && cd /tmp/llm
+          gh release download -R ggml-org/llama.cpp --pattern '*bin-ubuntu-x64.zip' --clobber
+          unzip -q -o *.zip && ls
+          S=$(date +%s); curl -sSL -o model.gguf "${{ matrix.url }}"; E=$(date +%s)
+          echo "MODEL ${{ matrix.name }} size=$(du -h model.gguf | cut -f1) download=$((E-S))s"
+          df -h / | tail -1 | sed 's/^/DISK after download: /'
+      - name: real job with the own model as the writer
+        env:
+          JOBS: none
+          JOB_ID: vix1
+          NVIDIA_API_KEY: local-model-on-this-runner-0000
+          NV_URL_OVERRIDE: http://127.0.0.1:8080/v1/chat/completions
+          NV_READ_MS: "5400000"
+          VK_DIR: ${{ github.workspace }}/vk
+          APP_DIR: ${{ github.workspace }}
+          TOOLS: ${{ github.workspace }}/tools/realjob
+          WORK: /tmp/rj
+          OUT: ${{ github.workspace }}/bkjob.json
+        run: |
+          cd /tmp/llm
+          SRV=$(find . -name llama-server -type f | head -1)
+          LD_LIBRARY_PATH=$(dirname $SRV):$LD_LIBRARY_PATH $SRV -m model.gguf -c 32768 -t 4 --jinja --port 8080 --log-file /tmp/llm/server.log > /tmp/llm/server.out 2>&1 &
+          PID=$!
+          S=$(date +%s); until curl -sf http://127.0.0.1:8080/health >/dev/null; do sleep 3; if ! kill -0 $PID 2>/dev/null; then echo "SERVER DIED"; tail -30 /tmp/llm/server.out; exit 0; fi; done
+          echo "LOADED in $(( $(date +%s)-S ))s"
+          ( while kill -0 $PID 2>/dev/null; do ps -o rss= -p $PID >> /tmp/llm/rss.txt; free -m | awk '/Mem:/{print $3}' >> /tmp/llm/used.txt; sleep 5; done ) &
+          cd $GITHUB_WORKSPACE
+          gradle -p tools/realjob test --tests '*BkJob*' --console=plain 2>&1 | grep -E "BK  |FAILED|BUILD|Exception" || true
+          echo "PEAK server RSS MB: $(sort -n /tmp/llm/rss.txt | tail -1 | awk '{print int($1/1024)}')  PEAK used MB: $(sort -n /tmp/llm/used.txt | tail -1)"
+          grep -hE "prompt eval time|^ *eval time|eval time" /tmp/llm/server.log /tmp/llm/server.out | sed 's/^/SPEED /' | tail -20
+          df -h / | tail -1 | sed 's/^/DISK end: /'
