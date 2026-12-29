@@ -51,7 +51,19 @@ object SelfEdit {
     /** Line number of the AI's named line: its first non-blank line, matched trimmed (AIs add or drop spaces and line ends). -1 if absent. */
     fun lineAt(file: String, line: String): Int {
         val key = line.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return -1
-        return file.lines().indexOfFirst { it.trim().contains(key) }
+        val ls = file.lines()
+        val exact = ls.indexOfFirst { it.trim().contains(key) }
+        if (exact >= 0) return exact
+        // 2.73.7: on 29 Dec the AI named the right VIX line but not letter for letter, and the job stopped. Spaces and \" are
+        // ignored, then the file line that holds at least 85% of the named line's words (and they are at least 4) counts as it
+        fun norm(s: String) = s.replace("\\\"", "\"").replace("\\'", "'").replace(Regex("\\s+"), "")
+        val nk = norm(key)
+        if (nk.length >= 8) ls.indexOfFirst { norm(it).contains(nk) }.let { if (it >= 0) return it }
+        val toks = key.split(Regex("[^\\p{L}\\p{M}\\p{N}_%]+")).filter { it.length >= 2 }
+        if (toks.size < 4) return -1
+        var best = -1; var bestN = 0
+        for ((i, l) in ls.withIndex()) { val n = toks.count { l.contains(it) }; if (n > bestN) { bestN = n; best = i } }
+        return if (bestN * 100 >= toks.size * 85) best else -1
     }
 
     fun anchored(file: String, line: String, request: String): Boolean {
@@ -135,6 +147,8 @@ object SelfEdit {
 
     /** A file a try changed stays in the next try of the same job. */
     @Volatile var keepFiles: List<String> = emptyList()
+    /** 2.73.7: why the last try was stopped before anything was written, when another try can fix it ("" = not retryable). */
+    @Volatile var retryWhy = ""
     @Volatile var lastChange = ""
 
     /** 2.72.4: code is written by NVIDIA first, then Groq, then Gemini; an empty or non-JSON answer goes to the next AI. */
@@ -319,6 +333,12 @@ object SelfEdit {
     /** 2.72.4: BOT KING's trade rules, orders, Demo/Delta, records and updater stay with the owner and Claude, not the phone. */
     private val RULE_WORDS = Regex("(?i)स्टॉप|टारगेट|लॉट|ऑर्डर|डेल्टा|डेमो|अपडेटर|stop|target|\\blot\\b|order|delta|demo|updater|leverage|लीवरेज")
     fun ruleAsk(request: String): Boolean = RULE_WORDS.containsMatchIn(request)
+    /** 2.73.7: every AI that was tried refused the key (403/401): say so, with where to look. */
+    fun keyTrouble(why: String): String? {
+        val parts = why.split("; ").filter { it.isNotBlank() }
+        return if (parts.isNotEmpty() && parts.all { it.contains("चाबी नहीं चली") || it.contains("not valid", true) })
+            "⚠ AI की चाबी नहीं चली (" + parts.map { it.substringBefore(":").trim() }.distinct().joinToString() + "), इसलिए कुछ नहीं बदला। सेटिंग → चाबियाँ में यह चाबी देखें।" else null
+    }
     /** A changed number before a % sign (7% to 10%) is a rule change even inside a page's words. */
     fun changesPercent(old: String, new: String): Boolean {
         val r = Regex("(\\d+(?:\\.\\d+)?)\\s*%")
@@ -326,6 +346,7 @@ object SelfEdit {
     }
 
     private fun propose0(gh: String, nv: String, request: String, t: Target): String {
+        retryWhy = ""
         if (t.allow != null && ruleAsk(request)) return "🔒 स्टॉप, टारगेट, लॉट, ऑर्डर, Demo/Delta और अपडेटर जैसे बदलाव फ़ोन से नहीं होते — ये Claude के साथ, आपकी हाँ से होते हैं। कुछ नहीं बदला"
         if (gh.isBlank()) return "⚠ पहले AI सेटिंग में GitHub टोकन डालें"
         if (nv.isBlank()) return "⚠ पहले NVIDIA चाबी सेव करें"
@@ -364,7 +385,7 @@ object SelfEdit {
         val pj: JSONObject?
         if (t.allow != null) {
             val (pj0, who) = askCode(nv, pickPrompt) { it.optJSONArray("files") != null }
-            pj = pj0 ?: return Plain.more("⚠ AI तय नहीं कर पाया कि कहाँ बदलना है। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", who)
+            pj = pj0 ?: return Plain.more(keyTrouble(who) ?: "⚠ AI तय नहीं कर पाया कि कहाँ बदलना है। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", who)
         } else {
             val pick = ask(nv, pickPrompt)
             if (pick.error != null) return Plain.more("⚠ AI अभी जवाब नहीं दे पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "NVIDIA: " + pick.error)
@@ -398,7 +419,7 @@ object SelfEdit {
         var writer = "NVIDIA"
         if (proof) {
             val (p0, who) = askCode(nv, guide + "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmtX", bigOnly = true) { it.optJSONArray("edits") != null }
-            plan = p0 ?: return Plain.more("⚠ AI अभी बदलाव नहीं लिख पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + "): $who; छोटे मॉडल से कोड नहीं लिखवाते")
+            plan = p0 ?: return Plain.more(keyTrouble(who) ?: "⚠ AI अभी बदलाव नहीं लिख पाया। कुछ नहीं बदला; थोड़ी देर बाद दोबारा कहें।", "बड़ा मॉडल (NVIDIA " + AiClient.NVIDIA_MODEL.substringAfter('/') + "): $who; छोटे मॉडल से कोड नहीं लिखवाते")
             writer = who
         } else {
             val first = AiClient.nvidia(nv, listOf(ChatTurn("user", "कोड:\n$code\n\nमालिक का अनुरोध: $request\n$fmt")), SYS, AiClient.NVIDIA_MODEL, maxTokens = 8000, thinkBudget = 3000)   // 2.72.5: the big model writes
@@ -416,12 +437,15 @@ object SelfEdit {
             val f = e.optString("file"); val old = e.optString("old"); val new = e.optString("new")
             if (t.allow != null && !BkGuide.allowed(f, t.allow)) return Plain.more("🔒 AI ने उस हिस्से को बदलना चाहा जिस पर ताला है। कुछ नहीं बदला।", "फ़ाइल: $f")   // 2.72.4: the lock, whatever the AI wrote
             if (t.allow != null && changesPercent(old, new)) return "🔒 AI ने % वाली कोई संख्या बदलनी चाही। यह सौदे के नियम जैसा बदलाव है, फ़ोन से नहीं होता। कुछ नहीं बदला।"
+            if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) { retryWhy = "तुमने जो line बताई (" + plan.optString("line").take(160) + ") फ़ाइल $f में ठीक वैसी नहीं मिली, या वहाँ से '" + anchors(request).joinToString().take(60) + "' नहीं छपता। फ़ाइल की असली लाइन अक्षरशः line में लिखो।" }
             if (proof && !anchored(src[f] ?: "", plan.optString("line"), request)) return Plain.more("⚠ AI ने ग़लत जगह बदलनी चाही (वहाँ से '" + anchors(request).joinToString().replace("%s", "None").take(60) + "' नहीं छपता)। कुछ नहीं बदला; मैं दूसरी कोशिश में सही जगह ढूँढूँगा, या आप बात दोबारा कहें।", "line: " + plan.optString("line").take(160))
+            if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) { retryWhy = "तुम्हारा बदलाव (old) उस line से दूर था जो ग़लत चीज़ छापती है। बदलाव उसी line पर करो।" }
             if (proof && !nearLine(src[f] ?: "", plan.optString("line"), old)) return Plain.more("⚠ AI का बदलाव उस जगह से दूर था जहाँ गड़बड़ है। कुछ नहीं बदला; बात दोबारा कहें।", "line: " + plan.optString("line").take(120) + " • $f")
             if (f !in shown) return Plain.more("⚠ AI ने ऐसा हिस्सा बदलना चाहा जो उसने पढ़ा ही नहीं था। कुछ नहीं बदला।", "फ़ाइल: $f")
             val cur = out[f] ?: return Plain.more("⚠ AI ने ऐसा हिस्सा बताया जो उसे दिया ही नहीं गया था। कुछ नहीं बदला।", "फ़ाइल: $f")
             if (old.isEmpty() || old == new) return "⚠ AI का एक बदलाव ख़ाली था। कुछ नहीं बदला; दोबारा कहें।"
             val n = cur.split(old).size - 1
+            if (n != 1) retryWhy = "तुम्हारा old टुकड़ा $f में $n बार मिला; ठीक 1 बार चाहिए। फ़ाइल से अक्षरशः और अनूठा टुकड़ा लो।"
             if (n != 1) return Plain.more("⚠ AI ने जो जगह बताई वह कोड में ठीक से नहीं मिली। कुछ नहीं बदला; दोबारा कहें।", "$f: old टुकड़ा $n बार मिला (ठीक 1 चाहिए)")
             out[f] = cur.replace(old, new)
         }
@@ -433,7 +457,7 @@ object SelfEdit {
         val (bc, _) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
         if (bc != 201) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई। सेटिंग → चाबियाँ में GitHub चाबी को लिखने की अनुमति चाहिए। कुछ नहीं बदला।", "नई शाखा HTTP $bc; टोकन में 'Contents: Read and write'")
         val changed = ArrayList<String>()
-        val summary = plan.optString("summary", request) + (if (proof) " (लिखा: $writer)" else "")
+        val summary = plan.optString("summary", request)   // 2.73.7: which AI wrote it goes behind "और जानकारी", not into every line the owner reads
         for ((f, text) in out) {
             if (text == src[f]) continue
             val enc = f.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8") }
@@ -446,7 +470,7 @@ object SelfEdit {
         pending = Pending(branch, summary, changed, t)
         keepFiles = changed.toList()
         lastChange = (0 until edits.length()).joinToString("\n") { i -> edits.getJSONObject(i).let { e -> e.optString("file") + ":\n- " + e.optString("old").take(300) + "\n+ " + e.optString("new").take(300) } }
-        return Plain.more("🛠 " + Plain.name(t) + ": बदलाव तैयार। असली " + Plain.name(t) + " अभी वैसा ही है।\n$summary\nअब GitHub पर इसकी जाँच चल रही है।", "शाखा $branch • फ़ाइलें: ${changed.joinToString()}")
+        return Plain.more("🛠 " + Plain.name(t) + ": बदलाव तैयार। असली " + Plain.name(t) + " अभी वैसा ही है।\n$summary\nअब GitHub पर इसकी जाँच चल रही है।", "शाखा $branch • फ़ाइलें: ${changed.joinToString()}" + (if (proof) " • लिखा: $writer" else ""))
     }
 
     /** "success" / "failure" / "running" / "none": ALL workflows that ran for the newest commit of the branch must be done and green. */
@@ -609,6 +633,11 @@ object SelfEdit {
                 say("⏱ AI से बदलाव बनवा रहा (कोशिश $attempt/3)")
                 val r = propose(gh, nv, j.cur, t)
                 if (cancel) { if (pending != null) discard(gh) else saveJob(null); say("⏹ रोक दिया। बना हुआ बदलाव हटा दिया, असली " + Plain.name(t) + " वैसा ही है।"); return }
+                if (!r.startsWith("🛠") && retryWhy.isNotEmpty() && attempt < 3) {   // 2.73.7: nothing was written; the next try is told why
+                    say(Plain.more("↻ कोशिश $attempt में AI ने ग़लत जगह चुनी, कुछ नहीं बदला। दूसरी कोशिश कर रहा हूँ…", Plain.split(r).shown + "\n" + Plain.split(r).detail))
+                    saveJob(j.copy(cur = request + "\n(पिछली कोशिश रुकी: " + retryWhy + ")", attempt = attempt + 1, stage = "writing", branch = "", checks = 0))
+                    continue
+                }
                 if (!r.startsWith("🛠")) { saveJob(null); say(r); return }
                 val p0 = pending ?: run { saveJob(null); return }
                 saveJob((job ?: j).copy(stage = "ci", branch = p0.branch, keep = keepFiles, last = lastChange, checks = 0))

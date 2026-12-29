@@ -268,7 +268,10 @@ object Samjho {
         if (g.heard.isNotBlank()) sb.append("🎤 आपकी बोली मैंने ऐसे पढ़ी: ").append(g.heard.take(200)).append("\n")
         sb.append("🧭 मैंने यह समझा: ").append(appName(g.app))
         if (g.file.isNotBlank()) sb.append(" • ").append(place(g.file))
-        sb.append("\nअभी: ").append(g.seen.ifBlank { "—" }.take(160)).append("\nचाहिए: ").append(g.want.ifBlank { "—" }.take(160))
+        val dev = Regex("\\p{IsDevanagari}")
+        if ((g.seen.isNotBlank() && !dev.containsMatchIn(g.seen)) || (g.want.isNotBlank() && !dev.containsMatchIn(g.want)))   // 2.73.7: Gemini lite wrote these in English on 29 Dec
+            sb.append("\nकाम: ").append(g.request.lines().first().take(240))
+        else sb.append("\nअभी: ").append(g.seen.ifBlank { "—" }.take(160)).append("\nचाहिए: ").append(g.want.ifBlank { "—" }.take(160))
         if (g.more.isNotBlank()) sb.append("\nदूसरी बात (").append(g.more.take(80)).append(") इसके बाद अलग से करेंगे।")
         sb.append("\nशुरू करूँ? ग़लत समझा हो तो 'नहीं, …' लिखकर सही बात बताइए, मैं याद रखूँगा।")
         return sb.toString()
