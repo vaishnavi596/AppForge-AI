@@ -27,7 +27,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.3' }
       - name: base check is green before any change
-        if: false
         run: python tools/realjob/ci.py vk | grep SHARD
       - name: real job
         env:

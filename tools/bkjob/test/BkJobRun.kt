@@ -20,7 +20,14 @@ class BkJobRun {
     private fun writeResult(gh: String, id: String, o: JSONObject) {
         val url = "https://api.github.com/repos/$mem/contents/" + GhJob.resultPath(id)
         val (c, _) = SelfEdit.call("GET", url, gh)
+<<<<<<< HEAD
         if (c == 200) { println("BK  नतीजा पहले से लिखा है, छोड़ा"); return }
+=======
+        if (c == 200) {   // e.g. 'रोक दो' came first: keep that, and leave BOT KING as it was
+            o.optString("branch").takeIf { it.startsWith("self/") }?.let { SelfEdit.call("DELETE", "https://api.github.com/repos/vaishnavi596/volume-king/git/refs/heads/$it", gh) }
+            println("BK  नतीजा पहले से लिखा है (शायद रोका गया), नया नहीं लिखा; बनी शाखा हटाई"); return
+        }
+>>>>>>> feature/2.74.0
         val (pc, _) = SelfEdit.call("PUT", url, gh, JSONObject().put("message", "job result $id").put("content", b64(o.toString())).toString())
         println("BK  नतीजा लिखा: " + o.optString("state") + " (HTTP $pc)")
         File(System.getenv("RESULT_COPY") ?: "/tmp/bkjob-result.json").writeText(o.toString(1))

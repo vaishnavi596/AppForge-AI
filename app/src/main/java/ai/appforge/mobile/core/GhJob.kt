@@ -121,8 +121,19 @@ object GhJob {
     fun cancel(gh: String, p: android.content.SharedPreferences?): String {
         val j = current(p) ?: return "GitHub पर कोई काम नहीं चल रहा।"
         val (rc, rt) = call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=15", gh)
+<<<<<<< HEAD
         val run = if (rc == 200) runOf(rt, j.id) else null
         if (run == null) { save(p, null); return "⏹ काम (नंबर " + j.id.takeLast(6) + ") GitHub पर शुरू होने से पहले ही रोक दिया। कुछ नहीं बदला।" }
+=======
+        if (rc != 200) return Plain.more("⚠ GitHub से काम का हाल नहीं मिला, रोक नहीं पाया। थोड़ी देर बाद फिर 'रोक दो' कहें।", "HTTP $rc")
+        val run = runOf(rt, j.id)
+        if (run == null) {   // not started yet (or not listed yet): a "cancelled" result makes a late start do nothing
+            val url = "https://api.github.com/repos/$MEM/contents/" + resultPath(j.id)
+            val (pc, _) = call("PUT", url, gh, JSONObject().put("message", "job cancelled " + j.id).put("content", b64(JSONObject().put("id", j.id).put("state", "cancelled").toString())).toString())
+            if (pc !in 200..201 && pc != 422) return Plain.more("⚠ GitHub पर काम रोक नहीं पाया। थोड़ी देर बाद फिर 'रोक दो' कहें।", "HTTP $pc")
+            save(p, null); return "⏹ काम (नंबर " + j.id.takeLast(6) + ") GitHub पर शुरू होने से पहले ही रोक दिया। कुछ नहीं बदला।"
+        }
+>>>>>>> feature/2.74.0
         if (run.optString("status") == "completed") return look(gh, p) ?: "काम पहले ही पूरा हो चुका है।"
         val (cc, _) = call("POST", "https://api.github.com/repos/$REPO/actions/runs/" + run.optLong("id") + "/cancel", gh)
         if (cc !in 200..202) return Plain.more("⚠ GitHub पर काम रोक नहीं पाया। थोड़ी देर बाद फिर 'रोक दो' कहें।", "HTTP $cc")
