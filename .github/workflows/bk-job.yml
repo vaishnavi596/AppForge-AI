@@ -1,0 +1,53 @@
+name: "BOT KING काम (4G AI से)"
+run-name: "BOT KING काम ${{ inputs.job }}"
+
+# 2.74.0: started only from the owner's 4G AI app (workflow_dispatch, which needs write access to this repository).
+# Input is a job NUMBER only; the owner's words sit in the private repo 4g-ai-memory (jobs/<number>.json) and are never printed.
+# The job runs the app's own SelfEdit code (tools/bkjob): same locks, own self/ branch in volume-king, BOT KING's own check,
+# 3 tries. It never opens a pull request and never merges; the result goes to jobs/<number>.result.json for the phone.
+# Needs repository secrets: BK_JOB_TOKEN (fine-grained: volume-king Contents read+write and Actions read;
+# 4g-ai-memory Contents read+write), NVIDIA_API_KEY, GEMINI_API_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "काम का नंबर (ऐप अपने आप देता है)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bk-job
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: job number
+        env:
+          JOB: ${{ inputs.job }}
+        run: echo "$JOB" | grep -Eq '^[0-9]{8}-[0-9]{6}$'
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - name: the job (SelfEdit on GitHub)
+        env:
+          JOB_ID: ${{ inputs.job }}
+          BK_JOB_TOKEN: ${{ secrets.BK_JOB_TOKEN }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BRANCH_FILE: /tmp/bkjob-branch
+        run: gradle -p tools/bkjob test --tests '*BkJobRun*' --console=plain 2>&1 | grep -E "BK  |FAILED|BUILD" || true
+      - name: stopped by the owner - remove the branch it made, write "cancelled"
+        if: cancelled()
+        env:
+          JOB_ID: ${{ inputs.job }}
+          BK_JOB_TOKEN: ${{ secrets.BK_JOB_TOKEN }}
+        run: python3 tools/bkjob/cancelled.py

@@ -86,6 +86,24 @@ internal fun AppCore.send() {
         else add(Msg("model", Samjho.memText(), "info"))
         return
     }
+    run {   // 2.74.0: BOT KING jobs on GitHub (phone may be off): on/off, and "रोक दो" for the running one
+        val t2 = text.trim('।', '.', ' ', '?', '!')
+        when {
+            Regex("^(?:GitHub|गिटहब|गिटहब) पर काम (?:चालू|शुरू)(?: करो)?$", RegexOption.IGNORE_CASE).matches(t2) -> {
+                GhJob.setOn(prefs, true)
+                add(Msg("model", "✓ अब BOT KING के काम GitHub पर चलेंगे: 'हाँ' दबाने के बाद आप फ़ोन बंद कर सकते हैं, नतीजा ऐप खोलने पर मिलेगा।\nफिर से फ़ोन पर चलाना हो तो लिखें: GitHub पर काम बंद", "info")); return
+            }
+            Regex("^(?:GitHub|गिटहब) पर काम बंद(?: करो)?$", RegexOption.IGNORE_CASE).matches(t2) -> {
+                GhJob.setOn(prefs, false)
+                add(Msg("model", "✓ अब BOT KING के काम पहले की तरह फ़ोन पर चलेंगे।", "info")); return
+            }
+            GhJob.current(prefs) != null && Regex("^(?:रोक दो|रोको|रोकें|stop)$", RegexOption.IGNORE_CASE).matches(t2) -> {
+                val g2 = secrets.get("github") ?: ""
+                Thread { val r = try { GhJob.cancel(g2, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
+                return
+            }
+        }
+    }
     val pi = pendingIntent
     if (pi != null) {
         pendingIntent = null
@@ -829,6 +847,33 @@ internal fun AppCore.startIntentWork(g: Samjho.Got) {
     SelfEdit.groqKey = secrets.get("groq") ?: ""
     SelfEdit.orKey = secrets.get("openrouter") ?: ""
     val tgt = when (g.app) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
+    if (tgt === SelfEdit.BK && GhJob.on(prefs)) { ghJobStart(ghTok, g.request, g.file); return }   // 2.74.0: the whole job on GitHub
     SelfEdit.hintFile = g.file
     runSelfJob(g.request) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", g.request, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(160)) } }
+}
+
+
+/** 2.74.0: hand a BOT KING job to GitHub, then look every 30 s while the app is open (the job does not need the phone). */
+internal fun AppCore.ghJobStart(gh: String, request: String, file: String) {
+    Thread {
+        val r = try { GhJob.handOver(gh, request, file, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
+        runOnUiThread { add(Msg("model", r, "info")) }
+        if (r.startsWith("☁")) ghJobWatch(gh)
+    }.start()
+}
+
+@Volatile private var ghWatching = false
+internal fun AppCore.ghJobWatch(gh: String) {
+    if (ghWatching) return
+    ghWatching = true
+    Thread {
+        try {
+            for (i in 1..120) {   // up to an hour while the app stays open; after that the next opening looks again
+                if (GhJob.current(prefs) == null) break
+                Thread.sleep(30_000L)
+                val m = try { GhJob.look(gh, prefs) } catch (e: Exception) { null }
+                if (m != null) { runOnUiThread { add(Msg("model", m, "info")) }; if (GhJob.current(prefs) == null) break }
+            }
+        } finally { ghWatching = false }
+    }.start()
 }
