@@ -354,6 +354,15 @@ internal fun AppCore.renderChat() {
         val gh0 = secrets.get("github") ?: ""
         runSelfJob("GitHub काम देखना") { say -> FixAgent.resume(gh0, say)?.let { fixOutcome(gh0, it, say) } }
     }
+    else if (!busy && !selfResumed && GhJob.current(prefs) != null && (secrets.get("github") ?: "").isNotBlank()) {   // 2.74.0: a job handed to GitHub: its result, or where it stands
+        selfResumed = true
+        val gh0 = secrets.get("github") ?: ""
+        Thread {
+            val m = try { GhJob.look(gh0, prefs) } catch (e: Exception) { null }
+            runOnUiThread { add(Msg("model", m ?: ("⏳ GitHub पर आपका काम (नंबर " + (GhJob.current(prefs)?.id?.takeLast(6) ?: "") + ") अभी चल रहा है। पूरा होते ही नतीजा यहीं आएगा।"), "info")) }
+            if (GhJob.current(prefs) != null) ghJobWatch(gh0)
+        }.start()
+    }
     else if (!busy && !selfResumed && SelfEdit.let { it.restore(prefs); it.pending != null || it.hasJob() }) {   // 2.15 / 2.72.6: app reopened with an unfinished job: carry on from its stage
         selfResumed = true
         SelfEdit.groqKey = secrets.get("groq") ?: ""; SelfEdit.orKey = secrets.get("openrouter") ?: ""

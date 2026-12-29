@@ -1,0 +1,82 @@
+package ai.appforge.mobile.core
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Test
+import java.io.File
+
+/**
+ * 2.74.0: the GitHub side of a BOT KING job (workflow .github/workflows/bk-job.yml). Started only by the owner's app with a job
+ * number; the owner's words are read from the PRIVATE memory repo and never printed. Runs the same SelfEdit code as the phone:
+ * the locks, the proof checks, its own self/ branch, BOT KING's own check, 3 tries. It never opens a PR and never merges:
+ * the result file tells the phone, and 'लगाओ' there makes the draft as before.
+ */
+class BkJobRun {
+    private val mem = MemorySync.REPO
+    private fun b64(s: String) = Base64.encodeToString(s.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+
+    /** Writes the result file once (a file already there is kept: a second start of the same number changes nothing). */
+    private fun writeResult(gh: String, id: String, o: JSONObject) {
+        val url = "https://api.github.com/repos/$mem/contents/" + GhJob.resultPath(id)
+        val (c, _) = SelfEdit.call("GET", url, gh)
+        if (c == 200) {   // e.g. 'रोक दो' came first: keep that, and leave BOT KING as it was
+            o.optString("branch").takeIf { it.startsWith("self/") }?.let { SelfEdit.call("DELETE", "https://api.github.com/repos/vaishnavi596/volume-king/git/refs/heads/$it", gh) }
+            println("BK  नतीजा पहले से लिखा है (शायद रोका गया), नया नहीं लिखा; बनी शाखा हटाई"); return
+        }
+        val (pc, _) = SelfEdit.call("PUT", url, gh, JSONObject().put("message", "job result $id").put("content", b64(o.toString())).toString())
+        println("BK  नतीजा लिखा: " + o.optString("state") + " (HTTP $pc)")
+        File(System.getenv("RESULT_COPY") ?: "/tmp/bkjob-result.json").writeText(o.toString(1))
+    }
+
+    @Test fun run() {
+        val id = System.getenv("JOB_ID") ?: return
+        go(id, System.getenv("BK_JOB_TOKEN") ?: "", System.getenv("NVIDIA_API_KEY") ?: "", System.getenv("GEMINI_API_KEY") ?: "")
+    }
+
+    fun go(id: String, gh: String, nv: String, gem: String) {
+        val t0 = System.currentTimeMillis()
+        SelfEdit.writeGuard = { m, u, b -> SelfEdit.bkJobMayWrite(m, u, b) }
+        if (!Regex("^\\d{8}-\\d{6}$").matches(id)) { println("BK  ग़लत नंबर, रुका"); return }
+        if (gh.isBlank()) { println("BK  BK_JOB_TOKEN नहीं है: मालिक को GitHub में यह चाबी डालनी है। कुछ नहीं बदला।"); return }
+        val (rc, _) = SelfEdit.call("GET", "https://api.github.com/repos/$mem/contents/" + GhJob.resultPath(id), gh)
+        if (rc == 200) { println("BK  इस नंबर का नतीजा पहले से है, कुछ नहीं किया"); return }
+        val (jc, jt) = SelfEdit.call("GET", "https://api.github.com/repos/$mem/contents/" + GhJob.jobPath(id), gh)
+        val out = JSONObject().put("id", id)
+        if (jc != 200) { println("BK  काम की फ़ाइल नहीं मिली (HTTP $jc)"); writeResult(gh, id, out.put("state", "failed").put("say", "❌ GitHub को काम की बात नहीं मिली। कुछ नहीं बदला।")); return }
+        val job = JSONObject(String(Base64.decode(JSONObject(jt).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8))
+        val req = job.optString("request"); val file = job.optString("file")
+        fun log(m: String) { val s = (System.currentTimeMillis() - t0) / 1000; println("BK  [${s}s] " + m.replace(req, "‹बात›").replace(Plain.MORE, " ⟦और⟧ ").replace("\n", " ⏎ ").take(300)) }
+        log("काम $id मिला (बात निजी रेपो से, लॉग में नहीं)")
+        // the locks again on GitHub's side, whatever the phone sent
+        if (job.optString("target") != "BK" || SelfEdit.ruleAsk(req) || (file.isNotBlank() && !BkGuide.allowed(file, BkGuide.ALLOW))) {
+            log("🔒 रोका"); writeResult(gh, id, out.put("state", "locked").put("secs", 0)); return
+        }
+        SelfEdit.writeGuard = { m, u, b -> SelfEdit.bkJobMayWrite(m, u, b).also { ok -> if (!ok) println("BK  ⛔ रोका गया लिखना: $m " + u.substringAfter("api.github.com/repos/").substringBefore("?").take(120)) } }
+        AiClient.gemKey = gem
+        SelfEdit.groqKey = ""; SelfEdit.orKey = ""
+        SelfEdit.hintFile = file
+        val branchFile = File(System.getenv("BRANCH_FILE") ?: "/tmp/bkjob-branch")
+        val watch = Thread { try { while (true) { SelfEdit.pending?.branch?.let { branchFile.writeText(it) }; Thread.sleep(2000) } } catch (_: InterruptedException) {} }.apply { isDaemon = true; start() }
+        val says = ArrayList<String>()
+        SelfEdit.auto(gh, nv, req, SelfEdit.BK) { m -> says.add(m); log(m) }
+        watch.interrupt()
+        val p = SelfEdit.pending
+        val last = says.lastOrNull().orEmpty()
+        val bad = p?.files?.filter { !BkGuide.allowed(it, BkGuide.ALLOW) }.orEmpty()
+        val state = when {
+            p != null && bad.isNotEmpty() -> "refused"
+            p != null && last.startsWith("✅") -> "ready"
+            says.any { SelfEdit.keyTrouble(Plain.split(it).detail) != null || it.contains("चाबी नहीं चली") } -> "limit"
+            else -> "failed"
+        }
+        if (p != null && state != "ready") {   // only a green change stays; anything else leaves BOT KING as it was
+            SelfEdit.call("DELETE", "https://api.github.com/repos/${p.target.repo}/git/refs/heads/" + p.branch, gh)
+            log("शाखा हटाई")
+        }
+        out.put("state", state).put("say", last).put("summary", p?.summary ?: "").put("branch", if (state == "ready") p?.branch ?: "" else "")
+            .put("files", JSONArray(p?.files ?: emptyList<String>())).put("writer", Regex("लिखा: ([^•\\n]+)").find(says.joinToString("\n"))?.groupValues?.get(1)?.trim() ?: "")
+            .put("secs", (System.currentTimeMillis() - t0) / 1000)
+        writeResult(gh, id, out)
+    }
+}

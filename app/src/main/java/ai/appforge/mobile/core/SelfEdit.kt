@@ -266,7 +266,28 @@ object SelfEdit {
         return try { val o = JSONObject(raw); hintFile = o.optString("f"); o.getString("r") to targetOf(o.optInt("t")) } catch (e: Exception) { null }
     }
 
+    /** 2.74.0: set only by the GitHub job runner (tools/bkjob). Every write (not GET) must pass it, or it is refused before it leaves. */
+    @Volatile var writeGuard: ((String, String, String?) -> Boolean)? = null
+
+    /** 2.74.0: the GitHub job may write only: a self/ branch in BOT KING (make, fill, delete) and jobs/ + the try log in the private memory repo. */
+    fun bkJobMayWrite(method: String, url: String, body: String?): Boolean {
+        if (method == "GET") return true
+        val bk = "https://api.github.com/repos/vaishnavi596/volume-king/"
+        val mem = "https://api.github.com/repos/" + MemorySync.REPO + "/contents/"
+        val b = try { if (body.isNullOrBlank()) org.json.JSONObject() else org.json.JSONObject(body) } catch (e: Exception) { return false }
+        val selfName = Regex("^self/\\d{8}-\\d{6}$")
+        return when {
+            url.startsWith(mem) -> method == "PUT" && url.removePrefix(mem).let { Regex("^jobs/\\d{8}-\\d{6}\\.result\\.json$").matches(it) || it == "memory/selfedit-log.md" }
+            !url.startsWith(bk) -> false
+            method == "POST" && url == bk + "git/refs" -> selfName.matches(b.optString("ref").removePrefix("refs/heads/"))
+            method == "PUT" && url.startsWith(bk + "contents/") -> selfName.matches(b.optString("branch")) && !url.removePrefix(bk + "contents/").startsWith(".github")
+            method == "DELETE" && url.startsWith(bk + "git/refs/heads/") -> selfName.matches(url.removePrefix(bk + "git/refs/heads/"))
+            else -> false   // no PATCH of any branch, no pull request, no merge
+        }
+    }
+
     internal fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
+        writeGuard?.let { g -> if (!g(method, url, body)) return 403 to "{\"message\":\"refused by the job's write guard\"}" }
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
             c.requestMethod = method
