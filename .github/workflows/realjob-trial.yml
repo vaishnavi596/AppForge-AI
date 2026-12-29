@@ -1,7 +1,7 @@
 name: "4G AI असली काम की परख (कुछ नहीं लिखता)"
 on:
   push:
-    branches: [trial/realjob2]
+    branches: [trial/bkjob]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        jobs: [restart]
+        jobs: [vix1, lock1]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -33,13 +33,14 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          JOBS: ${{ matrix.jobs }}
+          JOBS: none
+          JOB_ID: ${{ matrix.jobs }}
           VK_DIR: ${{ github.workspace }}/vk
           APP_DIR: ${{ github.workspace }}
           TOOLS: ${{ github.workspace }}/tools/realjob
           WORK: /tmp/rj
           OUT: ${{ github.workspace }}/realjob.json
-        run: gradle -p tools/realjob test --console=plain 2>&1 | grep -E "RJ |FAILED|BUILD|Exception" || true
+        run: gradle -p tools/realjob test --console=plain 2>&1 | grep -E "BK  |FAILED|BUILD|Exception" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
