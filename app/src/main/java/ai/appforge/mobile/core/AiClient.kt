@@ -150,11 +150,19 @@ object AiClient {
 
     /** 2.73.0: one short Gemini call with its own system line (the intent step), 40 s at most. */
     fun geminiSys(apiKey: String, prompt: String, system: String, model: String = DEFAULT_MODEL, think: Int = 512, readMs: Int = 60000): AiAnswer {
+        val a = geminiSys0(apiKey, prompt, system, model, think, readMs)
+        // 2.73.3: on 29 Dec "gemini-flash-lite-latest" refused the thinking setting ("Request contains an invalid argument"), so the whole
+        // understanding step failed whenever NVIDIA was down: the same question goes once more without that setting
+        return if (think >= 0 && a.error != null && a.error!!.contains("invalid", true)) geminiSys0(apiKey, prompt, system, model, -1, readMs) else a
+    }
+
+    private fun geminiSys0(apiKey: String, prompt: String, system: String, model: String, think: Int, readMs: Int): AiAnswer {
+        val gen = JSONObject().put("temperature", 0.2).put("responseMimeType", "application/json")
+        if (think >= 0) gen.put("thinkingConfig", JSONObject().put("thinkingBudget", think))
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("generationConfig", JSONObject().put("temperature", 0.2).put("responseMimeType", "application/json")
-                .put("thinkingConfig", JSONObject().put("thinkingBudget", think)))   // a short answer: little thinking, JSON only
+            .put("generationConfig", gen)   // a short answer: little thinking, JSON only
         val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = readMs; conn.doOutput = true

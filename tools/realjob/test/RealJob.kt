@@ -221,6 +221,28 @@ class RealJob {
                 }
             }
         }
+        if ("restart" in which) {
+            // the phone goes off while GitHub checks the change; the app is opened again and must carry on from there
+            SelfEdit.pending = null
+            val vix = "BOT KING V3 की रिपोर्ट में India VIX के आगे \"बदलाव None%\" लिखा आता है। इसे ठीक करो: बदलाव न मिले तो None की जगह - दिखे। VIX का भाव और असली बदलाव वैसे ही रहें।"
+            val g = understand("restart", vix)
+            if (g != null) {
+                val s = System.currentTimeMillis()
+                SelfEdit.hintFile = g.file
+                val th = Thread { try { SelfEdit.auto("fake", nvKey, g.request, SelfEdit.BK) { m -> note("📱 $m") } } catch (_: Throwable) {} }.apply { isDaemon = true; start() }
+                var waited = 0
+                while (SelfEdit.pending == null && th.isAlive && waited < 900) { Thread.sleep(500); waited++ }
+                freezeOnCi = SelfEdit.pending?.branch
+                while (!frozen && th.isAlive && waited < 2400) { Thread.sleep(500); waited++ }
+                if (frozen) {
+                    note("🔁 (परख) ऐप दोबारा खुला; फ़ोन की याद में: " + prefs.getString(SelfJob.KEY, "-")!!.take(200) + " • बाक़ी बदलाव: " + (prefs.getString("selfedit_pending", "-") ?: "-").take(120))
+                    resetPhone(); SelfEdit.restore(prefs)
+                    SelfEdit.resume("fake", nvKey) { m -> note("📱 $m") }
+                    val ch = change(); note("⏱ [restart] ${(System.currentTimeMillis() - s) / 1000}s • शाखाएँ: " + branches.keys)
+                    res.put("restart_judge", if (ch.isEmpty()) "NO CHANGE" else judge(ch, "test_4gai_vix_none.py")); note("⚖ [restart] जज: " + res.optString("restart_judge"))
+                } else note("⚠ [restart] परख: फ़ोन बंद करने का पल नहीं आया")
+            }
+        }
         if ("daily" in which || "all" in which) {
             understand("q", "BOT KING में आज कितने ट्रेड हुए और कितना फ़ायदा हुआ?")
             understand("q2", "बोट किंग में आज का घाटा क्यों हुआ बता दो")
