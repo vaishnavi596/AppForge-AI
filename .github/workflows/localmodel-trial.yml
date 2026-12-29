@@ -40,8 +40,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/llm && cd /tmp/llm
-          gh release download -R ggml-org/llama.cpp --pattern '*bin-ubuntu-x64.zip' --clobber
-          unzip -q -o *.zip && ls
+          git clone -q --depth 1 https://github.com/ggml-org/llama.cpp src && (cd src && git log --oneline -1)
+          cmake -S src -B build -DGGML_NATIVE=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build build -j4 --target llama-server > /dev/null && ls build/bin
           S=$(date +%s); curl -sSL -o model.gguf "${{ matrix.url }}"; E=$(date +%s)
           echo "MODEL ${{ matrix.name }} size=$(du -h model.gguf | cut -f1) download=$((E-S))s"
           df -h / | tail -1 | sed 's/^/DISK after download: /'
