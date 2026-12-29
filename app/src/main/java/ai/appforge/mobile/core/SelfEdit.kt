@@ -113,6 +113,7 @@ object SelfEdit {
     } catch (e: Exception) { emptyMap() }
 
     private fun branchFiles(gh: String, t: Target, sha: String): Map<String, String> {
+        filesHook?.let { return it(t) }
         zipCache?.let { if (it.first == t.repo + "@" + sha) return it.second }
         val out = HashMap<String, String>()
         val c = URL("https://api.github.com/repos/${t.repo}/zipball/$sha").openConnection() as HttpURLConnection
@@ -266,7 +267,11 @@ object SelfEdit {
         return try { val o = JSONObject(raw); hintFile = o.optString("f"); o.getString("r") to targetOf(o.optInt("t")) } catch (e: Exception) { null }
     }
 
+    /** TRIAL ONLY (never merged): a fake GitHub for the bench. */
+    @Volatile var callHook: ((String, String, String?, String) -> Pair<Int, String>)? = null
+    @Volatile var filesHook: ((Target) -> Map<String, String>)? = null
     internal fun call(method: String, url: String, token: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
+        callHook?.let { return it(method, url, body, accept) }
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
             c.requestMethod = method
