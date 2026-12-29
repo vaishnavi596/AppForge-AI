@@ -36,6 +36,7 @@ class BkJobRun {
 
     fun go(id: String, gh: String, nv: String, gem: String) {
         val t0 = System.currentTimeMillis()
+        SelfEdit.writeGuard = { m, u, b -> SelfEdit.bkJobMayWrite(m, u, b) }
         if (!Regex("^\\d{8}-\\d{6}$").matches(id)) { println("BK  ग़लत नंबर, रुका"); return }
         if (gh.isBlank()) { println("BK  BK_JOB_TOKEN नहीं है: मालिक को GitHub में यह चाबी डालनी है। कुछ नहीं बदला।"); return }
         val (rc, _) = SelfEdit.call("GET", "https://api.github.com/repos/$mem/contents/" + GhJob.resultPath(id), gh)
@@ -51,6 +52,7 @@ class BkJobRun {
         if (job.optString("target") != "BK" || SelfEdit.ruleAsk(req) || (file.isNotBlank() && !BkGuide.allowed(file, BkGuide.ALLOW))) {
             log("🔒 रोका"); writeResult(gh, id, out.put("state", "locked").put("secs", 0)); return
         }
+        SelfEdit.writeGuard = { m, u, b -> SelfEdit.bkJobMayWrite(m, u, b).also { ok -> if (!ok) println("BK  ⛔ रोका गया लिखना: $m " + u.substringAfter("api.github.com/repos/").substringBefore("?").take(120)) } }
         AiClient.gemKey = gem
         SelfEdit.groqKey = ""; SelfEdit.orKey = ""
         SelfEdit.hintFile = file

@@ -48,4 +48,34 @@ class GhJobTest {
         assertTrue(GhJob.outcome("""{"id":"20261229-111111","state":"failed","say":""}""").first.contains("कुछ नहीं बदला"))
         assertTrue(GhJob.outcome("garbage").first.startsWith("⚠"))
     }
+
+    @Test fun jobMayWriteOnlyItsOwnBranchAndResult() {
+        val bk = "https://api.github.com/repos/vaishnavi596/volume-king/"
+        val mem = "https://api.github.com/repos/vaishnavi596/4g-ai-memory/contents/"
+        fun w(m: String, u: String, b: String? = null) = SelfEdit.bkJobMayWrite(m, u, b)
+        assertTrue(w("GET", bk + "git/ref/heads/pilot/v1-pure-original-clone-phone-20261120"))
+        assertTrue(w("POST", bk + "git/refs", """{"ref":"refs/heads/self/20261229-174100","sha":"a"}"""))
+        assertTrue(w("PUT", bk + "contents/backend/server_report.py", """{"branch":"self/20261229-174100","content":"x"}"""))
+        assertTrue(w("DELETE", bk + "git/refs/heads/self/20261229-174100"))
+        assertTrue(w("PUT", mem + "jobs/20261229-174059.result.json", """{"content":"x"}"""))
+        assertTrue(w("PUT", mem + "memory/selfedit-log.md", """{"content":"x"}"""))
+        // the release branch, other branches, workflows, pull requests, merges, other repos: all refused
+        assertFalse(w("PUT", bk + "contents/backend/server_report.py", """{"branch":"pilot/v1-pure-original-clone-phone-20261120","content":"x"}"""))
+        assertFalse(w("PUT", bk + "contents/backend/server_report.py", """{"content":"x"}"""))
+        assertFalse(w("POST", bk + "git/refs", """{"ref":"refs/heads/pilot/v1-pure-original-clone-phone-20261120","sha":"a"}"""))
+        assertFalse(w("PATCH", bk + "git/refs/heads/pilot/v1-pure-original-clone-phone-20261120", """{"sha":"a","force":true}"""))
+        assertFalse(w("PATCH", bk + "git/refs/heads/self/20261229-174100", """{"sha":"a"}"""))
+        assertFalse(w("DELETE", bk + "git/refs/heads/pilot/v1-pure-original-clone-phone-20261120"))
+        assertFalse(w("DELETE", bk + "git/refs/heads/self/../pilot"))
+        assertFalse(w("PUT", bk + "contents/.github/workflows/x.yml", """{"branch":"self/20261229-174100","content":"x"}"""))
+        assertFalse(w("POST", bk + "pulls", """{"head":"self/20261229-174100","base":"pilot/v1-pure-original-clone-phone-20261120"}"""))
+        assertFalse(w("POST", bk + "merges", """{"head":"self/20261229-174100","base":"pilot/v1-pure-original-clone-phone-20261120"}"""))
+        assertFalse(w("PUT", "https://api.github.com/repos/vaishnavi596/AppForge-AI/contents/x", """{"branch":"self/20261229-174100"}"""))
+        assertFalse(w("PUT", mem + "jobs/20261229-174059.json", """{"content":"x"}"""))
+        assertFalse(w("PUT", bk + "contents/backend/x.py", "not json"))
+        // and the guard really stops the call before it leaves
+        SelfEdit.writeGuard = { m, u, b -> SelfEdit.bkJobMayWrite(m, u, b) }
+        try { assertEquals(403, SelfEdit.call("PATCH", bk + "git/refs/heads/pilot/v1-pure-original-clone-phone-20261120", "t", "{}").first) }
+        finally { SelfEdit.writeGuard = null }
+    }
 }
