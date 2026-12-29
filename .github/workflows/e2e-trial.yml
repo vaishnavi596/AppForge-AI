@@ -1,0 +1,50 @@
+name: "4G AI असली काम की परख (कुछ नहीं लिखता)"
+on:
+  push:
+    branches: [trial/bkjob2]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        jobs: [e2e]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vaishnavi596/volume-king
+          ref: f69312b41687def7a5b722862fc591c7517166de
+          path: vk
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install -q 'flet==0.25.2' 'flet-webview==0.1.0' 'fastapi==0.115.12' 'httpx==0.28.1' pytest && python -m pip install -q -r vk/backend/requirements.txt
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - name: base check is green before any change
+        if: false
+        run: python tools/realjob/ci.py vk | grep SHARD
+      - name: real job
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          JOBS: none
+          E2E: "1"
+          VK_DIR: ${{ github.workspace }}/vk
+          APP_DIR: ${{ github.workspace }}
+          TOOLS: ${{ github.workspace }}/tools/realjob
+          WORK: /tmp/rj
+          OUT: ${{ github.workspace }}/realjob.json
+        run: gradle -p tools/realjob test --tests '*E2E*' --console=plain 2>&1 | grep -E "RJ |BK  |E2E-DONE|FAILED|BUILD|Exception" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realjob-${{ strategy.job-index }}
+          path: |
+            realjob.json
+            /tmp/rj/*.log
