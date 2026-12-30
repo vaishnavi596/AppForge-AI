@@ -83,7 +83,7 @@ internal fun AppCore.renderHome() {   // 2.75.0: look B: raised coloured cards, 
     val ci = homeCard(Look.INDIGO_H, "⚙ CI", "देख रहा…") { renderCi() }
     content.addView(row2(keys, ci))
     val bk = homeCard(Look.VIOLET_H, "👑 BOT KING", (if (secrets.has("botking")) "जुड़ा" else "नहीं जुड़ा") + " • निगरानी, रिपोर्ट जाँच, जर्नल") { renderBotKing() }
-    val mem = homeCard(Look.TEAL_H, "📒 याद", notebook.all().size.toString() + " जवाब • बैकअप") { renderNotebook() }
+    val mem = homeCard(Look.TEAL_H, "📒 याद", notebook.all().size.toString() + "/" + Notebook.KEEP + " चालू • कुल " + notebook.total()) { renderNotebook() }
     content.addView(row2(bk, mem))
     val ciText = (ci.getChildAt(1) as? TextView)
     Thread {

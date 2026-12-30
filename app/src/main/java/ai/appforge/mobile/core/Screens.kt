@@ -164,8 +164,28 @@ internal fun AppCore.renderNotebook() {
             runOnUiThread { bk.text = r + "\n" + ch + " • " + st + " • समय " + at + "\n(चाबियाँ और BOT KING लॉगिन कभी बैकअप में नहीं जाते: नया ऐप लगाने के बाद दोबारा डालें)" }
         }.start()
     })
-    val items = notebook.all().reversed()
+    // 2.76.0: how much is kept, the filter, and what was taken out (one press brings it back)
+    val taken = notebook.taken()
+    content.addView(label("चालू याद " + notebook.all().size + "/" + Notebook.KEEP + " • संग्रह में " + notebook.archive().size + " • कुल " + notebook.total() + " (कुछ भी मिटता नहीं; पुरानी बातें संग्रह में रहती हैं और खोज में काम आती हैं)", 12f, MUTED))
+    prefs.getString("memfilter_last", "")?.takeIf { it.isNotBlank() }?.let { content.addView(label(it + " • " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("memfilter_at", 0L))), 12f, MUTED)) }
+    val verdicts = MemFilter.judge(notebook.all())
+    content.addView(label("छँटाई की परख: " + MemFilter.counts(verdicts).joinToString(" • ") { it.first.hi + " " + it.second }, 12f, MUTED))
+    content.addView(row(action("🧹 अभी छाँटो (पहले बैकअप)") {
+        bk.text = "पहले पूरा बैकअप, फिर छँटाई…"
+        Thread { val r = try { MemorySync.filterIfDue(secrets.get("github") ?: "", notebook, prefs, force = true) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
+            runOnUiThread { toast(r.take(120)); renderNotebook() } }.start()
+    }, action("🗂 हटाई हुई याद (" + taken.size + ")") { renderTakenMemory() }))
+    val doubt = verdicts.filter { it.kind == MemFilter.Kind.DOUBT }
+    if (doubt.isNotEmpty()) {
+        val dc = card()
+        dc.addView(label("❔ ये " + doubt.size + " बातें शायद अब पुरानी हैं; आप तय करें (हटाने पर भी 'हटाई हुई याद' में रहेंगी)", 13f, GOLD, true))
+        doubt.take(10).forEach { v -> dc.addView(label("• " + MemFilter.body(v.e).take(160), 12f)); dc.addView(row(action("रखो") { notebook.mark(v.e.q, 1); renderNotebook() }, action("हटाओ") { notebook.moveOut(mapOf(v.e.q to "शक वाली: आपने हटाई")); renderNotebook() })) }
+        content.addView(dc)
+    }
+    val all = notebook.all().reversed()
+    val items = all.take(60)
     if (items.isEmpty()) content.addView(label("अभी कुछ सेव नहीं है।", 13f, MUTED))
+    if (all.size > items.size) content.addView(label("नई 60 दिख रही हैं; बाक़ी " + (all.size - items.size) + " भी याद में हैं और खोज में काम आती हैं।", 11f, MUTED))
     items.forEach { e ->
         val c = card()
         c.addView(label((if (e.s > 0) "✅ " else if (e.s < 0) "🚫 " else "") + "❓ " + e.q, 13f, if (e.s < 0) MUTED else GOLD, true))
@@ -178,6 +198,23 @@ internal fun AppCore.renderNotebook() {
         })
         content.addView(c)
     }
+}
+
+/** 2.76.0: "हटाई हुई याद": what the owner, the filter or the bad-line rule took out, with the reason; one press brings each back. */
+internal fun AppCore.renderTakenMemory() {
+    base("हटाई हुई याद", "यहाँ से कुछ नहीं मिटता; 'वापस लाओ' दबाते ही बात फिर याद में आ जाती है", "notebook")
+    content.addView(row(action("← याद") { renderNotebook() }, action("← होम") { renderHome() }))
+    val list = notebook.taken()
+    if (list.isEmpty()) content.addView(label("अभी कुछ नहीं हटाया गया।", 13f, MUTED))
+    list.take(80).forEach { x ->
+        val c = card()
+        val why = when { x.w == "removed" -> "आपने हटाई"; x.w == "bad" -> "AI की 'मैं नहीं कर सकता' वाली बात"; x.w.startsWith("filtered:") -> x.w.removePrefix("filtered:"); else -> x.w }
+        c.addView(label("वजह: " + why + " • " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(x.at)), 11f, MUTED))
+        c.addView(label(MemFilter.body(x.e).take(400), 13f))
+        c.addView(action("↩ वापस लाओ") { notebook.bringBack(x); toast("याद में वापस आ गई"); renderTakenMemory() })
+        content.addView(c)
+    }
+    if (list.size > 80) content.addView(label("और " + (list.size - 80) + " पुरानी हैं (बैकअप में भी)।", 11f, MUTED))
 }
 
 internal fun AppCore.addNoteDialog() {
