@@ -169,6 +169,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
             try { notebook.purgeBad() } catch (e: Exception) { }
             try { review.daily(secrets.get("nvidia") ?: "", notebook) } catch (e: Exception) { } }.start()
         renderHome()
+        try { screenDemo() } catch (e: Exception) { }   // 2.75.0: debug builds only (pictures of the screens on the test phone)
         // 2.72.1: the shell trusts downloaded code only 6 s after start; a second start sooner blocked a good build for good
         // (25 Dec: core 247 came at 09:35:27 and was cancelled at 09:35:32, so the phone fell back to the APK's own 2.46.0).
         // Once the home screen has been drawn and lived 2 s, the code is trusted now.

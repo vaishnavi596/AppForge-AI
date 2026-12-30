@@ -965,7 +965,7 @@ internal fun AppCore.ghStripFill(s: GhJob.Strip?, readAgo: String) {
 internal fun AppCore.ghStripRefresh() {
     if (stripReading) return
     val gh = secrets.get("github") ?: ""
-    if (gh.isBlank()) { ghStripFill(null, ""); return }
+    if (gh.isBlank()) { ghStripFill(GhJob.endedStrip(prefs), ""); return }
     if (GhJob.current(prefs) == null) { ghStripFill(GhJob.endedStrip(prefs), ""); return }
     stripReading = true
     Thread {
@@ -989,4 +989,22 @@ internal fun AppCore.ghOnResume() {
         runOnUiThread { k?.let { add(Msg("model", it, "info")) }; m?.let { add(Msg("model", it, "info")) }; if (m != null) ghStripRefresh() }
         if (GhJob.current(prefs) != null || prefs.getString(GhJob.KCHK, null) != null) ghJobWatch(gh)
     }.start()
+}
+
+/** 2.75.0: for pictures of the screens on the test phone only. Works only in a debuggable build (never on the owner's phone's
+ *  release APK): `am start ... --es demo strip_run|strip_stop|strip_done --es look light|dark`. The sample is marked "नमूना". */
+internal fun AppCore.screenDemo() {
+    if (act.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+    val demo = act.intent?.getStringExtra("demo") ?: return
+    act.intent?.getStringExtra("look")?.let { prefs.edit().putString("home_look", if (it == "light") "light" else "dark").apply(); renderHome() }
+    val j = GhJob.Job("20261230-115302", "VIX लाइन ठीक करो", "backend/server_report.py", "sent", System.currentTimeMillis() - 12 * 60_000L,
+        "India VIX लाइन में 'बदलाव None%' छपता है", "बदलाव न मिले तो None की जगह - दिखे")
+    when (demo) {
+        "strip_run" -> ui.postDelayed({
+            val s = GhJob.strip(j, org.json.JSONObject().put("done", 3).put("try", 1), null, System.currentTimeMillis(), true)
+            ghStripFill(s.copy(head = "नमूना: " + s.head), "GitHub से पढ़ा: अभी")
+        }, 400)
+        "strip_stop" -> { GhJob.keepLast(prefs, j.copy(at = System.currentTimeMillis() - 2 * 60_000L), "stopped", "चाबी को निजी रेपो 4g-ai-memory नहीं दिखता"); renderHome() }
+        "strip_done" -> { GhJob.keepLast(prefs, j.copy(at = System.currentTimeMillis() - 9 * 60_000L), "ready", ""); renderHome() }
+    }
 }
