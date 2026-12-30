@@ -1,7 +1,6 @@
 package ai.appforge.mobile.core
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -14,47 +13,55 @@ import android.graphics.drawable.StateListDrawable
  * Plain drawables only (no blur, no animation), so nothing is slow on the phone.
  */
 object Look {
+    // plain int colour math (android.graphics.Color's functions are stubs in the CI unit tests)
+    private fun rgb(r: Int, g: Int, b: Int): Int = argb(255, r, g, b)
+    private fun argb(a: Int, r: Int, g: Int, b: Int): Int = (a shl 24) or (r shl 16) or (g shl 8) or b
+    private fun red(c: Int) = (c shr 16) and 0xFF
+    private fun green(c: Int) = (c shr 8) and 0xFF
+    private fun blue(c: Int) = c and 0xFF
+    private val WHITE = -0x1
+    private const val CLEAR = 0
     @Volatile var light = false
 
     // text
-    val INK get() = if (light) Color.rgb(24, 28, 38) else Color.rgb(236, 239, 245)
-    val INK2 get() = if (light) Color.rgb(78, 86, 102) else Color.rgb(170, 178, 194)
-    val PAGE get() = if (light) Color.rgb(238, 241, 247) else Color.rgb(16, 19, 27)
+    val INK get() = if (light) rgb(24, 28, 38) else rgb(236, 239, 245)
+    val INK2 get() = if (light) rgb(78, 86, 102) else rgb(170, 178, 194)
+    val PAGE get() = if (light) rgb(238, 241, 247) else rgb(16, 19, 27)
     // state colours (passed / failed only), and the strip's blue
-    val PASS get() = if (light) Color.rgb(22, 128, 61) else Color.rgb(74, 210, 120)
-    val FAIL get() = if (light) Color.rgb(196, 43, 43) else Color.rgb(255, 104, 104)
-    val AMBER get() = if (light) Color.rgb(176, 112, 0) else Color.rgb(255, 196, 84)
-    val BLUE get() = if (light) Color.rgb(37, 99, 214) else Color.rgb(92, 152, 255)
-    val BLUE_SOFT get() = if (light) Color.rgb(150, 186, 245) else Color.rgb(54, 88, 150)
-    val GREY get() = if (light) Color.rgb(214, 218, 226) else Color.rgb(52, 58, 72)
-    val BLUE_BG get() = if (light) Color.rgb(226, 236, 255) else Color.rgb(24, 38, 70)
-    val GREEN_BG get() = if (light) Color.rgb(224, 245, 231) else Color.rgb(20, 50, 34)
-    val RED_BG get() = if (light) Color.rgb(253, 229, 229) else Color.rgb(60, 24, 28)
+    val PASS get() = if (light) rgb(22, 128, 61) else rgb(74, 210, 120)
+    val FAIL get() = if (light) rgb(196, 43, 43) else rgb(255, 104, 104)
+    val AMBER get() = if (light) rgb(176, 112, 0) else rgb(255, 196, 84)
+    val BLUE get() = if (light) rgb(37, 99, 214) else rgb(92, 152, 255)
+    val BLUE_SOFT get() = if (light) rgb(150, 186, 245) else rgb(54, 88, 150)
+    val GREY get() = if (light) rgb(214, 218, 226) else rgb(52, 58, 72)
+    val BLUE_BG get() = if (light) rgb(226, 236, 255) else rgb(24, 38, 70)
+    val GREEN_BG get() = if (light) rgb(224, 245, 231) else rgb(20, 50, 34)
+    val RED_BG get() = if (light) rgb(253, 229, 229) else rgb(60, 24, 28)
 
     /** Card hues (not green/red): keys, CI, BOT KING, memory, settings, camera. */
     data class Hue(val bgLight: Int, val edgeLight: Int, val bgDark: Int, val edgeDark: Int) {
         val bg get() = if (light) bgLight else bgDark
         val edge get() = if (light) edgeLight else edgeDark
     }
-    val AMBER_H = Hue(Color.rgb(255, 240, 207), Color.rgb(214, 148, 0), Color.rgb(58, 44, 18), Color.rgb(232, 170, 40))
-    val TEAL_H = Hue(Color.rgb(214, 244, 242), Color.rgb(20, 138, 136), Color.rgb(16, 52, 54), Color.rgb(54, 196, 190))
-    val VIOLET_H = Hue(Color.rgb(236, 226, 255), Color.rgb(118, 66, 214), Color.rgb(40, 28, 70), Color.rgb(160, 120, 255))
-    val INDIGO_H = Hue(Color.rgb(222, 230, 255), Color.rgb(52, 82, 200), Color.rgb(24, 32, 70), Color.rgb(110, 140, 255))
-    val SLATE_H = Hue(Color.rgb(230, 233, 240), Color.rgb(92, 102, 122), Color.rgb(34, 38, 50), Color.rgb(130, 140, 160))
-    val CORAL_H = Hue(Color.rgb(255, 232, 220), Color.rgb(214, 96, 52), Color.rgb(60, 32, 24), Color.rgb(255, 140, 96))
+    val AMBER_H = Hue(rgb(255, 240, 207), rgb(214, 148, 0), rgb(58, 44, 18), rgb(232, 170, 40))
+    val TEAL_H = Hue(rgb(214, 244, 242), rgb(20, 138, 136), rgb(16, 52, 54), rgb(54, 196, 190))
+    val VIOLET_H = Hue(rgb(236, 226, 255), rgb(118, 66, 214), rgb(40, 28, 70), rgb(160, 120, 255))
+    val INDIGO_H = Hue(rgb(222, 230, 255), rgb(52, 82, 200), rgb(24, 32, 70), rgb(110, 140, 255))
+    val SLATE_H = Hue(rgb(230, 233, 240), rgb(92, 102, 122), rgb(34, 38, 50), rgb(130, 140, 160))
+    val CORAL_H = Hue(rgb(255, 232, 220), rgb(214, 96, 52), rgb(60, 32, 24), rgb(255, 140, 96))
 
-    private fun shade(c: Int, f: Float): Int = Color.rgb((Color.red(c) * f).toInt().coerceIn(0, 255), (Color.green(c) * f).toInt().coerceIn(0, 255), (Color.blue(c) * f).toInt().coerceIn(0, 255))
-    private fun mix(c: Int, d: Int, t: Float): Int = Color.rgb((Color.red(c) + (Color.red(d) - Color.red(c)) * t).toInt(), (Color.green(c) + (Color.green(d) - Color.green(c)) * t).toInt(), (Color.blue(c) + (Color.blue(d) - Color.blue(c)) * t).toInt())
+    private fun shade(c: Int, f: Float): Int = rgb((red(c) * f).toInt().coerceIn(0, 255), (green(c) * f).toInt().coerceIn(0, 255), (blue(c) * f).toInt().coerceIn(0, 255))
+    private fun mix(c: Int, d: Int, t: Float): Int = rgb((red(c) + (red(d) - red(c)) * t).toInt(), (green(c) + (green(d) - green(c)) * t).toInt(), (blue(c) + (blue(d) - blue(c)) * t).toInt())
 
     /** A raised card: a soft shadow below, a gentle top-to-bottom gradient, a light edge on top, a coloured rim. */
     fun raised(ctx: Context, bg: Int, edge: Int, radiusDp: Int = 14, pressed: Boolean = false): Drawable {
         val d = ctx.resources.displayMetrics.density
         val r = radiusDp * d
-        val shadow = GradientDrawable().apply { cornerRadius = r; setColor(if (light) Color.argb(60, 30, 40, 70) else Color.argb(150, 0, 0, 0)) }
-        val top = if (pressed) shade(bg, 0.94f) else mix(bg, Color.WHITE, if (light) 0.55f else 0.10f)
-        val bottom = if (pressed) mix(bg, Color.WHITE, if (light) 0.2f else 0.05f) else shade(bg, if (light) 0.97f else 0.85f)
+        val shadow = GradientDrawable().apply { cornerRadius = r; setColor(if (light) argb(60, 30, 40, 70) else argb(150, 0, 0, 0)) }
+        val top = if (pressed) shade(bg, 0.94f) else mix(bg, WHITE, if (light) 0.55f else 0.10f)
+        val bottom = if (pressed) mix(bg, WHITE, if (light) 0.2f else 0.05f) else shade(bg, if (light) 0.97f else 0.85f)
         val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply { cornerRadius = r; setStroke((1.5f * d).toInt().coerceAtLeast(1), edge) }
-        val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(if (light) 140 else 40, 255, 255, 255), Color.TRANSPARENT)).apply { cornerRadius = r }
+        val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(argb(if (light) 140 else 40, 255, 255, 255), CLEAR)).apply { cornerRadius = r }
         val off = (if (pressed) 1f else 3f) * d
         return LayerDrawable(arrayOf(shadow, body, shine)).apply {
             setLayerInset(0, 0, off.toInt(), 0, 0)              // shadow peeks out below
@@ -71,7 +78,7 @@ object Look {
 
     /** WCAG contrast of two colours (used by the tests: every text/background pair must be at least 4.5). */
     fun contrast(a: Int, b: Int): Double {
-        fun lum(c: Int): Double { fun ch(v: Int): Double { val s = v / 255.0; return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4) }; return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c)) }
+        fun lum(c: Int): Double { fun ch(v: Int): Double { val s = v / 255.0; return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4) }; return 0.2126 * ch(red(c)) + 0.7152 * ch(green(c)) + 0.0722 * ch(blue(c)) }
         val l1 = lum(a); val l2 = lum(b)
         return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
     }
