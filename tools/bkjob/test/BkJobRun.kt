@@ -16,6 +16,21 @@ class BkJobRun {
     private val mem = MemorySync.REPO
     private fun b64(s: String) = Base64.encodeToString(s.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
 
+    /** 2.75.0: the stage for the phone's strip (jobs/<id>.status.json): how many of the 5 stages are done, which try. Kept small. */
+    private var lastStage = ""
+    private fun stage(gh: String, id: String, done: Int, tryN: Int = 0, why: String = "") {
+        val key = "$done/$tryN/$why"
+        if (key == lastStage) return
+        lastStage = key
+        val url = "https://api.github.com/repos/$mem/contents/" + GhJob.statusPath(id)
+        val (c, t) = SelfEdit.call("GET", url, gh)
+        val old = if (c == 200) try { JSONObject(String(Base64.decode(JSONObject(t).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)) } catch (e: Exception) { JSONObject() } else JSONObject()
+        val body = old.put("id", id).put("done", done).put("try", tryN).put("why", why).put("at", System.currentTimeMillis())
+        val put = JSONObject().put("message", "job stage $id").put("content", b64(body.toString()))
+        if (c == 200) put.put("sha", JSONObject(t).optString("sha"))
+        SelfEdit.call("PUT", url, gh, put.toString())
+    }
+
     /** Writes the result file once (a file already there is kept: a second start of the same number changes nothing). */
     private fun writeResult(gh: String, id: String, o: JSONObject) {
         val url = "https://api.github.com/repos/$mem/contents/" + GhJob.resultPath(id)
@@ -26,7 +41,7 @@ class BkJobRun {
         }
         val (pc, _) = SelfEdit.call("PUT", url, gh, JSONObject().put("message", "job result $id").put("content", b64(o.toString())).toString())
         println("BK  नतीजा लिखा: " + o.optString("state") + " (HTTP $pc)")
-        File(System.getenv("RESULT_COPY") ?: "/tmp/bkjob-result.json").writeText(o.toString(1))
+        if (pc in 200..201) { File(System.getenv("RESULT_COPY") ?: "/tmp/bkjob-result.json").writeText(o.toString(1)); stage(gh, id, 5) }   // 2.75.0: no copy = the step fails, the run shows red
     }
 
     @Test fun run() {
@@ -48,18 +63,24 @@ class BkJobRun {
         val req = job.optString("request"); val file = job.optString("file")
         fun log(m: String) { val s = (System.currentTimeMillis() - t0) / 1000; println("BK  [${s}s] " + m.replace(req, "‹बात›").replace(Plain.MORE, " ⟦और⟧ ").replace("\n", " ⏎ ").take(300)) }
         log("काम $id मिला (बात निजी रेपो से, लॉग में नहीं)")
+        stage(gh, id, 1)
         // the locks again on GitHub's side, whatever the phone sent
         if (job.optString("target") != "BK" || SelfEdit.ruleAsk(req) || (file.isNotBlank() && !BkGuide.allowed(file, BkGuide.ALLOW))) {
             log("🔒 रोका"); writeResult(gh, id, out.put("state", "locked").put("secs", 0)); return
         }
         SelfEdit.writeGuard = { m, u, b -> SelfEdit.bkJobMayWrite(m, u, b).also { ok -> if (!ok) println("BK  ⛔ रोका गया लिखना: $m " + u.substringAfter("api.github.com/repos/").substringBefore("?").take(120)) } }
+        stage(gh, id, 2)
         AiClient.gemKey = gem
         SelfEdit.groqKey = ""; SelfEdit.orKey = ""
         SelfEdit.hintFile = file
         val branchFile = File(System.getenv("BRANCH_FILE") ?: "/tmp/bkjob-branch")
         val watch = Thread { try { while (true) { SelfEdit.pending?.branch?.let { branchFile.writeText(it) }; Thread.sleep(2000) } } catch (_: InterruptedException) {} }.apply { isDaemon = true; start() }
         val says = ArrayList<String>()
-        SelfEdit.auto(gh, nv, req, SelfEdit.BK) { m -> says.add(m); log(m) }
+        SelfEdit.auto(gh, nv, req, SelfEdit.BK) { m ->
+            says.add(m); log(m)
+            Regex("कोशिश (\\d)/3").find(m)?.takeIf { m.startsWith("⏱") }?.let { stage(gh, id, 2, it.groupValues[1].toInt()) }
+            if (m.startsWith("⏱ GitHub पर जाँच")) stage(gh, id, 3, Regex("कोशिश (\\d)").find(says.lastOrNull { it.contains("बनवा रहा") } ?: "")?.groupValues?.get(1)?.toInt() ?: 1)
+        }
         watch.interrupt()
         val p = SelfEdit.pending
         val last = says.lastOrNull().orEmpty()

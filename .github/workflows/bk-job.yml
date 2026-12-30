@@ -13,6 +13,10 @@ on:
       job:
         description: "काम का नंबर (ऐप अपने आप देता है)"
         required: true
+      mode:
+        description: "job = BOT KING काम; check = सिर्फ़ चाबी की जाँच (2.75.0)"
+        required: false
+        default: job
 
 permissions:
   contents: read
@@ -33,18 +37,49 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      # 2.75.0: the key check, one step per thing the key must do, so the phone can name exactly what is missing (✓/✕ only)
+      - name: "चाबी: है"
+        env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
+        run: test -n "$T"
+      - name: "चाबी: निजी रेपो 4g-ai-memory पढ़ना"
+        if: always()
+        env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
+        run: |
+          curl -sf -o /dev/null -H "Authorization: Bearer $T" https://api.github.com/repos/vaishnavi596/4g-ai-memory/contents/jobs
+      - name: "चाबी: volume-king पढ़ना"
+        if: always()
+        env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
+        run: |
+          curl -sf -o /dev/null -H "Authorization: Bearer $T" https://api.github.com/repos/vaishnavi596/volume-king/contents/backend
+      - name: "चाबी: BOT KING की जाँच पढ़ना"
+        if: always()
+        env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
+        run: |
+          curl -sf -o /dev/null -H "Authorization: Bearer $T" "https://api.github.com/repos/vaishnavi596/volume-king/actions/runs?per_page=1"
+      - name: "चाबी: 4g-ai-memory में लिखना"
+        if: always()
+        env:
+          BK_JOB_TOKEN: ${{ secrets.BK_JOB_TOKEN }}
+          JOB_ID: ${{ inputs.job }}
+          MODE: ${{ inputs.mode }}
+        run: python3 tools/bkjob/keyok.py
       - uses: actions/setup-java@v4
+        if: inputs.mode != 'check'
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v4
+        if: inputs.mode != 'check'
         with: { gradle-version: '8.14.3' }
-      - name: the job (SelfEdit on GitHub)
+      - name: "काम (SelfEdit GitHub पर)"
+        if: inputs.mode != 'check'
         env:
           JOB_ID: ${{ inputs.job }}
           BK_JOB_TOKEN: ${{ secrets.BK_JOB_TOKEN }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           BRANCH_FILE: /tmp/bkjob-branch
-        run: gradle -p tools/bkjob test --tests '*BkJobRun*' --console=plain 2>&1 | grep -E "BK  |FAILED|BUILD" || true
+        run: |
+          gradle -p tools/bkjob test --tests '*BkJobRun*' --console=plain 2>&1 | grep -E "BK  |FAILED|BUILD" || true
+          test -s /tmp/bkjob-result.json || { echo "::error::नतीजा लिखा नहीं जा सका"; exit 1; }
       - name: stopped by the owner - remove the branch it made, write "cancelled"
         if: cancelled()
         env:
