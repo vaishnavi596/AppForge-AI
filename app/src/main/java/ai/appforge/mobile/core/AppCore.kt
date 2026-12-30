@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.74.0"
+        const val VERSION = "2.75.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -129,7 +129,10 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
         AiClient.nvFallbackOn = prefs.getBoolean("nv_fallback", true)
         try {   // 2.18.0: the tool loop waits while the app is in the background
             act.application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
-                override fun onActivityResumed(a: Activity) { Agent.inForeground = true }
+                override fun onActivityResumed(a: Activity) {
+                    Agent.inForeground = true
+                    try { ui.post { ghOnResume() } } catch (e: Exception) { }   // 2.75.0: the GitHub strip is read afresh on every return
+                }
                 override fun onActivityPaused(a: Activity) { Agent.inForeground = false }
                 override fun onActivityCreated(a: Activity, s: android.os.Bundle?) {}
                 override fun onActivityStarted(a: Activity) {}
@@ -166,6 +169,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
             try { notebook.purgeBad() } catch (e: Exception) { }
             try { review.daily(secrets.get("nvidia") ?: "", notebook) } catch (e: Exception) { } }.start()
         renderHome()
+        try { screenDemo() } catch (e: Exception) { }   // 2.75.0: debug builds only (pictures of the screens on the test phone)
         // 2.72.1: the shell trusts downloaded code only 6 s after start; a second start sooner blocked a good build for good
         // (25 Dec: core 247 came at 09:35:27 and was cancelled at 09:35:32, so the phone fell back to the APK's own 2.46.0).
         // Once the home screen has been drawn and lived 2 s, the code is trusted now.

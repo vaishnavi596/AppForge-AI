@@ -97,9 +97,34 @@ internal fun AppCore.send() {
                 GhJob.setOn(prefs, false)
                 add(Msg("model", "✓ अब BOT KING के काम पहले की तरह फ़ोन पर चलेंगे।", "info")); return
             }
+            Regex("^होम (?:का )?रंग (हल्का|गहरा)$").matches(t2) -> {   // 2.75.0: the two colour sets
+                val light = t2.contains("हल्का")
+                prefs.edit().putString("home_look", if (light) "light" else "dark").apply()
+                add(Msg("model", "✓ होम और GitHub पट्टी अब " + (if (light) "हल्के" else "गहरे") + " रंग में। होम खोलकर देखें।", "info")); return
+            }
+            Regex("^(?:GitHub|गिटहब) (?:काम-)?चाबी (?:जाँचो|जांचो|जाँच)$", RegexOption.IGNORE_CASE).matches(t2) -> {   // 2.75.0
+                val g2 = secrets.get("github") ?: ""
+                Thread { val r = try { GhJob.keyCheck(g2, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) }; if (r.startsWith("🔑")) ghJobWatch(g2) }.start()
+                return
+            }
+            Regex("^(?:GitHub|गिटहब) काम फिर करो$", RegexOption.IGNORE_CASE).matches(t2) -> {
+                val g2 = secrets.get("github") ?: ""
+                Thread { val r = try { GhJob.again(g2, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")); ghStripRefresh() }; if (r.startsWith("☁")) ghJobWatch(g2) }.start()
+                return
+            }
+            Regex("^(?:GitHub|गिटहब) (?:काम सूची|के काम|पिछले काम)$", RegexOption.IGNORE_CASE).matches(t2) -> {
+                val g2 = secrets.get("github") ?: ""
+                Thread { val r = try { GhJob.history(g2) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
+                return
+            }
+            Regex("^(?:GitHub|गिटहब) (?:काम-)?चाबी की तारीख़? (\\d{4}-\\d{2}-\\d{2})$", RegexOption.IGNORE_CASE).matches(t2) -> {
+                val d = Regex("(\\d{4}-\\d{2}-\\d{2})").find(t2)!!.value
+                prefs.edit().putString(GhJob.KEY_EXP, d).remove("ghjob_exp_told").apply()
+                add(Msg("model", "✓ याद रखा: GitHub काम-चाबी $d को ख़त्म होगी। 7 दिन पहले से रोज़ एक बार याद दिलाऊँगा।", "info")); return
+            }
             GhJob.current(prefs) != null && Regex("^(?:रोक दो|रोको|रोकें|stop)$", RegexOption.IGNORE_CASE).matches(t2) -> {
                 val g2 = secrets.get("github") ?: ""
-                Thread { val r = try { GhJob.cancel(g2, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
+                Thread { val r = try { GhJob.cancel(g2, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")); ghStripRefresh() } }.start()
                 return
             }
         }
@@ -847,17 +872,17 @@ internal fun AppCore.startIntentWork(g: Samjho.Got) {
     SelfEdit.groqKey = secrets.get("groq") ?: ""
     SelfEdit.orKey = secrets.get("openrouter") ?: ""
     val tgt = when (g.app) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
-    if (tgt === SelfEdit.BK && GhJob.on(prefs)) { ghJobStart(ghTok, g.request, g.file); return }   // 2.74.0: the whole job on GitHub
+    if (tgt === SelfEdit.BK && GhJob.on(prefs)) { ghJobStart(ghTok, g.request, g.file, g.seen, g.want); return }   // 2.74.0: the whole job on GitHub
     SelfEdit.hintFile = g.file
     runSelfJob(g.request) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", g.request, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(160)) } }
 }
 
 
 /** 2.74.0: hand a BOT KING job to GitHub, then look every 30 s while the app is open (the job does not need the phone). */
-internal fun AppCore.ghJobStart(gh: String, request: String, file: String) {
+internal fun AppCore.ghJobStart(gh: String, request: String, file: String, seen: String = "", want: String = "") {
     Thread {
-        val r = try { GhJob.handOver(gh, request, file, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
-        runOnUiThread { add(Msg("model", r, "info")) }
+        val r = try { GhJob.handOver(gh, request, file, prefs, seen, want) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
+        runOnUiThread { add(Msg("model", r, "info")); ghStripRefresh() }
         if (r.startsWith("☁")) ghJobWatch(gh)
     }.start()
 }
@@ -869,11 +894,117 @@ internal fun AppCore.ghJobWatch(gh: String) {
     Thread {
         try {
             for (i in 1..120) {   // up to an hour while the app stays open; after that the next opening looks again
-                if (GhJob.current(prefs) == null) break
-                Thread.sleep(30_000L)
+                if (GhJob.current(prefs) == null && prefs.getString(GhJob.KCHK, null) == null) break
+                Thread.sleep(if (GhJob.current(prefs) == null) 15_000L else 30_000L)
+                if (!Agent.inForeground) continue   // 2.75.0: no reads while the screen is off; the return reads at once
+                val k = try { GhJob.keyCheckLook(gh, prefs) } catch (e: Exception) { null }
+                if (k != null) runOnUiThread { add(Msg("model", k, "info")) }
+                if (GhJob.current(prefs) == null) continue
                 val m = try { GhJob.look(gh, prefs) } catch (e: Exception) { null }
-                if (m != null) { runOnUiThread { add(Msg("model", m, "info")) }; if (GhJob.current(prefs) == null) break }
+                if (m != null) runOnUiThread { add(Msg("model", m, "info")) }
+                runOnUiThread { ghStripRefresh() }
             }
         } finally { ghWatching = false }
     }.start()
+}
+
+
+// ---------------- 2.75.0: the strip at the top of the chat and home: what the GitHub job is doing, read afresh ----------------
+@Volatile private var stripReading = false
+internal var ghStripViews: MutableList<LinearLayout> = mutableListOf()
+
+/** A strip card (empty until read). Shown when a job runs or ended in the last 2 hours. */
+internal fun AppCore.ghStripView(): LinearLayout {
+    val c = LinearLayout(this)
+    c.orientation = LinearLayout.VERTICAL
+    c.background = Look.raised(this, Look.BLUE_BG, Look.BLUE)
+    c.setPadding(dp(12), dp(8), dp(12), dp(8))
+    val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+    lp.setMargins(dp(6), dp(6), dp(6), dp(4))
+    c.layoutParams = lp
+    c.visibility = View.GONE
+    ghStripViews.removeAll { it.parent == null && it !== c }
+    ghStripViews.add(c)
+    return c
+}
+
+internal fun AppCore.ghStripFill(s: GhJob.Strip?, readAgo: String) {
+    ghStripViews.forEach { c ->
+        c.removeAllViews()
+        if (s == null) { c.visibility = View.GONE; return@forEach }
+        c.visibility = View.VISIBLE
+        val headCol = when (s.state) { "done" -> Look.PASS; "stop" -> Look.FAIL; "nonet" -> Look.AMBER; else -> Look.BLUE }
+        c.background = Look.raised(this, if (s.state == "stop") Look.RED_BG else if (s.state == "done") Look.GREEN_BG else Look.BLUE_BG, headCol)
+        val r = LinearLayout(this); r.orientation = LinearLayout.HORIZONTAL; r.gravity = Gravity.CENTER_VERTICAL
+        if (s.state == "run") r.addView(ProgressBar(this).apply { layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)) })
+        r.addView(label(s.head, 13f, Look.INK, true).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); setPadding(dp(6), 0, 0, 0) })
+        c.addView(r)
+        if (s.state == "run" && s.lines.size == 5) {   // five segments: done, now, to come
+            val bar = LinearLayout(this); bar.orientation = LinearLayout.HORIZONTAL
+            s.lines.forEach { ln ->
+                val seg = View(this)
+                seg.background = rounded(if (ln.startsWith("✔")) Look.BLUE else if (ln.startsWith("↻")) Look.BLUE_SOFT else Look.GREY, null, 6)
+                seg.layoutParams = LinearLayout.LayoutParams(0, dp(8), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(4)) }
+                bar.addView(seg)
+            }
+            c.addView(bar)
+        }
+        c.addView(label(s.lines.joinToString(if (s.state == "run") "  " else "\n"), 12f, Look.INK2))
+        val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
+        when (s.state) {
+            "run", "nonet" -> btns.addView(action("⏹ रोक दो") { quickSend("रोक दो") })
+            "stop" -> { btns.addView(action("↻ फिर करो") { quickSend("GitHub काम फिर करो") }); btns.addView(action("🔑 चाबी जाँचो") { quickSend("GitHub चाबी जाँचो") }) }
+        }
+        btns.addView(action("🕑 पिछले काम") { quickSend("GitHub काम सूची") })
+        c.addView(btns)
+        if (readAgo.isNotBlank()) c.addView(label(readAgo, 10f, Look.INK2))
+    }
+}
+
+/** Reads afresh (2 GETs) and fills every strip on screen; from opening, return, a new job and the 30 s loop. */
+internal fun AppCore.ghStripRefresh() {
+    if (stripReading) return
+    val gh = secrets.get("github") ?: ""
+    if (gh.isBlank()) { ghStripFill(GhJob.endedStrip(prefs), ""); return }
+    if (GhJob.current(prefs) == null) { ghStripFill(GhJob.endedStrip(prefs), ""); return }
+    stripReading = true
+    Thread {
+        val s = try { GhJob.stripNow(gh, prefs) } catch (e: Exception) { null }
+        val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        runOnUiThread { stripReading = false; ghStripFill(s ?: GhJob.endedStrip(prefs), if (s != null) "GitHub से पढ़ा: $at" else "") }
+    }.start()
+}
+
+/** 2.75.0: on every return to the app: the strip is read afresh, a finished job's result or a key check's answer is shown. */
+internal fun AppCore.ghOnResume() {
+    val gh = secrets.get("github") ?: ""
+    if (gh.isBlank()) return
+    ghStripRefresh()
+    val job = GhJob.current(prefs) != null
+    val chk = prefs.getString(GhJob.KCHK, null) != null
+    if (!job && !chk) return
+    Thread {
+        val k = if (chk) try { GhJob.keyCheckLook(gh, prefs) } catch (e: Exception) { null } else null
+        val m = if (job) try { GhJob.look(gh, prefs) } catch (e: Exception) { null } else null
+        runOnUiThread { k?.let { add(Msg("model", it, "info")) }; m?.let { add(Msg("model", it, "info")) }; if (m != null) ghStripRefresh() }
+        if (GhJob.current(prefs) != null || prefs.getString(GhJob.KCHK, null) != null) ghJobWatch(gh)
+    }.start()
+}
+
+/** 2.75.0: for pictures of the screens on the test phone only. Works only in a debuggable build (never on the owner's phone's
+ *  release APK): `am start ... --es demo strip_run|strip_stop|strip_done --es look light|dark`. The sample is marked "नमूना". */
+internal fun AppCore.screenDemo() {
+    if (act.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+    val demo = act.intent?.getStringExtra("demo") ?: return
+    act.intent?.getStringExtra("look")?.let { prefs.edit().putString("home_look", if (it == "light") "light" else "dark").apply(); renderHome() }
+    val j = GhJob.Job("20261230-115302", "VIX लाइन ठीक करो", "backend/server_report.py", "sent", System.currentTimeMillis() - 12 * 60_000L,
+        "India VIX लाइन में 'बदलाव None%' छपता है", "बदलाव न मिले तो None की जगह - दिखे")
+    when (demo) {
+        "strip_run" -> ui.postDelayed({
+            val s = GhJob.strip(j, org.json.JSONObject().put("done", 3).put("try", 1), null, System.currentTimeMillis(), true)
+            ghStripFill(s.copy(head = "नमूना: " + s.head), "GitHub से पढ़ा: अभी")
+        }, 400)
+        "strip_stop" -> { GhJob.keepLast(prefs, j.copy(at = System.currentTimeMillis() - 2 * 60_000L), "stopped", "चाबी को निजी रेपो 4g-ai-memory नहीं दिखता"); renderHome() }
+        "strip_done" -> { GhJob.keepLast(prefs, j.copy(at = System.currentTimeMillis() - 9 * 60_000L), "ready", ""); renderHome() }
+    }
 }

@@ -328,6 +328,8 @@ internal fun AppCore.renderChat() {
     root.setBackgroundColor(BG)
     val top = chatTopBar()   // 2.44.0: one slim row
     root.addView(top)
+    Look.light = prefs.getString("home_look", "dark") == "light"
+    root.addView(ghStripView())   // 2.75.0: the GitHub job strip, above the chat (not scrolled away)
     val box = LinearLayout(this)
     box.orientation = LinearLayout.VERTICAL
     box.setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -377,6 +379,7 @@ internal fun AppCore.renderChat() {
             ui.postDelayed({ if (!busy) askAi(pq) }, 800)
         } else if (pq.isNotEmpty()) prefs.edit().remove("pending_q").putInt("pending_n", 0).apply()
     }
+    ghStripRefresh()
     scrollQuestionToTop()
 }
 

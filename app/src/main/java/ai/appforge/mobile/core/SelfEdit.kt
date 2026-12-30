@@ -277,7 +277,7 @@ object SelfEdit {
         val b = try { if (body.isNullOrBlank()) org.json.JSONObject() else org.json.JSONObject(body) } catch (e: Exception) { return false }
         val selfName = Regex("^self/\\d{8}-\\d{6}$")
         return when {
-            url.startsWith(mem) -> method == "PUT" && url.removePrefix(mem).let { Regex("^jobs/\\d{8}-\\d{6}\\.result\\.json$").matches(it) || it == "memory/selfedit-log.md" }
+            url.startsWith(mem) -> method == "PUT" && url.removePrefix(mem).let { Regex("^jobs/\\d{8}-\\d{6}\\.(result|status)\\.json$").matches(it) || it == "memory/selfedit-log.md" }
             !url.startsWith(bk) -> false
             method == "POST" && url == bk + "git/refs" -> selfName.matches(b.optString("ref").removePrefix("refs/heads/"))
             method == "PUT" && url.startsWith(bk + "contents/") -> selfName.matches(b.optString("branch")) && !url.removePrefix(bk + "contents/").startsWith(".github")
