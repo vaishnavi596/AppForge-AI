@@ -105,7 +105,15 @@ class KeyCheck276Test {
             {"name":"चाबी: volume-king में लिखने का हक़","conclusion":"failure"},{"name":"चाबी: 4g-ai-memory में लिखना","conclusion":"success"}]}]}"""
         val t = GhJob.keyCheckText(jobs, "2027-03-30")
         assertTrue(t, t.startsWith("✕"))
-        assertTrue(t, t.contains("✕ volume-king में लिखने का हक़ → volume-king चाबी में चुना नहीं गया"))
-        assertEquals("volume-king चाबी में चुना नहीं गया (चाबी के Repository access में volume-king जोड़ें)", GhJob.stopReason(jobs))
+        assertTrue(t, t.contains("✕ volume-king में लिखने का हक़ → चाबी volume-king में अपनी शाखा नहीं बना सकती"))
+        assertTrue(GhJob.stopReason(jobs)!!.contains("Workflows"))
+    }
+}
+
+class RefHint277Test {
+    @Test fun hints() {
+        assertTrue(SelfEdit.refHint(403, "Resource not accessible by personal access token").contains("Workflows"))
+        assertTrue(SelfEdit.refHint(404, "Not Found").contains("Repository access"))
+        assertTrue(SelfEdit.refHint(403, "refused by the job's write guard").contains("ताले"))
     }
 }

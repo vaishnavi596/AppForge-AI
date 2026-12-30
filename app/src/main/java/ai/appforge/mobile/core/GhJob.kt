@@ -170,7 +170,7 @@ object GhJob {
     /** 2.76.0: one plain reason per failed step (shared by the stop line and the key check). */
     fun why(bad: String): String =
         when {
-            bad.contains("volume-king में लिखने") -> "volume-king चाबी में चुना नहीं गया (चाबी के Repository access में volume-king जोड़ें)"
+            bad.contains("volume-king में लिखने") -> "चाबी volume-king में अपनी शाखा नहीं बना सकती: चाबी के Permissions में Workflows को Read and write करें (Contents भी Read and write रहे, और volume-king चुना हो)"
             bad.contains("चाबी: है") -> "GitHub में BK_JOB_TOKEN नाम की चाबी नहीं मिली"
             bad.contains("4g-ai-memory पढ़ना") -> "चाबी को निजी रेपो 4g-ai-memory नहीं दिखता"
             bad.contains("4g-ai-memory में लिखना") -> "चाबी 4g-ai-memory में लिख नहीं सकती (Contents: Read and write चाहिए)"
