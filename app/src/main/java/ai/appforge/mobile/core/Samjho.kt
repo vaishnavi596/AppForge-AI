@@ -24,7 +24,7 @@ object Samjho {
                    val request: String, val question: String, val more: String, val route: String, val heard: String = "")
 
     const val KEY = "intent_learned"
-    const val MAX_LEARNED = 200
+    const val MAX_LEARNED = 5000   // 2.76.0: was 200 (oldest went for good); the owner's corrections are never dropped now, and are backed up (memory/intent-learned.json)
 
     /** general words and names only (no keys, no private details): this list is in a public repo. */
     val SHIPPED: List<Entry> = listOf(

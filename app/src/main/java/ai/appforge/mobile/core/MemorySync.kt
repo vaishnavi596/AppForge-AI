@@ -172,4 +172,67 @@ object MemorySync {
             try { backup(tok(), nb) } catch (e: Exception) { status = "बैकअप: " + e.javaClass.simpleName }
         }.start()
     }
+
+    // ---------------- 2.76.0: the archive and the owner's taught words are backed up too; both only grow ----------------
+    private const val ARC_PATH = "memory/notebook-archive.json"
+    private const val LEARN_PATH = "memory/intent-learned.json"
+
+    private fun getFile(tok: String, path: String): Triple<Int, String?, String> {
+        val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$path", tok)
+        if (c != 200) return Triple(c, null, "")
+        return try { val o = JSONObject(t); Triple(200, o.optString("sha"), String(Base64.decode(o.getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)) } catch (e: Exception) { Triple(-2, null, "") }
+    }
+
+    private fun putFile(tok: String, path: String, sha: String?, text: String, msg: String): Int {
+        val body = JSONObject().put("message", msg).put("content", Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        if (!sha.isNullOrEmpty()) body.put("sha", sha)
+        return call("PUT", "https://api.github.com/repos/$REPO/contents/$path", tok, body.toString()).first
+    }
+
+    /** Two-way: what the backup has and the phone not comes into the phone's archive; then the union goes up. True when both copies hold everything. */
+    fun archiveSync(tok: String, nb: Notebook): Boolean {
+        if (tok.isBlank() || nb.archiveFile == null) return false
+        val (c, sha, raw) = getFile(tok, ARC_PATH)
+        if (c != 200 && c != 404) return false
+        val remote = ArrayList<Notebook.Archived>()
+        if (c == 200) try { val a = JSONArray(raw); for (i in 0 until a.length()) Notebook.archLine(a.getJSONObject(i).toString())?.let { remote.add(it) } } catch (e: Exception) { return false }
+        nb.toArchive(remote)
+        val local = nb.archive().filter { !SECRET.containsMatchIn(it.e.q + it.e.a) }
+        val rk = remote.map { it.e.q + "\u0000" + it.e.a }.toHashSet()
+        if (c == 200 && local.all { (it.e.q + "\u0000" + it.e.a) in rk }) return true
+        val arr = JSONArray(); local.forEach { arr.put(JSONObject(Notebook.archJson(it))) }
+        return putFile(tok, ARC_PATH, sha, arr.toString(), "memory archive") in 200..299
+    }
+
+    /** The owner's corrections ("मालिक ने सिखाया" / शब्द-याद): union of phone and backup, newer wins for the same words. True when backed up. */
+    fun learnedSync(tok: String, p: android.content.SharedPreferences): Boolean {
+        if (tok.isBlank()) return false
+        val (c, sha, raw) = getFile(tok, LEARN_PATH)
+        if (c != 200 && c != 404) return false
+        Samjho.load(p)
+        val byKey = LinkedHashMap<String, Samjho.Learned>()
+        Samjho.learned.forEach { byKey[it.kind + "\u0000" + it.said] = it }
+        var fromRemote = 0
+        if (c == 200) try { val a = JSONArray(raw); for (i in 0 until a.length()) { val o = a.getJSONObject(i); val l = Samjho.Learned(o.optString("s"), o.optString("m"), o.optLong("t"), o.optString("k", "m").ifEmpty { "m" })
+            val k = l.kind + "\u0000" + l.said; val cur = byKey[k]; if (cur == null || l.at > cur.at) { byKey[k] = l; fromRemote++ } } } catch (e: Exception) { return false }
+        if (fromRemote > 0) { Samjho.learned = byKey.values.sortedBy { it.at }.toMutableList(); Samjho.save(p) }
+        val arr = JSONArray(); byKey.values.sortedBy { it.at }.forEach { arr.put(JSONObject().put("s", it.said).put("m", it.meant).put("t", it.at).put("k", it.kind)) }
+        if (c == 200 && raw.trim() == arr.toString()) return true
+        return putFile(tok, LEARN_PATH, sha, arr.toString(), "taught words backup") in 200..299
+    }
+
+    /** 2.76.0: the memory filter runs only right after the memory, its archive and the taught words are safely backed up. */
+    fun filterIfDue(tok: String, nb: Notebook, p: android.content.SharedPreferences, force: Boolean = false, now: Long = System.currentTimeMillis()): String {
+        if (!force && (!p.getBoolean("memfilter_on", false) || now - p.getLong("memfilter_at", 0L) < 86_400_000L)) return ""   // the daily run starts only after the owner's first press
+
+        if (tok.isBlank()) return "याद की छँटाई नहीं हुई: पहले बैकअप चाहिए, पर GitHub चाबी नहीं है"
+        val b = backup(tok, nb)
+        val ok = b.startsWith("बैकअप ✓") && archiveSync(tok, nb) && learnedSync(tok, p)
+        if (!ok) return "याद की छँटाई नहीं हुई: बैकअप पूरा नहीं हुआ (" + b.take(60) + ")"
+        val n = MemFilter.apply(nb, now)
+        if (n > 0) archiveSync(tok, nb)
+        val line = "🧹 याद छाँटी: " + n + " बातें 'हटाई हुई याद' में गईं (एक दबाव में वापस आ सकती हैं); बैकअप पहले हुआ"
+        p.edit().putLong("memfilter_at", now).putString("memfilter_last", line).putBoolean("memfilter_on", true).apply()
+        return line
+    }
 }

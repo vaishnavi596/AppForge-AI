@@ -164,8 +164,13 @@ object GhJob {
         val jobs = JSONObject(jobsJson).optJSONArray("jobs") ?: JSONArray()
         val steps = (0 until jobs.length()).flatMap { i -> jobs.getJSONObject(i).optJSONArray("steps")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList() }
         val bad = steps.firstOrNull { it.optString("conclusion") == "failure" }?.optString("name") ?: ""
+        if (bad.isBlank()) null else why(bad)
+    } catch (e: Exception) { null }
+
+    /** 2.76.0: one plain reason per failed step (shared by the stop line and the key check). */
+    fun why(bad: String): String =
         when {
-            bad.isBlank() -> null
+            bad.contains("volume-king में लिखने") -> "volume-king चाबी में चुना नहीं गया (चाबी के Repository access में volume-king जोड़ें)"
             bad.contains("चाबी: है") -> "GitHub में BK_JOB_TOKEN नाम की चाबी नहीं मिली"
             bad.contains("4g-ai-memory पढ़ना") -> "चाबी को निजी रेपो 4g-ai-memory नहीं दिखता"
             bad.contains("4g-ai-memory में लिखना") -> "चाबी 4g-ai-memory में लिख नहीं सकती (Contents: Read and write चाहिए)"
@@ -174,7 +179,6 @@ object GhJob {
             bad.contains("नतीजा") -> "काम का नतीजा लिखा नहीं जा सका"
             else -> "'" + bad.take(60) + "' वाले क़दम पर रुका"
         }
-    } catch (e: Exception) { null }
 
     /** The strip's text: pure, so it is tested. status = jobs/<id>.status.json (may be null), run = the workflow run (may be null). */
     data class Strip(val state: String, val head: String, val lines: List<String>)
@@ -267,7 +271,8 @@ object GhJob {
             .filter { it.optString("name").startsWith("चाबी:") }
         if (steps.isEmpty()) return "⚠ चाबी की जाँच के क़दम नहीं मिले।"
         val bad = steps.any { it.optString("conclusion") == "failure" }
-        val lines = steps.map { (if (it.optString("conclusion") == "success") "✔ " else if (it.optString("conclusion") == "failure") "✕ " else "○ ") + it.optString("name").removePrefix("चाबी:").trim() }
+        val lines = steps.map { (if (it.optString("conclusion") == "success") "✔ " else if (it.optString("conclusion") == "failure") "✕ " else "○ ") + it.optString("name").removePrefix("चाबी:").trim() +
+            (if (it.optString("conclusion") == "failure") " → " + why(it.optString("name")) else "") }
         return (if (bad) "✕ GitHub काम-चाबी में कमी है:" else "✔ GitHub काम-चाबी ठीक है:") + "\n" + lines.joinToString("\n") +
             (if (expiry.length == 10) "\nचाबी ख़त्म होने की तारीख़: $expiry" else "") +
             (if (bad) "\nGitHub → Settings → Developer settings → Fine-grained tokens → BK_JOB_TOKEN में ✕ वाली चीज़ ठीक करें। BOT KING में कुछ नहीं बदला।" else "")

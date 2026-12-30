@@ -1,0 +1,67 @@
+package ai.appforge.mobile.core
+
+/**
+ * 2.76.0: the owner's wish (30 Dec): doubles, wrong and unneeded entries leave the working memory, only what is useful stays.
+ * Fixed rules only (no AI, nothing leaves the phone). Nothing is deleted: Notebook.moveOut puts each one in the archive with
+ * its reason, and one press brings it back. Rules, decisions, the owner's own notes and 👍 entries are never touched.
+ * Doubtful ones are not moved: the owner decides them on the याद screen.
+ */
+object MemFilter {
+    enum class Kind(val hi: String) { KEEP_RULE("कभी न हटने वाली"), DOUBLE("दोहरी"), WRONG("ग़लत"), LOW("कम ज़रूरी"), DOUBT("शक वाली"), KEEP("रहेगी") }
+    data class Verdict(val e: Notebook.Entry, val kind: Kind, val why: String)
+
+    private val DEV = "\\u0900-\\u097F"
+    private val RULE = Regex("नियम|नीति|फ़ैसला|फैसला|निर्णय|हमेशा|कभी नहीं|मालिक ने|मालिक की|मालिक चाहते|मालिक हिंदी|अनिवार्य|सिखाया|नहीं छू|मत छू|न छुएँ")
+    private val DAILY = Regex("(?<![$DEV])आज(?![$DEV])|नेट (नुकसान|लाभ|मुनाफ़ा)|लाभ-हानि|\\d+ ट्रेड|जीते \\d+|हारे \\d+|अभी चल रहा|अभी (बंद|खुला)")
+    private val PENDING = Regex("अभी पूरा|अभी नहीं पढ़|पढ़नी हैं|लानी होंगी|जोड़ना होगा|नहीं है|नहीं हैं|अभी नहीं|बाकी है|बाक़ी|ठीक करना है|करना होगा|टूटा|फेल हो रहा|काम नहीं कर")
+    private val CHAT = Regex("आपकी अनुमति के साथ|मैंने .*शुरू कर दी|मैं अभी|कृपया|धन्यवाद")
+    private val DOCS = Regex("^(docs|CI|ci|test|tests)[:(]")
+    private val SHA = Regex(", ([0-9a-f]{7,})\\)\\s*$")
+    private val APP_PREFIX = listOf("सीखा: ", "BOT KING सुधार", "BOT KING आज का हाल", "BOT KING के ताज़ा", "साप्ताहिक सार")
+
+    fun body(e: Notebook.Entry) = e.a.replace(Regex("^\\[[^\\]]*]\\s*"), "").trim()
+    private fun group(q: String) = when { q.startsWith("सीखा: ") -> "s"; q.startsWith("BOT KING सुधार") -> "b"; else -> "o" }
+
+    fun judge(list: List<Notebook.Entry>, now: Long = System.currentTimeMillis()): List<Verdict> {
+        val keeperOf = HashMap<String, Notebook.Entry>()
+        val seen = ArrayList<Pair<Set<String>, Notebook.Entry>>()
+        for (e in list.sortedByDescending { it.t }) {   // newest first: the newer (or the one seen first) is the one that stays
+            val b = body(e)
+            if (CHAT.containsMatchIn(b) || Notebook.isDenial(e.q + " " + e.a)) continue
+            val w = Notebook.words(b)
+            var k: Notebook.Entry? = null
+            for ((w2, e2) in seen) {
+                if (group(e.q) != group(e2.q)) continue
+                if (group(e.q) == "b") { val s1 = SHA.find(e.a)?.groupValues?.get(1); if (s1 != null && s1 == SHA.find(e2.a)?.groupValues?.get(1)) { k = e2; break }; continue }
+                if (w.size < 4 || w2.size < 4) continue
+                val c = w.count { it in w2 }
+                if (c.toDouble() / (w.size + w2.size - c) >= 0.6 || c.toDouble() / minOf(w.size, w2.size) >= 0.8) { k = e2; break }
+            }
+            if (k == null) seen.add(w to e) else keeperOf[e.q] = k
+        }
+        return list.map { e ->
+            val b = body(e); val age = (now - e.t) / 86_400_000.0
+            val own = APP_PREFIX.none { e.q.startsWith(it) }
+            when {
+                (e.q.startsWith("BOT KING आज का हाल") || e.q.startsWith("BOT KING के ताज़ा")) && age > 7 -> Verdict(e, Kind.LOW, "7 दिन से पुराना दिन का हाल")
+                e.s > 0 || (own && !CHAT.containsMatchIn(b)) || RULE.containsMatchIn(b) -> Verdict(e, Kind.KEEP_RULE, if (e.s > 0) "आपका 👍" else if (own) "आपकी या ऐप की तय बात" else "नियम या फ़ैसला")
+                keeperOf[e.q] != null -> Verdict(e, Kind.DOUBLE, "यही बात: " + body(keeperOf[e.q]!!).take(80))
+                e.s < 0 || Notebook.isDenial(e.q + " " + e.a) -> Verdict(e, Kind.WRONG, if (e.s < 0) "आपका 👎" else "AI की 'मैं नहीं कर सकता' वाली बात")
+                CHAT.containsMatchIn(b) -> Verdict(e, Kind.LOW, "बीच की बातचीत")
+                e.q.startsWith("सीखा: ") && DAILY.containsMatchIn(b) -> Verdict(e, Kind.LOW, "एक दिन का हाल")
+                e.q.startsWith("BOT KING सुधार") && DOCS.containsMatchIn(b) -> Verdict(e, Kind.LOW, "सिर्फ़ docs/CI वाली पंक्ति (पूरा इतिहास GitHub पर)")
+                e.q.startsWith("सीखा: ") && PENDING.containsMatchIn(b) && age > 3 -> Verdict(e, Kind.DOUBT, "शायद अब पुरानी ('बाक़ी है' जैसी)")
+                else -> Verdict(e, Kind.KEEP, "")
+            }
+        }
+    }
+
+    /** Counts per kind, in a fixed order, for the screen and the report. */
+    fun counts(v: List<Verdict>): List<Pair<Kind, Int>> = Kind.values().map { k -> k to v.count { it.kind == k } }
+
+    /** Moves doubles, wrong and unneeded ones out (to the archive, with the reason). Doubtful ones stay. Returns how many moved. */
+    fun apply(nb: Notebook, now: Long = System.currentTimeMillis()): Int {
+        val v = judge(nb.all(), now)
+        return nb.moveOut(v.filter { it.kind == Kind.DOUBLE || it.kind == Kind.WRONG || it.kind == Kind.LOW }.associate { it.e.q to it.kind.hi + ": " + it.why })
+    }
+}

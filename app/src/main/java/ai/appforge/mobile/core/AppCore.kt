@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.75.0"
+        const val VERSION = "2.76.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -59,7 +59,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
         Regex("4g|ऐप|app|ओटा|ota|कोड|ci\\b", RegexOption.IGNORE_CASE).containsMatchIn(q) -> "4G AI"
         else -> "आम"
     }
-    internal val notebook by lazy { Notebook(prefs).also { nb -> nb.onChange = { MemorySync.schedule({ secrets.get("github") ?: "" }, nb) } } }
+    internal val notebook by lazy { Notebook(prefs, java.io.File(filesDir, "memory/notebook-archive.jsonl")).also { nb -> nb.onChange = { MemorySync.schedule({ secrets.get("github") ?: "" }, nb) } } }
     internal lateinit var content: LinearLayout
 
     /** One chat line: role user/model, src = rules/memory/web/ai/info, q = the question it answers. */
@@ -157,6 +157,12 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
             } catch (e: Throwable) { }
         }.start()
         Thread { try { MemorySync.restore(secrets.get("github") ?: "", notebook) } catch (e: Exception) { }
+            try {   // 2.76.0: the archive and the taught words come back / go up; then, once a day, the memory filter (only after a full backup)
+                val tk = secrets.get("github") ?: ""
+                MemorySync.archiveSync(tk, notebook); MemorySync.learnedSync(tk, prefs)
+                val line = MemorySync.filterIfDue(tk, notebook, prefs)
+                if (line.startsWith("🧹")) journalNote(line)
+            } catch (e: Exception) { }
             try {   // 2.72.0: saved lists and settings: back after a reinstall, and backed up every 6 hours
                 val tk = secrets.get("github") ?: ""
                 MemorySync.settingsRestore(tk, prefs)

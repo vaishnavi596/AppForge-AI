@@ -1006,5 +1006,20 @@ internal fun AppCore.screenDemo() {
         }, 400)
         "strip_stop" -> { GhJob.keepLast(prefs, j.copy(at = System.currentTimeMillis() - 2 * 60_000L), "stopped", "चाबी को निजी रेपो 4g-ai-memory नहीं दिखता"); renderHome() }
         "strip_done" -> { GhJob.keepLast(prefs, j.copy(at = System.currentTimeMillis() - 9 * 60_000L), "ready", ""); renderHome() }
+        "memory", "taken", "memhome" -> {   // 2.76.0: a sample memory (marked नमूना) to picture the याद screen, its filter and "हटाई हुई याद"
+            val now = System.currentTimeMillis(); val d = 86_400_000L
+            val sample = listOf(
+                Triple("सीखा: नमूना टाइमआउट 1", "[4G AI • 12 दिस॰] नमूना: सर्वर टाइमआउट 90 से 45 सेकंड घटाया गया AiClient.kt", 18),
+                Triple("सीखा: नमूना टाइमआउट 2", "[4G AI • 13 दिस॰] नमूना: सर्वर टाइमआउट 90 से 45 सेकंड घटाया गया (AiClient.kt)", 17),
+                Triple("सीखा: नमूना पहुँच", "नमूना: सहायक GitHub खाता एक्सेस नहीं कर सकता", 16),
+                Triple("सीखा: नमूना घाटा", "[BOT KING • 17 दिस॰] नमूना: बोट किंग V3 में आज ₹2,510 का नेट नुकसान हुआ है।", 13),
+                Triple("सीखा: नमूना चारों", "[4G AI • 12 दिस॰] नमूना: \"चारों से:\" कमांड Commands.kt में नहीं — जोड़ना होगा", 18),
+                Triple("सीखा: नमूना छूना", "नमूना: TV और BOT KING को नहीं छूना।", 18),
+                Triple("सीखा: नमूना टोकन", "[BOT KING • 15 दिस॰] नमूना: धन टोकन रोज़ एक्सपायर होता है, सुबह 7 बजे ऑटो-रिन्यूअल", 15),
+                Triple("BOT KING सुधार: नमूना B688", "नमूना B688: the five a day come from every share with clean data (2026-12-24, f999560)", 6))
+            if (notebook.all().none { it.q.contains("नमूना") }) notebook.mergeFrom(sample.map { (q, a, ago) -> Notebook.Entry(q, a, now - ago * d) })
+            if (demo == "taken") { MemFilter.apply(notebook, now); notebook.remove("BOT KING सुधार: नमूना B688") }
+            when (demo) { "memory" -> renderNotebook(); "taken" -> renderTakenMemory(); else -> renderHome() }
+        }
     }
 }

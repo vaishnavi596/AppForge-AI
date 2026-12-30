@@ -51,6 +51,15 @@ jobs:
         env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
         run: |
           curl -sf -o /dev/null -H "Authorization: Bearer $T" https://api.github.com/repos/vaishnavi596/volume-king/contents/backend
+      - name: "चाबी: volume-king में लिखने का हक़"
+        if: always()
+        env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
+        # 2.76.0: asks GitHub for a branch WITHOUT the commit it must point to. GitHub checks the right first and only then the
+        # request, so 422 = the key may write (nothing is made), 403/404 = volume-king is not among the key's repositories.
+        run: |
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" https://api.github.com/repos/vaishnavi596/volume-king/git/refs -d '{"ref":"refs/heads/self/00000000-000000"}')
+          echo "GitHub: HTTP $c"
+          test "$c" = 422 || { echo "::error::volume-king चाबी में चुना नहीं गया"; exit 1; }
       - name: "चाबी: BOT KING की जाँच पढ़ना"
         if: always()
         env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
