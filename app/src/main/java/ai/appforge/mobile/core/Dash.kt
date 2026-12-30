@@ -66,6 +66,8 @@ internal fun AppCore.renderHome() {   // 2.75.0: look B: raised coloured cards, 
     Look.light = prefs.getString("home_look", "dark") == "light"
     base("4G AI", "", "home")
     content.setBackgroundColor(Look.PAGE)
+    (content.parent as? View)?.setBackgroundColor(Look.PAGE)   // the space below the cards too (light set)
+    ((content.parent as? View)?.parent as? View)?.setBackgroundColor(Look.PAGE)
     content.setPadding(dp(8), dp(8), dp(8), dp(12))
     // 1) the GitHub job strip (hidden when no job ran in the last 2 hours)
     content.addView(ghStripView())
