@@ -956,6 +956,7 @@ internal fun AppCore.ghStripFill(s: GhJob.Strip?, readAgo: String) {
             "stop" -> { btns.addView(action("↻ फिर करो") { quickSend("GitHub काम फिर करो") }); btns.addView(action("🔑 चाबी जाँचो") { quickSend("GitHub चाबी जाँचो") }) }
         }
         btns.addView(action("🕑 पिछले काम") { quickSend("GitHub काम सूची") })
+        if (s.state == "stop" || s.state == "done") btns.addView(action("✕") { GhJob.hideEnded(prefs); ghStripFill(null, "") })   // 2.77.0: close a finished strip
         c.addView(btns)
         if (readAgo.isNotBlank()) c.addView(label(readAgo, 10f, Look.INK2))
     }

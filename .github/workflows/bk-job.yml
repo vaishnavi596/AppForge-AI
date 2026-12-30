@@ -54,12 +54,18 @@ jobs:
       - name: "चाबी: volume-king में लिखने का हक़"
         if: always()
         env: { T: "${{ secrets.BK_JOB_TOKEN }}" }
-        # 2.76.0: asks GitHub for a branch WITHOUT the commit it must point to. GitHub checks the right first and only then the
-        # request, so 422 = the key may write (nothing is made), 403/404 = volume-king is not among the key's repositories.
+        # 2.77.0: the same request the job makes: a self/<time> branch at the head of BOT KING's pilot branch, deleted at once.
+        # (2.76.0 sent no commit, so GitHub never ran its Workflows check: pilot carries other workflow files than main, and a
+        # fine-grained key then needs "Workflows: Read and write" to make that branch.) Prints GitHub's own answer.
         run: |
-          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" https://api.github.com/repos/vaishnavi596/volume-king/git/refs -d '{"ref":"refs/heads/self/00000000-000000"}')
-          echo "GitHub: HTTP $c"
-          test "$c" = 422 || { echo "::error::volume-king चाबी में चुना नहीं गया"; exit 1; }
+          H=(-s -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json")
+          P=pilot/v1-pure-original-clone-phone-20261120
+          sha=$(curl "${H[@]}" "https://api.github.com/repos/vaishnavi596/volume-king/git/ref/heads/$P" | python3 -c "import json,sys;print(json.load(sys.stdin)['object']['sha'])") || { echo "::error::pilot शाखा नहीं पढ़ी गई"; exit 1; }
+          b="self/$(TZ=Asia/Kolkata date +%Y%m%d-%H%M%S)"
+          c=$(curl "${H[@]}" -o /tmp/ref.json -w '%{http_code}' -X POST https://api.github.com/repos/vaishnavi596/volume-king/git/refs -d "{\"ref\":\"refs/heads/$b\",\"sha\":\"$sha\"}")
+          echo "GitHub: HTTP $c $(python3 -c "import json;print(json.load(open('/tmp/ref.json')).get('message',''))" 2>/dev/null)"
+          if [ "$c" = 201 ]; then curl "${H[@]}" -o /dev/null -X DELETE "https://api.github.com/repos/vaishnavi596/volume-king/git/refs/heads/$b"; exit 0; fi
+          echo "::error::चाबी में Workflows: Read and write चाहिए"; exit 1
       - name: "चाबी: BOT KING की जाँच पढ़ना"
         if: always()
         env: { T: "${{ secrets.BK_JOB_TOKEN }}" }

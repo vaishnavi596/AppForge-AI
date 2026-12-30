@@ -105,7 +105,44 @@ class KeyCheck276Test {
             {"name":"चाबी: volume-king में लिखने का हक़","conclusion":"failure"},{"name":"चाबी: 4g-ai-memory में लिखना","conclusion":"success"}]}]}"""
         val t = GhJob.keyCheckText(jobs, "2027-03-30")
         assertTrue(t, t.startsWith("✕"))
-        assertTrue(t, t.contains("✕ volume-king में लिखने का हक़ → volume-king चाबी में चुना नहीं गया"))
-        assertEquals("volume-king चाबी में चुना नहीं गया (चाबी के Repository access में volume-king जोड़ें)", GhJob.stopReason(jobs))
+        assertTrue(t, t.contains("✕ volume-king में लिखने का हक़ → चाबी volume-king में अपनी शाखा नहीं बना सकती"))
+        assertTrue(GhJob.stopReason(jobs)!!.contains("Workflows"))
+    }
+}
+
+class RefHint277Test {
+    @Test fun hints() {
+        assertTrue(SelfEdit.refHint(403, "Resource not accessible by personal access token").contains("Workflows"))
+        assertTrue(SelfEdit.refHint(404, "Not Found").contains("Repository access"))
+        assertTrue(SelfEdit.refHint(403, "refused by the job's write guard").contains("ताले"))
+    }
+}
+
+class StripClose277Test {
+    private fun prefsWith(end: String): RealPrefs {
+        val p = RealPrefs()
+        val j = GhJob.Job("20261230-165935", "VIX लाइन ठीक करो", "backend/server_report.py", "sent", System.currentTimeMillis() - 5 * 60_000L)
+        GhJob.keepLast(p, j, end, if (end == "stopped") "चाबी" else "")
+        return p
+    }
+    @Test fun closeHidesOnlyThatStrip() {
+        val p = prefsWith("failed")
+        assertNotNull(GhJob.endedStrip(p))
+        GhJob.hideEnded(p)
+        assertNull(GhJob.endedStrip(p))
+        // a newer job's strip shows again
+        val j2 = GhJob.Job("20261230-175000", "VIX लाइन ठीक करो", "backend/server_report.py", "sent", System.currentTimeMillis() - 60_000L)
+        GhJob.keepLast(p, j2, "ready", "")
+        assertNotNull(GhJob.endedStrip(p))
+    }
+    @Test fun passedKeyCheckClearsAStopButNotADone() {
+        val p = prefsWith("failed")
+        GhJob.clearStopAfterCheck(p, "✕ GitHub काम-चाबी में कमी है:")
+        assertNotNull(GhJob.endedStrip(p))
+        GhJob.clearStopAfterCheck(p, "✔ GitHub काम-चाबी ठीक है:")
+        assertNull(GhJob.endedStrip(p))
+        val d = prefsWith("ready")
+        GhJob.clearStopAfterCheck(d, "✔ GitHub काम-चाबी ठीक है:")
+        assertNotNull(GhJob.endedStrip(d))
     }
 }

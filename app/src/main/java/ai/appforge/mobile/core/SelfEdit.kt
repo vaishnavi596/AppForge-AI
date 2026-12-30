@@ -267,6 +267,14 @@ object SelfEdit {
     }
 
     /** 2.74.0: set only by the GitHub job runner (tools/bkjob). Every write (not GET) must pass it, or it is refused before it leaves. */
+    /** 2.77.0: what to fix when GitHub refuses to make the self/ branch. A fine-grained key needs Workflows (write) as well as Contents
+     *  (write) here, because BOT KING's pilot branch carries other workflow files than its main branch (30 Dec: 403 with both other rights in place). */
+    fun refHint(code: Int, said: String): String = when {
+        said.contains("guard") -> "ऐप के अपने ताले ने रोका (यह ऐप की ग़लती है, चाबी की नहीं)।"
+        code == 404 -> "चाबी को यह रेपो नहीं दिखता: चाबी के Repository access में इसे चुनें।"
+        else -> "चाबी में Permissions → Workflows को Read and write करें (Contents भी Read and write रहे, और यह रेपो चुना हो)।"
+    }
+
     @Volatile var writeGuard: ((String, String, String?) -> Boolean)? = null
 
     /** 2.74.0: the GitHub job may write only: a self/ branch in BOT KING (make, fill, delete) and jobs/ + the try log in the private memory repo. */
@@ -475,8 +483,10 @@ object SelfEdit {
         val sha = JSONObject(rt).getJSONObject("object").getString("sha")
         val branch = "self/" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         job?.let { saveJob(it.copy(branch = branch)) }   // 2.72.6: noted before it exists, so a half-made branch is found and removed after a restart
-        val (bc, _) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
-        if (bc == 403 || bc == 404) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई: " + t.repo.substringAfter("/") + " चाबी में चुना नहीं गया, या उसमें लिखने का हक़ नहीं। कुछ नहीं बदला।", "नई शाखा HTTP $bc; चाबी के Repository access में यह रेपो जोड़ें (Contents: Read and write)")   // 2.76.0: the 30 Dec job said 'write right' while the repo was not selected
+        val (bc, bt) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
+        val ghSaid = try { JSONObject(bt).optString("message") } catch (e: Exception) { "" }   // 2.77.0: GitHub's own reason goes into the message
+        if (bc == 403 || bc == 404) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई (" + t.repo.substringAfter("/") + ")। कुछ नहीं बदला।\n" + refHint(bc, ghSaid),
+            "नई शाखा HTTP $bc" + (if (ghSaid.isNotBlank()) "; GitHub: " + ghSaid.take(160) else ""))   // 2.76.0: the 30 Dec job said 'write right' while the repo was not selected
         if (bc != 201) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई। सेटिंग → चाबियाँ में GitHub चाबी को लिखने की अनुमति चाहिए। कुछ नहीं बदला।", "नई शाखा HTTP $bc; टोकन में 'Contents: Read and write'")
         val changed = ArrayList<String>()
         val summary = plan.optString("summary", request)   // 2.73.7: which AI wrote it goes behind "और जानकारी", not into every line the owner reads
