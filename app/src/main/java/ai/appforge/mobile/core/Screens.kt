@@ -168,20 +168,30 @@ internal fun AppCore.renderNotebook() {
     val taken = notebook.taken()
     content.addView(label("चालू याद " + notebook.all().size + "/" + Notebook.KEEP + " • संग्रह में " + notebook.archive().size + " • कुल " + notebook.total() + " (कुछ भी मिटता नहीं; पुरानी बातें संग्रह में रहती हैं और खोज में काम आती हैं)", 12f, MUTED))
     prefs.getString("memfilter_last", "")?.takeIf { it.isNotBlank() }?.let { content.addView(label(it + " • " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("hi", "IN")).format(java.util.Date(prefs.getLong("memfilter_at", 0L))), 12f, MUTED)) }
-    val verdicts = MemFilter.judge(notebook.all())
-    content.addView(label("छँटाई की परख: " + MemFilter.counts(verdicts).joinToString(" • ") { it.first.hi + " " + it.second }, 12f, MUTED))
+    // 2.78.0: with up to 2,000 memories the check runs off the screen's thread (the page opens at once; the counts follow a moment later)
+    val judgeLine = label("छँटाई की परख: गिन रहा है…", 12f, MUTED)
+    content.addView(judgeLine)
     content.addView(row(action("🧹 अभी छाँटो (पहले बैकअप)") {
         bk.text = "पहले पूरा बैकअप, फिर छँटाई…"
         Thread { val r = try { MemorySync.filterIfDue(secrets.get("github") ?: "", notebook, prefs, force = true) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
             runOnUiThread { toast(r.take(120)); renderNotebook() } }.start()
     }, action("🗂 हटाई हुई याद (" + taken.size + ")") { renderTakenMemory() }))
-    val doubt = verdicts.filter { it.kind == MemFilter.Kind.DOUBT }
-    if (doubt.isNotEmpty()) {
-        val dc = card()
-        dc.addView(label("❔ ये " + doubt.size + " बातें शायद अब पुरानी हैं; आप तय करें (हटाने पर भी 'हटाई हुई याद' में रहेंगी)", 13f, GOLD, true))
-        doubt.take(10).forEach { v -> dc.addView(label("• " + MemFilter.body(v.e).take(160), 12f)); dc.addView(row(action("रखो") { notebook.mark(v.e.q, 1); renderNotebook() }, action("हटाओ") { notebook.moveOut(mapOf(v.e.q to "शक वाली: आपने हटाई")); renderNotebook() })) }
-        content.addView(dc)
-    }
+    val doubtBox = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+    content.addView(doubtBox)
+    val snap = notebook.all()
+    Thread {
+        val verdicts = try { MemFilter.judgeCached(snap) } catch (e: Exception) { emptyList() }
+        runOnUiThread {
+            judgeLine.text = "छँटाई की परख: " + MemFilter.counts(verdicts).joinToString(" • ") { it.first.hi + " " + it.second }
+            val doubt = verdicts.filter { it.kind == MemFilter.Kind.DOUBT }
+            if (doubt.isNotEmpty()) {
+                val dc = card()
+                dc.addView(label("❔ ये " + doubt.size + " बातें शायद अब पुरानी हैं; आप तय करें (हटाने पर भी 'हटाई हुई याद' में रहेंगी)", 13f, GOLD, true))
+                doubt.take(10).forEach { v -> dc.addView(label("• " + MemFilter.body(v.e).take(160), 12f)); dc.addView(row(action("रखो") { notebook.mark(v.e.q, 1); renderNotebook() }, action("हटाओ") { notebook.moveOut(mapOf(v.e.q to "शक वाली: आपने हटाई")); renderNotebook() })) }
+                doubtBox.addView(dc)
+            }
+        }
+    }.start()
     val all = notebook.all().reversed()
     val items = all.take(60)
     if (items.isEmpty()) content.addView(label("अभी कुछ सेव नहीं है।", 13f, MUTED))

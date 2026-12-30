@@ -23,22 +23,70 @@ object MemFilter {
     private fun group(q: String) = when { q.startsWith("सीखा: ") -> "s"; q.startsWith("BOT KING सुधार") -> "b"; else -> "o" }
 
     fun judge(list: List<Notebook.Entry>, now: Long = System.currentTimeMillis()): List<Verdict> {
+        val keeperOf = doubles(list)
+        return verdicts(list, keeperOf, now)
+    }
+
+    /** 2.78.0: the memory page asks again after each press; the same list is not checked twice. */
+    @Volatile private var lastIn: List<Notebook.Entry>? = null
+    @Volatile private var lastOut: List<Verdict> = emptyList()
+    @Volatile private var lastDay = 0L
+    fun judgeCached(list: List<Notebook.Entry>, now: Long = System.currentTimeMillis()): List<Verdict> {
+        val day = now / 3_600_000L
+        val li = lastIn
+        if (li != null && day == lastDay && li == list) return lastOut
+        val out = judge(list, now); lastIn = list.toList(); lastOut = out; lastDay = day
+        return out
+    }
+
+    /** For each double, the entry that stays (the newer one). */
+    fun doubles(list: List<Notebook.Entry>): Map<String, Notebook.Entry> {
         val keeperOf = HashMap<String, Notebook.Entry>()
+        // 2.78.0: so 2,000+ entries are checked quickly, a pair is only compared when it can be a double at all: two notes that are doubles share at least
+        // three quarters of the smaller one's words, so they must share one of their rarer words (a "prefix" index). Same result as the old pair-by-pair way.
         val seen = ArrayList<Pair<Set<String>, Notebook.Entry>>()
-        for (e in list.sortedByDescending { it.t }) {   // newest first: the newer (or the one seen first) is the one that stays
-            val b = body(e)
+        val bySha = HashMap<String, Notebook.Entry>()
+        val prep = list.sortedByDescending { it.t }.map { e -> val b = body(e); Triple(e, b, Notebook.words(b)) }
+        val df = HashMap<String, Int>(); prep.forEach { (_, _, w) -> w.forEach { df[it] = (df[it] ?: 0) + 1 } }
+        val order = compareBy<String>({ df[it] ?: 0 }, { it })
+        val prefIdx = HashMap<String, HashMap<String, MutableList<Int>>>()   // group -> rare word -> seen indexes
+        val fullIdx = HashMap<String, HashMap<String, MutableList<Int>>>()   // group -> any word -> seen indexes
+        fun need(n: Int) = kotlin.math.ceil(0.75 * n - 1e-9).toInt()
+        for ((e, b, w) in prep) {   // newest first: the newer (or the one seen first) is the one that stays
             if (CHAT.containsMatchIn(b) || Notebook.isDenial(e.q + " " + e.a)) continue
-            val w = Notebook.words(b)
+            val g = group(e.q)
             var k: Notebook.Entry? = null
-            for ((w2, e2) in seen) {
-                if (group(e.q) != group(e2.q)) continue
-                if (group(e.q) == "b") { val s1 = SHA.find(e.a)?.groupValues?.get(1); if (s1 != null && s1 == SHA.find(e2.a)?.groupValues?.get(1)) { k = e2; break }; continue }
-                if (w.size < 4 || w2.size < 4) continue
-                val c = w.count { it in w2 }
-                if (c.toDouble() / (w.size + w2.size - c) >= 0.6 || c.toDouble() / minOf(w.size, w2.size) >= 0.8) { k = e2; break }
+            val sorted = if (g != "b" && w.size >= 4) w.sortedWith(order) else emptyList()
+            if (g == "b") {
+                val s1 = SHA.find(e.a)?.groupValues?.get(1)
+                if (s1 != null) { k = bySha[s1]; if (k == null) bySha[s1] = e }
+            } else if (w.size >= 4) {
+                val cand = HashSet<Int>()
+                prefIdx[g]?.let { ix -> for (x in w) ix[x]?.let { cand.addAll(it) } }   // notes no bigger than this one
+                fullIdx[g]?.let { ix -> for (x in sorted.take(w.size - need(w.size) + 1)) ix[x]?.let { l -> l.forEach { i -> if (seen[i].first.size > w.size) cand.add(i) } } }   // bigger notes
+                var best = Int.MAX_VALUE
+                for (i in cand) {
+                    if (i >= best) continue
+                    val w2 = seen[i].first
+                    if (w2.size < 4) continue
+                    val c = w.count { it in w2 }
+                    if (c.toDouble() / (w.size + w2.size - c) >= 0.6 || c.toDouble() / minOf(w.size, w2.size) >= 0.8) best = i
+                }
+                if (best != Int.MAX_VALUE) k = seen[best].second
             }
-            if (k == null) seen.add(w to e) else keeperOf[e.q] = k
+            if (k == null) {
+                seen.add(w to e)
+                if (g != "b" && w.size >= 4) {
+                    val i = seen.size - 1
+                    val pi = prefIdx.getOrPut(g) { HashMap() }; sorted.take(w.size - need(w.size) + 1).forEach { x -> pi.getOrPut(x) { ArrayList() }.add(i) }
+                    val fi = fullIdx.getOrPut(g) { HashMap() }; w.forEach { x -> fi.getOrPut(x) { ArrayList() }.add(i) }
+                }
+            } else keeperOf[e.q] = k
         }
+        return keeperOf
+    }
+
+    private fun verdicts(list: List<Notebook.Entry>, keeperOf: Map<String, Notebook.Entry>, now: Long): List<Verdict> {
         return list.map { e ->
             val b = body(e); val age = (now - e.t) / 86_400_000.0
             val own = APP_PREFIX.none { e.q.startsWith(it) }

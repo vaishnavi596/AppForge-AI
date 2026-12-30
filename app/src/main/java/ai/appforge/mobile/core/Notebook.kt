@@ -203,8 +203,8 @@ class Notebook(private val prefs: SharedPreferences, @Volatile var archiveFile: 
     companion object {
         private val DENIAL = Regex("(नहीं|न)\\s*(देख|कर|पढ़|खोल|चला)\\s*(सकता|सकती|पाता)|एक्सेस\\s*(नहीं|नही)|कोई\\s*एक्सेस|यहाँ\\s*पेस्ट|पेस्ट\\s*कर|no access|cannot access|can't access|स्थायी\\s*मेमोरी\\s*नहीं|मेमोरी\\s*बैंक\\s*नहीं", RegexOption.IGNORE_CASE)
         fun isDenial(t: String) = DENIAL.containsMatchIn(t)
-        /** 2.76.0: the active list (in the app's settings store); the rest lives in the archive. Measured: a search over 20,000 entries stays far under a tenth of a second. */
-        const val KEEP = 500
+        /** The active list (in the app's settings store); the rest lives in the archive. 2.76.0: 500; 2.78.0: 2,000 (the owner's wish). Only the few that fit a question go to an AI. */
+        const val KEEP = 2000
 
         fun archJson(x: Archived): String = JSONObject().put("q", x.e.q).put("a", x.e.a).put("t", x.e.t).put("s", x.e.s).put("w", x.w).put("at", x.at).toString()
         fun archLine(l: String): Archived? = try { if (l.isBlank()) null else JSONObject(l).let { o -> Archived(Entry(o.getString("q"), o.getString("a"), o.optLong("t"), o.optInt("s")), o.optString("w", "old"), o.optLong("at")) } } catch (e: Exception) { null }
