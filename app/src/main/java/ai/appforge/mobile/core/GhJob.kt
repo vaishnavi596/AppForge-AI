@@ -220,6 +220,7 @@ object GhJob {
     fun endedStrip(p: android.content.SharedPreferences?, now: Long = System.currentTimeMillis()): Strip? {
         val l = last(p) ?: return null
         if (now - l.optLong("endAt") > 2 * 3600_000L) return null
+        if (p != null && p.getString(HIDE, "") == l.optString("id") + "@" + l.optLong("endAt")) return null   // 2.77.0: the owner closed it (✕), or a fully passed key check cleared a stop
         val j = fromJson(l.toString()) ?: return null
         val mins = ((l.optLong("endAt") - j.at) / 60000L).coerceAtLeast(0)
         return when (l.optString("end")) {
@@ -262,7 +263,18 @@ object GhJob {
         val (sc, st) = call("GET", "https://api.github.com/repos/$MEM/contents/" + statusPath(id), gh)
         val exp = if (sc == 200) try { JSONObject(String(Base64.decode(JSONObject(st).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)).optString("expiry").take(10) } catch (e: Exception) { "" } else ""
         if (exp.length == 10) p.edit().putString(KEY_EXP, exp).apply()
-        return keyCheckText(jt, exp)
+        return keyCheckText(jt, exp).also { clearStopAfterCheck(p, it) }
+    }
+
+    /** 2.77.0: hides the finished strip of the last job (it stays in "पिछले काम"). */
+    const val HIDE = "ghjob_strip_hidden"
+    fun hideEnded(p: android.content.SharedPreferences?) { val l = last(p) ?: return; p?.edit()?.putString(HIDE, l.optString("id") + "@" + l.optLong("endAt"))?.apply() }
+
+    /** 2.77.0: after a key check with no ✕, a stopped or failed strip is old news; a finished (✔) one stays until closed. */
+    fun clearStopAfterCheck(p: android.content.SharedPreferences?, checkText: String) {
+        if (!checkText.startsWith("✔")) return
+        val l = last(p) ?: return
+        if (l.optString("end") != "ready") hideEnded(p)
     }
 
     fun keyCheckText(jobsJson: String, expiry: String): String {

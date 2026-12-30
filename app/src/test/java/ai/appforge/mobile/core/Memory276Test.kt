@@ -117,3 +117,32 @@ class RefHint277Test {
         assertTrue(SelfEdit.refHint(403, "refused by the job's write guard").contains("ताले"))
     }
 }
+
+class StripClose277Test {
+    private fun prefsWith(end: String): RealPrefs {
+        val p = RealPrefs()
+        val j = GhJob.Job("20261230-165935", "VIX लाइन ठीक करो", "backend/server_report.py", "sent", System.currentTimeMillis() - 5 * 60_000L)
+        GhJob.keepLast(p, j, end, if (end == "stopped") "चाबी" else "")
+        return p
+    }
+    @Test fun closeHidesOnlyThatStrip() {
+        val p = prefsWith("failed")
+        assertNotNull(GhJob.endedStrip(p))
+        GhJob.hideEnded(p)
+        assertNull(GhJob.endedStrip(p))
+        // a newer job's strip shows again
+        val j2 = GhJob.Job("20261230-175000", "VIX लाइन ठीक करो", "backend/server_report.py", "sent", System.currentTimeMillis() - 60_000L)
+        GhJob.keepLast(p, j2, "ready", "")
+        assertNotNull(GhJob.endedStrip(p))
+    }
+    @Test fun passedKeyCheckClearsAStopButNotADone() {
+        val p = prefsWith("failed")
+        GhJob.clearStopAfterCheck(p, "✕ GitHub काम-चाबी में कमी है:")
+        assertNotNull(GhJob.endedStrip(p))
+        GhJob.clearStopAfterCheck(p, "✔ GitHub काम-चाबी ठीक है:")
+        assertNull(GhJob.endedStrip(p))
+        val d = prefsWith("ready")
+        GhJob.clearStopAfterCheck(d, "✔ GitHub काम-चाबी ठीक है:")
+        assertNotNull(GhJob.endedStrip(d))
+    }
+}
