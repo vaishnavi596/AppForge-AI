@@ -476,6 +476,7 @@ object SelfEdit {
         val branch = "self/" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         job?.let { saveJob(it.copy(branch = branch)) }   // 2.72.6: noted before it exists, so a half-made branch is found and removed after a restart
         val (bc, _) = call("POST", "https://api.github.com/repos/${t.repo}/git/refs", gh, JSONObject().put("ref", "refs/heads/$branch").put("sha", sha).toString())
+        if (bc == 403 || bc == 404) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई: " + t.repo.substringAfter("/") + " चाबी में चुना नहीं गया, या उसमें लिखने का हक़ नहीं। कुछ नहीं बदला।", "नई शाखा HTTP $bc; चाबी के Repository access में यह रेपो जोड़ें (Contents: Read and write)")   // 2.76.0: the 30 Dec job said 'write right' while the repo was not selected
         if (bc != 201) return Plain.more("⚠ GitHub पर बदलाव रखने की जगह नहीं बन पाई। सेटिंग → चाबियाँ में GitHub चाबी को लिखने की अनुमति चाहिए। कुछ नहीं बदला।", "नई शाखा HTTP $bc; टोकन में 'Contents: Read and write'")
         val changed = ArrayList<String>()
         val summary = plan.optString("summary", request)   // 2.73.7: which AI wrote it goes behind "और जानकारी", not into every line the owner reads

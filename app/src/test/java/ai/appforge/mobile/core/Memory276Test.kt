@@ -98,3 +98,14 @@ class Memory276Test {
         assertTrue("search too slow: $ms ms", ms < 400)
     }
 }
+
+class KeyCheck276Test {
+    @Test fun volumeKingNotSelectedIsNamed() {
+        val jobs = """{"jobs":[{"steps":[{"name":"चाबी: है","conclusion":"success"},{"name":"चाबी: volume-king पढ़ना","conclusion":"success"},
+            {"name":"चाबी: volume-king में लिखने का हक़","conclusion":"failure"},{"name":"चाबी: 4g-ai-memory में लिखना","conclusion":"success"}]}]}"""
+        val t = GhJob.keyCheckText(jobs, "2027-03-30")
+        assertTrue(t, t.startsWith("✕"))
+        assertTrue(t, t.contains("✕ volume-king में लिखने का हक़ → volume-king चाबी में चुना नहीं गया"))
+        assertEquals("volume-king चाबी में चुना नहीं गया (चाबी के Repository access में volume-king जोड़ें)", GhJob.stopReason(jobs))
+    }
+}
