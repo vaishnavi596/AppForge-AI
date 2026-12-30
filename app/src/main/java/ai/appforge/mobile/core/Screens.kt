@@ -144,7 +144,7 @@ internal fun AppCore.renderReportCheck() {
 internal fun AppCore.renderNotebook() {
     base("याद (नोटबुक)", "AI/नेट के अच्छे जवाब '📌 याद रखो' से यहाँ आते हैं; अगली बार ऐप पहले यहीं ढूँढता है", "notebook")
     content.addView(row(action("+ खुद जोड़ें", true) { addNoteDialog() }, action("← होम") { renderHome() }))
-    val bk = label("बैकअप: " + MemorySync.status, 12f, MUTED)
+    val bk = label(MemorySync.status, 12f, MUTED)   // the status already starts with "बैकअप"
     content.addView(bk)
     if (review.lastList().isNotEmpty()) {
         val rc = card()
