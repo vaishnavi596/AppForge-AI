@@ -11,8 +11,8 @@ android {
         applicationId = "ai.appforge.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3.0"
+        versionCode = 15
+        versionName = "2.4.0"
         ndk {
             abiFilters += "arm64-v8a"   // shell 2.2.0: the phone AI engine ships only for 64-bit ARM phones
             if (project.hasProperty("test_x86")) abiFilters += "x86_64"   // shell 2.3.0: emulator check of the engine start only (CI), never in a released APK

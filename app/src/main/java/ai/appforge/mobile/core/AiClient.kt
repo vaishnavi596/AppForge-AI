@@ -30,7 +30,8 @@ object AiClient {
     private val SYSTEM: String get() = SYSTEM_BASE + phoneNow
     private const val SYSTEM_BASE = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। पहली पंक्ति में सिर्फ़ नतीजा (हुआ / नहीं हुआ / क्या मिला), कुल 3-4 पंक्ति से ज़्यादा नहीं; क्या-क्या पढ़ा, कौन-से चरण चले, कितनी रिपोर्ट देखीं — यह तभी बताएँ जब मालिक पूछे। " +
         "जहाँ ताज़ा जानकारी चाहिए वहाँ वेब-सर्च का इस्तेमाल करें और अंदाज़े को तथ्य की तरह न लिखें। " +
-        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
+        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें। " +
+        "अपने शब्दों में सोचकर जवाब दें: रटी लाइनें ('हाँ, लागू करें' जैसी) न लिखें; जहाँ काम का हो, अपनी राय एक लाइन में दें और ग़लत बात हो तो साफ़ बताएँ; बात अधूरी या दो मतलब वाली हो तो अंदाज़ा न लगाएँ, आख़िर में एक छोटा सवाल पूछें।" + ABILITIES
 
     /** Gemini says 503 when it is busy for a moment: wait and try again (twice) before giving up. */
     private fun geminiRetry(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean): AiAnswer {
@@ -179,6 +180,24 @@ object AiClient {
         } catch (e: Exception) {
             AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName} ($model)")
         } finally { conn.disconnect() }
+    }
+
+    /** 2.79.0: one request with a recording (or any inline file) and a text, JSON answer. Used by the new hearing (Sun): Gemini hears the owner's voice itself. */
+    fun geminiMedia(apiKey: String, mime: String, b64: String, prompt: String, system: String, model: String = DEFAULT_MODEL, readMs: Int = 60000): AiAnswer {
+        val parts = JSONArray().put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", b64))).put(JSONObject().put("text", prompt))
+        val gen = JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json").put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system)))).put("generationConfig", gen)
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = readMs; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8"); conn.setRequestProperty("x-goog-api-key", cleanKey(apiKey))
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) { val msg = try { JSONObject(raw).getJSONObject("error").optString("message") } catch (e: Exception) { raw.take(200) }; return AiAnswer("", emptyList(), if (code == 429) quotaKind(raw) + " ($model)" else explain(code, msg)) }
+            parse(raw)
+        } catch (e: Exception) { AiAnswer("", emptyList(), "नेटवर्क की गड़बड़ी: ${e.javaClass.simpleName} ($model)") } finally { conn.disconnect() }
     }
 
     private fun gemini(apiKey: String, model: String, history: List<ChatTurn>, webSearch: Boolean, system: String = SYSTEM, readMs: Int = 90000): AiAnswer {
@@ -417,7 +436,8 @@ object AiClient {
     fun openRouter(key: String, history: List<ChatTurn>): AiAnswer = OpenRouter.ask(key, history, SYSTEM_NV)
     private const val SYSTEM_NV_BASE = "आप AppForge AI हैं, मालिक के निजी सहायक। हमेशा सरल हिंदी में, छोटा और साफ़ जवाब दें। " +
         "आप ख़ुद वेब नहीं खोलते; ताज़ा भाव या ख़बर तभी बताएँ जब ऐप की नेट-खोज का नतीजा सबूत में हो, नहीं तो साफ़ कहें। अंदाज़े को तथ्य की तरह न लिखें। " +
-        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें।" + ABILITIES
+        "कोई कमांड या कोड सुझाएँ तो बताएँ कि वह क्या करेगा; ख़तरनाक काम (मिटाना, बंद करना) पर साफ़ चेतावनी दें। " +
+        "अपने शब्दों में सोचकर जवाब दें: रटी लाइनें ('हाँ, लागू करें' जैसी) न लिखें; जहाँ काम का हो, अपनी राय एक लाइन में दें और ग़लत बात हो तो साफ़ बताएँ; बात अधूरी या दो मतलब वाली हो तो अंदाज़ा न लगाएँ, आख़िर में एक छोटा सवाल पूछें।" + ABILITIES
 
     /** Route A: Hindi straight to Nemotron. */
     /** 2.13.1: quick everyday questions go to a fast model (about 3-6 s); the big 550B model (20-55 s) is kept for code/CI/BOT KING questions. */

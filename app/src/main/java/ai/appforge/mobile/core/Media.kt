@@ -45,11 +45,14 @@ import ai.appforge.mobile.core.AppCore.Companion.RED
 
 // 2.41.0: part of AppCore, moved into its own file so each file stays small enough for the app to read and change itself.
 
-internal fun AppCore.startVoice() {
+internal fun AppCore.startVoice() = startVoicePrompt("बोलिए… (रुकें तो 5 सेकंड तक सुनता रहेगा)")
+
+/** the phone's own speech service (the old way; 2.79.0 keeps it as the spare and for the hearing test). */
+internal fun AppCore.startVoicePrompt(prompt: String) {
     val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
     i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
     i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-    i.putExtra(RecognizerIntent.EXTRA_PROMPT, "बोलिए… (रुकें तो 5 सेकंड तक सुनता रहेगा)")
+    i.putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
     i.putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 5000L)   // 2.4.1: it used to stop at the first short pause
     i.putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 5000L)
     i.putExtra("android.speech.extra.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 15000L)
@@ -60,6 +63,7 @@ internal fun AppCore.startVoice() {
         startActivityForResult(i, voiceRequest)
     } catch (e: Exception) {
         toast("इस फ़ोन में बोलकर लिखना उपलब्ध नहीं")
+        if (parakh >= 0) parakhOld("")
     }
 }
 

@@ -95,7 +95,7 @@ internal fun AppCore.renderHome() {   // 2.75.0: look B: raised coloured cards, 
     ask.maxLines = 3
     ask.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     val go = action("भेजो", true) { val t = ask.text.toString().trim(); if (t.isNotEmpty()) chatWith(t, true) else renderChat() }
-    content.addView(row(ask, action("🎤") { renderChat(); startVoice() }, go))
+    content.addView(row(ask, action("🎤") { renderChat(); micPress() }, go))
     // 4) quick actions, three to a row, pressable
     content.addView(row3(homeButton(Look.INDIGO_H, "💬 चैट") { renderChat() }, homeButton(Look.INDIGO_H, "🔧 CI और मदद") { renderCi() }, homeButton(Look.VIOLET_H, "👑 BOT KING") { renderBotKing() }))
     content.addView(row3(homeButton(Look.TEAL_H, "📒 याद") { renderNotebook() }, homeButton(Look.SLATE_H, "⚙ सेटिंग") { renderSettings() }, homeButton(Look.CORAL_H, "📷 कैमरा") { renderChat(); capturePhoto() }))

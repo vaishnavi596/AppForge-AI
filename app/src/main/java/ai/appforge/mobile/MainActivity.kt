@@ -58,6 +58,15 @@ class MainActivity : Activity() {
         super.onBackPressed()
     }
 
+    /** shell v3: the answer to the microphone question goes to the core by name (an older core simply does not have it). */
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val c = core ?: return
+        try { c.javaClass.getMethod("onPermission", Int::class.javaPrimitiveType, IntArray::class.java).invoke(c, requestCode, grantResults) }
+        catch (e: NoSuchMethodException) { }
+        catch (t: Throwable) { ShellInfo.note("⚠ इजाज़त: " + (t.cause ?: t).javaClass.simpleName) }
+    }
+
     @Deprecated("plain Activity result handling")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
