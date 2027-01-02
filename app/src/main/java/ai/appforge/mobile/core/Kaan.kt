@@ -97,7 +97,7 @@ internal fun AppCore.recStop(use: Boolean, expect: String = "") {
         }
         runOnUiThread {
             chatInput?.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"
-            if (parakh >= 0) { parakhNewDone(heard?.text ?: ""); return@runOnUiThread }
+            if (parakh >= 0) { if (heard == null && parakhRows.isEmpty()) { parakhFail(err); return@runOnUiThread }; parakhNewDone(heard?.text ?: ("⚠ " + err.take(80))); return@runOnUiThread }
             if (heard == null) { toast("Gemini नहीं सुन पाया (" + err.take(60) + "): फ़ोन वाला सुनना"); startVoice(); return@runOnUiThread }
             val out = Awaaz.fix(heard.text, Samjho.learned)   // the owner's own fixes still apply
             val fld = chatInput ?: return@runOnUiThread
@@ -134,6 +134,12 @@ internal fun AppCore.parakhOld(text: String) {
     parakhRows.add(Triple(Sun.TEST10[i], parakhNew, text)); parakhNew = ""
     parakh = i + 1
     parakhNext()
+}
+
+/** 2.79.1: Gemini did not hear the very first sentence: stop at once with its own reason (no 10 sentences spoken for nothing). */
+internal fun AppCore.parakhFail(err: String) {
+    parakh = -1; parakhRows.clear(); parakhNew = ""
+    add(Msg("model", "🎤 सुनने की परख रोकी: Gemini ने पहला वाक्य नहीं सुना।\nवजह (Gemini का संदेश): " + err.take(200) + "\nयह संदेश मुझे भेज दें; तब तक 🎤 फ़ोन वाले पुराने तरीक़े से चलेगा।", "info"))
 }
 
 internal fun AppCore.parakhStop() {

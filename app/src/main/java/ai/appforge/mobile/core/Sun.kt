@@ -50,8 +50,17 @@ object Sun {
         "सिलीगुड़ी वाले होमस्टे का नक्शा दिखाओ",
     )
 
-    private fun norm(s: String): List<String> = s.lowercase().replace("़", "").replace(Regex("[ँं]"), "ं")
-        .split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }
+    /** 2.79.1: the same word in either script counts the same (Dhan = धन, CALL = कॉल …), else the score is unfairly low for both ways. */
+    private val SAME = listOf(
+        "बैंक निफ्टी" to "banknifty", "बैंकनिफ्टी" to "banknifty", "बोट किंग" to "bot king", "बॉट किंग" to "bot king", "गिट हब" to "github",
+        "निफ्टी" to "nifty", "निफटी" to "nifty", "कॉल" to "call", "काल" to "call", "धन" to "dhan", "सोल" to "sol", "इंडिया" to "india",
+        "विक्स" to "vix", "गिटहब" to "github", "सीआई" to "ci", "एआई" to "ai", "आई" to "ai", "4जी" to "4g", "टोकन" to "टोकन", "बोट" to "bot", "किंग" to "king",
+        "ख़त्म" to "खत्म", "सौदे" to "सौदे")
+    private fun norm(s: String): List<String> {
+        var t = " " + s.lowercase().replace("़", "").replace("ँ", "ं") + " "
+        for ((a, b) in SAME) t = t.replace(Regex("(?<![\\p{L}\\p{M}])" + Regex.escape(a.replace("़", "")) + "(?![\\p{L}\\p{M}])"), b)
+        return t.split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }
+    }
 
     /** share of the sentence's words heard right, 0..100 (order kept: a word counts once). */
     fun score(expected: String, got: String): Int {

@@ -183,9 +183,24 @@ object AiClient {
     }
 
     /** 2.79.0: one request with a recording (or any inline file) and a text, JSON answer. Used by the new hearing (Sun): Gemini hears the owner's voice itself. */
+    /** 2.79.1: models that refused the thinking setting ("invalid argument"); they are asked without it from then on. */
+    private val noThink = java.util.Collections.synchronizedSet(HashSet<String>())
+
     fun geminiMedia(apiKey: String, mime: String, b64: String, prompt: String, system: String, model: String = DEFAULT_MODEL, readMs: Int = 60000): AiAnswer {
+        // 2.79.1: on the owner's phone every recording came back empty: like the understanding step on 29 Dec, the model refuses
+        // "thinkingBudget 0" with "invalid argument". The same recording goes once more without it, and that model keeps it off.
+        if (model !in noThink) {
+            val a = geminiMedia0(apiKey, mime, b64, prompt, system, model, readMs, true)
+            if (a.error == null || !a.error.contains("invalid", true)) return a
+            noThink.add(model)
+        }
+        return geminiMedia0(apiKey, mime, b64, prompt, system, model, readMs, false)
+    }
+
+    private fun geminiMedia0(apiKey: String, mime: String, b64: String, prompt: String, system: String, model: String, readMs: Int, think0: Boolean): AiAnswer {
         val parts = JSONArray().put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", b64))).put(JSONObject().put("text", prompt))
-        val gen = JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json").put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        val gen = JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json")
+        if (think0) gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system)))).put("generationConfig", gen)
         val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection

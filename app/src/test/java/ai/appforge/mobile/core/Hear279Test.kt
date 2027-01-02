@@ -21,7 +21,7 @@ class Hear279Test {
 
     @Test fun scoreWords() {
         assertEquals(100, Sun.score("BOT KING की पूरी रिपोर्ट भेजो", "bot king की पूरी रिपोर्ट भेजो।"))
-        assertEquals(60, Sun.score("BOT KING की पूरी रिपोर्ट", "बोट किंग की पूरी रिपोर्ट"))
+        assertEquals(60, Sun.score("BOT KING की पूरी रिपोर्ट", "अच्छा सिंग की पूरी रिपोर्ट"))
         assertEquals(0, Sun.score("NIFTY", ""))
         assertTrue(Sun.table(listOf(Triple("a b", "a b", "a"))).contains("औसत: नया 100% • पुराना 50%"))
         assertEquals(10, Sun.TEST10.size)
@@ -54,5 +54,26 @@ class Hear279Test {
         println("OLDWAY " + ok + "/20")
         rows.forEach { println("OLDROW " + it.first.want + " <- " + it.second + " : " + it.first.said.take(50)) }
         assertTrue(ok < 20)
+    }
+}
+
+/** 2.79.1: fixes after the owner's first tests on the phone (understanding 15/20, new hearing always empty). */
+class Hear2791Test {
+    @Test fun scriptsCountTheSame() {
+        assertEquals(100, Sun.score("Dhan का टोकन कब ख़त्म होगा", "धन का टोकन कब खत्म होगा"))
+        assertEquals(100, Sun.score("BANKNIFTY का CALL वाला घाटा बताओ", "बैंक निफ्टी का कॉल वाला घाटा बताओ"))
+        assertEquals(100, Sun.score("क्रिप्टो पेज पर SOL का हेज देखो", "क्रिप्टो पेज पर सोल का हेज देखो"))
+        assertEquals(100, Sun.score("BOT KING की पूरी रिपोर्ट भेजो", "बोट किंग की पूरी रिपोर्ट भेजो"))
+        assertTrue(Sun.score("India VIX कितना है अभी", "इंडिया सिक्स कितना है अभी") in 70..90)   // "सिक्स" is still wrong
+    }
+
+    @Test fun case20AcceptsAYesWithACondition() {
+        val c = Samajh.TEST20.last()
+        assertTrue(Samajh.same(c.want, "yes_with", c.also)); assertTrue(Samajh.same(c.want, "answer", c.also)); assertFalse(Samajh.same(c.want, "work", c.also))
+    }
+
+    @Test fun promptHoldsNoTestSentence() {
+        for (c in Samajh.TEST20) assertFalse(c.said, Samajh.SYS.contains(c.said.trim('।', ' ')))
+        for (x in listOf("ठीक है, पर छोटा रखना", "दोनों में रखो", "वो जो कल वाला था", "वोडकिंग")) assertFalse(x, Samajh.SYS.contains(x))
     }
 }
