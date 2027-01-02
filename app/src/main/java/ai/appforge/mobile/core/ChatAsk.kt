@@ -129,6 +129,130 @@ internal fun AppCore.send() {
             }
         }
     }
+    // 2.79.0: hearing and understanding commands
+    val tc = text.trim('।', '.', ' ', '?', '!')
+    if (Regex("^(?:सुनने की परख|सुनने की जाँच|सुनना परखो)$").matches(tc)) { parakhStart(); return }
+    if (Regex("^(?:समझ की परख|समझ की जाँच|समझ परखो)$").matches(tc)) { samajhParakh(); return }
+    if (Regex("^(?:नया|पुराना) सुनना(?: चालू| बंद)?$").matches(tc)) {
+        val on = tc.startsWith("नया") != tc.endsWith("बंद"); prefs.edit().putBoolean("hear_gemini", on).apply()
+        add(Msg("model", if (on) "✓ 🎤 अब आपकी आवाज़ Gemini सुनेगा। फ़ोन वाला पुराना तरीक़ा: 🎤 को देर तक दबाएँ।" else "✓ 🎤 अब फ़ोन वाला पुराना सुनना चलेगा। वापस: नया सुनना", "info")); return
+    }
+    if (Regex("^(?:पढ़कर समझना|समझ) (?:चालू|बंद)$").matches(tc)) {
+        val on = tc.endsWith("चालू"); prefs.edit().putBoolean("samajh_on", on).apply()
+        add(Msg("model", if (on) "✓ अब हर संदेश पिछली बात के साथ पढ़कर समझूँगा।" else "✓ पढ़कर समझना बंद: संदेश पहले की तरह तय शब्दों से छँटेंगे। वापस: समझ चालू", "info")); return
+    }
+    // 2.79.0: the answer to one short question (often what a word means): kept in the word memory, then the first message goes on with it
+    val pc = pendingClarify
+    if (pc != null) {
+        pendingClarify = null
+        if (pc.second.isNotBlank() && text.trim().length in 2..200) { Samjho.load(prefs); Samjho.learn(pc.second, text.trim()); Samjho.save(prefs) }
+        val both = pc.first + "\n(मालिक ने बताया: " + text.trim() + ")"
+        if (readOn(both)) readFirst(both) else sendOn(both, null)
+        return
+    }
+    if (readOn(text)) { readFirst(text); return }
+    sendOn(text, null)
+}
+
+internal fun AppCore.readOn(text: String): Boolean = prefs.getBoolean("samajh_on", true) && (secrets.get("gemini") ?: "").isNotBlank() && Samajh.worth(text)
+
+/** 2.79.0: what is waiting right now, in a few words (the card, a change, the AI's last proposal or answer). */
+internal fun AppCore.openWork(): String {
+    val o = ArrayList<String>()
+    pendingIntent?.let { o.add("'मैंने यह समझा' कार्ड हाँ/नहीं के इंतज़ार में: " + it.second.want.ifBlank { it.first }.take(200)) }
+    pendingWork?.let { o.add("बदलाव हाँ के इंतज़ार में (" + it.first + "): " + it.second.lines().first().take(200)) }
+    SelfEdit.pending?.let { o.add("एक बना बदलाव 'लगाओ' के इंतज़ार में: " + it.summary.lines().first().take(120)) }
+    val last = chat.dropLast(1).lastOrNull { it.role == "model" }
+    if (last != null) { val pr = if (last.src == "ai") Brain.proposalOf(last.text) else null
+        o.add(if (pr != null) "AI का पिछला प्रस्ताव: " + pr.second.lines().first().take(200) else "ऐप का पिछला जवाब: " + last.text.replace("\n", " ").take(240)) }
+    return o.joinToString(" | ")
+}
+
+/** 2.79.0: one model reads the message with the talk and the open work, then the old path goes on with what it understood. */
+internal fun AppCore.readFirst(text: String) {
+    busy = true
+    chatInput?.hint = "🧠 समझ रहा हूँ…"
+    val recent = chat.dropLast(1).takeLast(8).filter { it.role == "user" || it.role == "model" }.map { (if (it.role == "user") "मालिक: " else "AI: ") + it.text }
+    val open = openWork()
+    Samjho.load(prefs)
+    val hints = Samjho.hints(text, 6)
+    val mem = try { notebook.relevant(text, 3).map { it.q.take(80) + ": " + it.a.take(120) } } catch (e: Exception) { emptyList() }
+    val uns = heardUnsure; heardUnsure = emptyList()
+    val key = secrets.get("gemini") ?: ""
+    Thread {
+        val r = try { samajhRead(key, Samajh.prompt(text, recent, open, hints, mem, uns)) } catch (e: Exception) { null }
+        runOnUiThread { busy = false; chatInput?.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"; sendOn(text, r) }
+    }.start()
+}
+
+internal fun samajhRead(key: String, prompt: String): Samajh.Read? {
+    for (m in listOf("gemini-flash-lite-latest", AiClient.DEFAULT_MODEL)) {
+        val a = AiClient.geminiSys(key, prompt, Samajh.SYS, m, 0, 15000)
+        val r = if (a.error == null) Samajh.parse(a.text) else null
+        if (r != null) return r
+    }
+    return null
+}
+
+/** 2.79.0: the 20 real sentences, old sorting against the new reading, on the owner's phone with the owner's Gemini key. */
+internal fun AppCore.samajhParakh() {
+    val key = secrets.get("gemini") ?: ""
+    if (key.isBlank()) { add(Msg("model", "समझ की परख के लिए Gemini चाबी चाहिए (सेटिंग → चाबियाँ → Gemini)।", "info")); return }
+    add(Msg("model", "🧠 समझ की परख शुरू: आपके 20 असली वाक्य, हर एक पर पुराना और नया तरीक़ा। लगभग 2 मिनट लगेंगे (मुफ़्त सीमा बचाने को हर वाक्य के बीच 5 सेकंड)।", "info"))
+    Thread {
+        val rows = ArrayList<Triple<Samajh.Case, String, String>>()
+        for (c in Samajh.TEST20) {
+            val r = try { samajhRead(key, Samajh.prompt(c.said, if (c.before.isBlank()) emptyList() else listOf(c.before), if (c.open) c.before else "", emptyList(), emptyList(), emptyList())) } catch (e: Exception) { null }
+            rows.add(Triple(c, Samajh.oldKind(c.said, c.open), r?.kind ?: "—"))
+            Thread.sleep(5000)
+        }
+        val t = Samajh.table(rows)
+        runOnUiThread { add(Msg("model", t, "info")); journalNote(t.lines().last().take(200)) }
+    }.start()
+}
+
+internal fun AppCore.sendOn(text0: String, r: Samajh.Read?) {
+    var text = text0
+    if (r != null) {
+        val hasOpen = pendingIntent != null || pendingWork != null
+        val prevAns = chat.dropLast(1).lastOrNull { it.role == "model" && it.src == "ai" }
+        val prop = prevAns?.let { Brain.proposalOf(it.text) }
+        when (r.kind) {
+            "ask" -> if (r.ask.isNotBlank()) { pendingClarify = text to r.word; add(Msg("model", r.ask, "info")); return }
+            "yes" -> if (r.sure) { if (hasOpen) text = "हाँ" else if (prop != null) text = "इसको लागू करें" }
+            "no" -> if (r.sure) {
+                if (hasOpen) text = "नहीं"
+                else { add(Msg("model", "ठीक है, यह अभी नहीं करूँगा। " + r.clean.take(160), "info")); try { notebook.add("मालिक का फ़ैसला: " + r.clean.take(60), r.clean.take(400)) } catch (e: Exception) { }; return }
+            }
+            "yes_with" -> {
+                val cond = r.extra.ifBlank { r.clean }
+                val pi0 = pendingIntent
+                if (pi0 != null) { pendingIntent = null; runIntent(pi0.first + "\n(मालिक ने हाँ कहा, इस शर्त के साथ: " + cond + ")", pi0.first); return }
+                val w0 = pendingWork
+                if (w0 != null) { pendingWork = w0.first to (w0.second + "\n(मालिक की शर्त: " + cond + ")"); text = "हाँ" }
+                else if (prop != null) {
+                    val tgt = when (prop.first) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
+                    pendingWork = prop.first to (prop.second + "\n(मालिक की शर्त: " + cond + ")")
+                    add(Msg("model", Plain.ask("🛠 पिछला प्रस्ताव आपकी शर्त के साथ (" + Plain.name(tgt) + "):\n" + prop.second.lines().first().take(250) + "\nशर्त: " + cond.take(150) +
+                        "\n\nअसली ऐप अभी नहीं बदलेगा: बदलाव अलग बनेगा, उसकी जाँच होगी, और आपके 'लगाओ' पर ही जुड़ेगा। शुरू करूँ?", "✅ हाँ, शुरू करो" to "हाँ", "✋ नहीं" to "नहीं"), "info"))
+                    return
+                }
+            }
+            "other" -> {
+                if (pendingIntent != null) text = "नहीं, " + r.clean.ifBlank { text }
+                else if (r.sure) {   // a correction of the last answer: remembered, then asked again with the real meaning
+                    val lastQ = chat.dropLast(1).lastOrNull { it.role == "user" }?.text
+                    if (lastQ != null && prevAns != null) {
+                        Samjho.load(prefs); Samjho.learn(lastQ.take(200), r.clean.take(300)); Samjho.save(prefs)
+                        askRest("मेरे पिछले सवाल ('" + lastQ.take(200) + "') का जवाब ठीक नहीं था। मेरा असली मतलब: " + r.clean + "\nअब इसी मतलब पर जवाब दें।")
+                        return
+                    }
+                }
+            }
+            "work" -> if (r.sure && !hasOpen && (secrets.get("github") ?: "").isNotBlank() && intentKeys()) { val sv = sendVoice; sendVoice = null; runIntent(r.clean.ifBlank { text }, text, sv); return }
+        }
+    }
+    val talkOnly = r != null && r.sure && r.kind == "answer"   // a question is never taken as a change because of a word like "बदल"
     val pi = pendingIntent
     if (pi != null) {
         pendingIntent = null
@@ -227,7 +351,7 @@ internal fun AppCore.send() {
     }
     // 2.73.0: plain spoken words -> "मैंने यह समझा: … शुरू करूँ?" before any code work (a plain question goes on as a question)
     val sv = sendVoice; sendVoice = null
-    if (pendingWork == null && (Samjho.workish(text) || (sv != null && sv.any { Samjho.workish(it) })) && ghTok.isNotBlank() && intentKeys()) { runIntent(text, text, sv); return }
+    if (!talkOnly && pendingWork == null && (Samjho.workish(text) || (sv != null && sv.any { Samjho.workish(it) })) && ghTok.isNotBlank() && intentKeys()) { runIntent(text, text, sv); return }
     // 0b. 2.45.0: a change asked in plain words ("5 नंबर वाला सुधार लगा दो") -> one line of what will change, then the owner's yes
     val work = pendingWork
     if (work != null) {
@@ -239,7 +363,7 @@ internal fun AppCore.send() {
             return
         }
     }
-    if (pendingWork == null && Cmd.confirmDo(t0)) {   // 2.50.0: "ठीक है, लगा दें" / "इसको लागू करें" = go ahead with what the AI's LAST answer proposed
+    if (!talkOnly && pendingWork == null && Cmd.confirmDo(t0)) {   // 2.50.0: "ठीक है, लगा दें" / "इसको लागू करें" = go ahead with what the AI's LAST answer proposed
         val prevAns = chat.dropLast(1).lastOrNull { it.role == "model" && it.src == "ai" }
         val prop = prevAns?.let { Brain.proposalOf(it.text) }
         if (prop != null) {
@@ -255,7 +379,7 @@ internal fun AppCore.send() {
             return
         }
     }
-    val wa = Cmd.workAsk(text)
+    val wa = if (talkOnly) null else Cmd.workAsk(text)
     if (wa != null) {
         if (ghTok.isBlank()) { add(Msg("model", "यह बदलाव करने के लिए GitHub चाबी चाहिए: सेटिंग → चाबियाँ → GitHub।", "info")); return }
         val ref = Lists.resolve(text, savedLists())
@@ -449,7 +573,8 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
     chatScroll?.post { chatScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
     val model = prefs.getString("ai_model", AiClient.DEFAULT_MODEL) ?: AiClient.DEFAULT_MODEL
     val web = prefs.getBoolean("ai_web", true)
-    val history = chat.filter { it.role == "user" || it.src in setOf("ai", "rules", "memory", "calc", "web", "img", "cam") || (it.role == "model" && it.text.length < 6000 && Lists.extract(it.text) != null) }   // 2.45.0: the app's own answers too
+    val repHere0 = (question.length > 150 || Slip.detect(question)) && Bk1.pasted(question)   // 2.79.0 (#45): a report pasted now is answered on its own, without the earlier talk
+    val history = (if (repHere0) mutableListOf() else chat.filter { it.role == "user" || it.src in setOf("ai", "rules", "memory", "calc", "web", "img", "cam") || (it.role == "model" && it.text.length < 6000 && Lists.extract(it.text) != null) })   // 2.45.0: the app's own answers too
         .map { ChatTurn(if (it.role == "user") "user" else "model", it.text) }.toMutableList()
     if (history.lastOrNull()?.text != question) history.add(ChatTurn("user", question))
     val chatCount = history.size - 1   // 2.41.0: turns before this index are the talk; after it (before the question) the evidence
@@ -481,7 +606,7 @@ internal fun AppCore.askAi(rawQuestion: String, forceAi: Boolean = false) {
         if (hereRep) prefs.edit().putString("bk_report", question).putLong("bk_report_at", System.currentTimeMillis()).apply()
         if (prevDoc && !prevOld) history.add(history.size - 1, ChatTurn("user", "पिछले संदेश में जोड़ी गई रिपोर्ट-फ़ाइल (BK1 लाइनें और शुरुआत):\n" + Bk1.keyLines(repText)))
         val where = if (hereRep) "इसी सवाल में" else "ठीक पिछले संदेश में"
-        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने $where BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
+        history.add(history.size - 1, ChatTurn("user", "आधार-नियम: मालिक ने $where BOT KING रिपोर्ट चिपकाई है (समय: $at)। यही आधार है; GitHub पर रखी या ऐप में पहले सेव पुरानी रिपोर्ट से आँकड़े न लें। सिर्फ़ इसी रिपोर्ट पर बोलें: पहले की चैट के विषय (जैसे कोई पुराना बदलाव) न उठाएँ, और 'ऐप बदलो:' या 'बॉट बदलो:' जैसी आदेश-पंक्ति तभी लिखें जब मालिक ने बदलाव माँगा हो। जवाब की पहली लाइन ठीक ऐसे लिखें: 'आधार: चिपकाई रिपोर्ट, $at'। मालिक ने अलग से सवाल न लिखा हो तो उल्टा सवाल न पूछें: रिपोर्ट पढ़कर बताएँ क्या ठीक है, क्या गड़बड़ है और क्या करना है।"))
         if (Slip.detect(repText)) history.add(history.size - 1, ChatTurn("user", "ऐप ने सर्वर-स्थिति पर्ची ख़ुद पढ़ी (पक्का):\n" + Slip.read(repText, java.time.LocalDateTime.now()).text))
         if (bkRows.isNotEmpty()) history.add(history.size - 1, ChatTurn("user", Bk1.summary(bkRows)))
         Bk1.cLegend(repText).takeIf { it.isNotEmpty() }?.let { history.add(history.size - 1, ChatTurn("user", it)) }   // 2.66.0

@@ -435,7 +435,8 @@ internal fun AppCore.chatInputBar(): LinearLayout {
             when (w) { 0 -> pickFile(); 1 -> capturePhoto(); else -> captureVideo() }
         }.show()
     }
-    val go = action("🎤", true) { if (chatInput?.text.isNullOrBlank() && pendingImg == null && pendingDoc == null && pendingPdf == null) startVoice() else send() }
+    val go = action("🎤", true) { if (chatInput?.text.isNullOrBlank() && pendingImg == null && pendingDoc == null && pendingPdf == null) micPress() else send() }
+    go.setOnLongClickListener { if (chatInput?.text.isNullOrBlank()) { startVoice(); true } else false }   // 2.79.0: long press = the phone's old way
     val count = TextView(this).apply { textSize = 10f; setTextColor(MUTED) }
     val clear = TextView(this).apply { text = "  × साफ़ करें"; textSize = 11f; setTextColor(GOLD); visibility = View.GONE; setOnClickListener { chatInput?.setText("") } }
     fun refresh(t: String) {

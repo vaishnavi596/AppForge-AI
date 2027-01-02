@@ -39,7 +39,7 @@ import org.json.JSONObject
  */
 class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     companion object {
-        const val VERSION = "2.77.0"
+        const val VERSION = "2.79.0"
         const val BG = 0xFF0B1622.toInt()
         const val PANEL = 0xFF13293A.toInt()
         const val PANEL2 = 0xFF1B3A4F.toInt()
@@ -78,6 +78,15 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     @Volatile internal var voiceBox: String? = null   // 2.73.1: the box text right after a voice entry; a fix by hand before sending is learned
     @Volatile internal var pendingIntent: Triple<String, Samjho.Got, String>? = null   // 2.73.0: (owner's words, what was understood, card|no|ask)
     @Volatile internal var pendingWork: Pair<String, String>? = null   // 2.45.0: (APP|BK|TV, request) waiting for the owner's yes
+    @Volatile internal var heardUnsure: List<String> = emptyList()   // 2.79.0: words Gemini was not sure it heard (the understanding step asks once)
+    @Volatile internal var pendingClarify: Pair<String, String>? = null   // 2.79.0: (the owner's words, the word asked about) waiting for the answer to one short question
+    internal var recorder: android.media.MediaRecorder? = null   // 2.79.0: the 🎤 window's own recording
+    internal var recFile: java.io.File? = null
+    internal var recDialog: android.app.AlertDialog? = null
+    @Volatile internal var parakh: Int = -1   // 2.79.0: hearing test, which sentence (-1 = off)
+    internal val parakhRows = ArrayList<Triple<String, String, String>>()
+    @Volatile internal var parakhNew: String = ""
+    internal val micRequest = 48   // 2.79.0: the microphone question
     @Volatile internal var pendingMeta = ""   // 2.45.0: file / photo details that go with the next question
     @Volatile internal var journalCache: Pair<Long, String>? = null
     data class Msg(val role: String, val text: String, val src: String = "", val q: String = "", val opts: String = "")   // 2.73.2: opts = "id\u0001label\u0002cmd…" (buttons)
@@ -183,6 +192,9 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
     }
 
     /** shell v2 calls this by name for "Share → 4G AI" (an older shell never calls it). */
+    /** 2.79.0: the answer to the microphone question (shell 3 calls this by name; an older shell never asks). */
+    fun onPermission(requestCode: Int, grants: IntArray) { try { micAnswer(requestCode, grants) } catch (t: Throwable) { ShellInfo.note("⚠ माइक: " + t.javaClass.simpleName) } }
+
     fun onIntent(i: Intent) { try { handleShare(i) } catch (t: Throwable) { ShellInfo.note("⚠ शेयर: " + t.javaClass.simpleName) } }
 
     override fun onBack(): Boolean {
@@ -229,6 +241,7 @@ class AppCore(internal val act: Activity) : ContextWrapper(act), CoreApi {
         if (requestCode == modelRequest && resultCode == Activity.RESULT_OK) { loadPhoneModel(data); return }
         if (requestCode == keyFileRequest && resultCode == Activity.RESULT_OK) { keyImportFile(data); return }
         if (requestCode == camRequest || requestCode == vidRequest) { onCaptured(requestCode == vidRequest, resultCode, data); return }
+        if (requestCode == voiceRequest && parakh >= 0) { parakhOld(if (resultCode == Activity.RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: "" else ""); return }   // 2.79.0: hearing test, the old way's turn
         if (requestCode == voiceRequest && resultCode == Activity.RESULT_OK) {
             val all = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) ?: return
             Samjho.load(prefs)

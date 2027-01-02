@@ -14,11 +14,11 @@ object MemorySync {
     @Volatile var status = "बैकअप: अभी नहीं हुआ"
     @Volatile private var pending = false
 
-    private fun call(method: String, url: String, tok: String, body: String? = null): Pair<Int, String> {
+    private fun call(method: String, url: String, tok: String, body: String? = null, accept: String = "application/vnd.github+json"): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         return try {
             c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 30000
-            c.setRequestProperty("Accept", "application/vnd.github+json"); c.setRequestProperty("User-Agent", "AppForgeAI")
+            c.setRequestProperty("Accept", accept); c.setRequestProperty("User-Agent", "AppForgeAI")
             c.setRequestProperty("Authorization", "Bearer " + tok.filter { it.code in 33..126 })
             if (body != null) { c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body.toByteArray()) } }
             val code = c.responseCode
@@ -26,16 +26,25 @@ object MemorySync {
         } catch (e: Exception) { Pair(-1, e.javaClass.simpleName) } finally { c.disconnect() }
     }
 
+    /** 2.78.0: GitHub gives a file's text inside the answer only up to 1 MB; a bigger one (2,000 memories can pass that) is read again as plain text. */
+    fun contentOf(o: JSONObject, raw: () -> Pair<Int, String>): String? {
+        val inline = o.optString("content", "").replace("\n", "")
+        if (inline.isNotEmpty() && o.optString("encoding", "base64") == "base64") return String(Base64.decode(inline, Base64.DEFAULT), Charsets.UTF_8)
+        if (o.optLong("size", 0L) == 0L) return ""
+        val (c, t) = raw()
+        return if (c == 200) t else null
+    }
+
     private fun remote(tok: String): Triple<Int, String?, List<Notebook.Entry>> {
         val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$PATH", tok)
         if (c != 200) return Triple(c, null, emptyList())
         val o = JSONObject(t)
-        val raw = String(Base64.decode(o.getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)
+        val raw = contentOf(o) { call("GET", "https://api.github.com/repos/$REPO/contents/$PATH", tok, accept = "application/vnd.github.raw") } ?: return Triple(-3, null, emptyList())
         val out = mutableListOf<Notebook.Entry>()
         try {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) { val e = arr.getJSONObject(i); out.add(Notebook.Entry(e.getString("q"), e.getString("a"), e.optLong("t"), e.optInt("s"))) }
-        } catch (e: Exception) { }
+        } catch (e: Exception) { if (raw.isNotBlank()) return Triple(-4, null, emptyList()) }   // 2.78.0: an unreadable backup is never overwritten by a smaller one
         return Triple(200, o.optString("sha"), out)
     }
 
@@ -180,7 +189,8 @@ object MemorySync {
     private fun getFile(tok: String, path: String): Triple<Int, String?, String> {
         val (c, t) = call("GET", "https://api.github.com/repos/$REPO/contents/$path", tok)
         if (c != 200) return Triple(c, null, "")
-        return try { val o = JSONObject(t); Triple(200, o.optString("sha"), String(Base64.decode(o.getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)) } catch (e: Exception) { Triple(-2, null, "") }
+        return try { val o = JSONObject(t); val txt = contentOf(o) { call("GET", "https://api.github.com/repos/$REPO/contents/$path", tok, accept = "application/vnd.github.raw") } ?: return Triple(-3, null, "")
+            Triple(200, o.optString("sha"), txt) } catch (e: Exception) { Triple(-2, null, "") }
     }
 
     private fun putFile(tok: String, path: String, sha: String?, text: String, msg: String): Int {
