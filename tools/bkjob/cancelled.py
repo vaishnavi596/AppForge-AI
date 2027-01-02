@@ -19,8 +19,11 @@ try:
     branch = open("/tmp/bkjob-branch").read().strip()
 except OSError:
     branch = ""
-if re.fullmatch(r"self/\d{8}-\d{6}", branch):
-    print("branch removed:", call("DELETE", "https://api.github.com/repos/vaishnavi596/volume-king/git/refs/heads/" + branch))
+# 2.80.0: the branch file holds "<repo> <branch>" (older runs: the branch alone, in volume-king)
+repo, _, br = branch.rpartition(" ")
+repo = repo if repo in ("vaishnavi596/volume-king", "vaishnavi596/AppForge-AI", "vaishnavi596/tv-app") else "vaishnavi596/volume-king"
+if re.fullmatch(r"self/\d{8}-\d{6}", br):
+    print("branch removed:", call("DELETE", "https://api.github.com/repos/" + repo + "/git/refs/heads/" + br))
 res = {"id": job, "state": "cancelled", "say": "", "branch": ""}
 url = "https://api.github.com/repos/vaishnavi596/4g-ai-memory/contents/jobs/%s.result.json" % job
 print("result:", call("PUT", url, {"message": "job result " + job, "content": base64.b64encode(json.dumps(res).encode()).decode()}))

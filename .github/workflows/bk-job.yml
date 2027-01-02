@@ -1,6 +1,7 @@
 name: "BOT KING काम (4G AI से)"
-run-name: "BOT KING काम ${{ inputs.job }}"
+run-name: "GitHub काम ${{ inputs.job }}"
 
+# 2.80.0: the same runner also does 4G AI and TV app changes (target in the private job file); still no PR, no merge.
 # 2.74.0: started only from the owner's 4G AI app (workflow_dispatch, which needs write access to this repository).
 # Input is a job NUMBER only; the owner's words sit in the private repo 4g-ai-memory (jobs/<number>.json) and are never printed.
 # The job runs the app's own SelfEdit code (tools/bkjob): same locks, own self/ branch in volume-king, BOT KING's own check,
@@ -21,8 +22,9 @@ on:
 permissions:
   contents: read
 
+# 2.80.0: one group per job number: several jobs run side by side (each on its own self/ branch), the same number never twice at once
 concurrency:
-  group: bk-job
+  group: bk-job-${{ inputs.job }}
   cancel-in-progress: false
 
 jobs:

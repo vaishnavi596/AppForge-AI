@@ -22,6 +22,8 @@ object SelfEdit {
     val BK = Target("BOT KING", "vaishnavi596/volume-king", "pilot/v1-pure-original-clone-phone-20261120", listOf("backend/", "src/", "tests/"), listOf(".py"), "Python 3.9",
         BkGuide.ALLOW, BkGuide.TEXT, true)
     @Volatile var orKey = ""
+    /** 2.80.0: on GitHub a green 4G AI change waits for the owner's 'लगाओ' too (it is never merged by itself there). */
+    @Volatile var noApply = false
     /** 2.73.0: the file the intent step found for this job (shown to the AI like a quoted sentence's file; the lock still decides). */
     @Volatile var hintFile = ""
     @Volatile var groqKey: String = ""
@@ -278,18 +280,25 @@ object SelfEdit {
     @Volatile var writeGuard: ((String, String, String?) -> Boolean)? = null
 
     /** 2.74.0: the GitHub job may write only: a self/ branch in BOT KING (make, fill, delete) and jobs/ + the try log in the private memory repo. */
-    fun bkJobMayWrite(method: String, url: String, body: String?): Boolean {
+    fun bkJobMayWrite(method: String, url: String, body: String?): Boolean = jobMayWrite(method, url, body, BK)
+
+    /** 2.80.0: the same guard for all three apps: only a self/<time> branch of the job's own app (make, fill, delete), never its
+     *  .github folder, for 4G AI only files under its code folder; and the job's result, stage and try log in the private repo. */
+    fun jobMayWrite(method: String, url: String, body: String?, t: Target): Boolean {
         if (method == "GET") return true
-        val bk = "https://api.github.com/repos/vaishnavi596/volume-king/"
+        val repo = "https://api.github.com/repos/" + t.repo + "/"
         val mem = "https://api.github.com/repos/" + MemorySync.REPO + "/contents/"
         val b = try { if (body.isNullOrBlank()) org.json.JSONObject() else org.json.JSONObject(body) } catch (e: Exception) { return false }
         val selfName = Regex("^self/\\d{8}-\\d{6}$")
         return when {
             url.startsWith(mem) -> method == "PUT" && url.removePrefix(mem).let { Regex("^jobs/\\d{8}-\\d{6}\\.(result|status)\\.json$").matches(it) || it == "memory/selfedit-log.md" }
-            !url.startsWith(bk) -> false
-            method == "POST" && url == bk + "git/refs" -> selfName.matches(b.optString("ref").removePrefix("refs/heads/"))
-            method == "PUT" && url.startsWith(bk + "contents/") -> selfName.matches(b.optString("branch")) && !url.removePrefix(bk + "contents/").startsWith(".github")
-            method == "DELETE" && url.startsWith(bk + "git/refs/heads/") -> selfName.matches(url.removePrefix(bk + "git/refs/heads/"))
+            !url.startsWith(repo) -> false
+            method == "POST" && url == repo + "git/refs" -> selfName.matches(b.optString("ref").removePrefix("refs/heads/"))
+            method == "PUT" && url.startsWith(repo + "contents/") -> {
+                val path = url.removePrefix(repo + "contents/").substringBefore("?")
+                selfName.matches(b.optString("branch")) && !path.startsWith(".github") && (t !== APP || t.prefixes.any { path.startsWith(it) })
+            }
+            method == "DELETE" && url.startsWith(repo + "git/refs/heads/") -> selfName.matches(url.removePrefix(repo + "git/refs/heads/"))
             else -> false   // no PATCH of any branch, no pull request, no merge
         }
     }
@@ -693,7 +702,7 @@ object SelfEdit {
             if (state == "success") {
                 if (lastErrs.isNotEmpty()) FixBook.learn(store, lastErrs, p.summary)   // this try fixed what the last one broke: remember how
                 logTry(gh, t, request, "CI हरा, शाखा ${p.branch}")
-                if (t === APP) { saveJob(null); say(apply(gh)) }
+                if (t === APP && !noApply) { saveJob(null); say(apply(gh)) }
                 else { job?.let { saveJob(it.copy(stage = "green")) }; say(check(gh) + (if (t.draftOnly) "" else "\n(${t.key} में चालू होने से पहले तुम्हारी मंज़ूरी चाहिए)")) }
                 return
             }

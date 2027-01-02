@@ -360,8 +360,8 @@ internal fun AppCore.renderChat() {
         selfResumed = true
         val gh0 = secrets.get("github") ?: ""
         Thread {
-            val m = try { GhJob.look(gh0, prefs) } catch (e: Exception) { null }
-            runOnUiThread { add(Msg("model", m ?: ("⏳ GitHub पर आपका काम (नंबर " + (GhJob.current(prefs)?.id?.takeLast(6) ?: "") + ") अभी चल रहा है। पूरा होते ही नतीजा यहीं आएगा।"), "info")) }
+            val ms = try { GhJob.lookAll(gh0, prefs) } catch (e: Exception) { emptyList() }   // 2.80.0: every job's news
+            runOnUiThread { if (ms.isEmpty()) add(Msg("model", "⏳ GitHub पर आपके " + GhJob.jobs(prefs).size + " काम चल रहे हैं। पूरा होते ही नतीजा यहीं आएगा। (काम-सूची)", "info")) else ms.forEach { add(Msg("model", it, "info")) } }
             if (GhJob.current(prefs) != null) ghJobWatch(gh0)
         }.start()
     }

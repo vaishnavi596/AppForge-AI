@@ -91,11 +91,11 @@ internal fun AppCore.send() {
         when {
             Regex("^(?:GitHub|गिटहब|गिटहब) पर काम (?:चालू|शुरू)(?: करो)?$", RegexOption.IGNORE_CASE).matches(t2) -> {
                 GhJob.setOn(prefs, true)
-                add(Msg("model", "✓ अब BOT KING के काम GitHub पर चलेंगे: 'हाँ' दबाने के बाद आप फ़ोन बंद कर सकते हैं, नतीजा ऐप खोलने पर मिलेगा।\nफिर से फ़ोन पर चलाना हो तो लिखें: GitHub पर काम बंद", "info")); return
+                add(Msg("model", "✓ अब BOT KING, 4G AI और TV के बदलाव GitHub पर चलेंगे: भेजने के बाद आप फ़ोन बंद कर सकते हैं, नतीजा ऐप खोलने पर मिलेगा।\nफिर से फ़ोन पर चलाना हो तो लिखें: GitHub पर काम बंद", "info")); return
             }
             Regex("^(?:GitHub|गिटहब) पर काम बंद(?: करो)?$", RegexOption.IGNORE_CASE).matches(t2) -> {
                 GhJob.setOn(prefs, false)
-                add(Msg("model", "✓ अब BOT KING के काम पहले की तरह फ़ोन पर चलेंगे।", "info")); return
+                add(Msg("model", "✓ अब बदलाव पहले की तरह फ़ोन पर चलेंगे (फ़ोन खुला रहना चाहिए)। वापस GitHub पर: GitHub पर काम चालू", "info")); return
             }
             Regex("^होम (?:का )?रंग (हल्का|गहरा)$").matches(t2) -> {   // 2.75.0: the two colour sets
                 val light = t2.contains("हल्का")
@@ -132,6 +132,11 @@ internal fun AppCore.send() {
     // 2.79.0: hearing and understanding commands
     val tc = text.trim('।', '.', ' ', '?', '!')
     if (Regex("^(?:सुनने की परख|सुनने की जाँच|सुनना परखो)$").matches(tc)) { parakhStart(); return }
+    if (Regex("^(?:काम-सूची|काम सूची|चल रहे काम|GitHub काम|गिटहब काम)$", RegexOption.IGNORE_CASE).matches(tc)) {   // 2.80.0
+        val g2 = secrets.get("github") ?: ""
+        Thread { val r = try { GhJob.listText(g2, prefs) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }; runOnUiThread { add(Msg("model", r, "info")) } }.start()
+        return
+    }
     if (Regex("^(?:समझ की परख|समझ की जाँच|समझ परखो)$").matches(tc)) { samajhParakh(); return }
     if (Regex("^(?:नया|पुराना) सुनना(?: चालू| बंद)?$").matches(tc)) {
         val on = tc.startsWith("नया") != tc.endsWith("बंद"); prefs.edit().putBoolean("hear_gemini", on).apply()
@@ -256,7 +261,7 @@ internal fun AppCore.sendOn(text0: String, r: Samajh.Read?) {
                     }
                 }
             }
-            "work" -> if (r.sure && !hasOpen && (secrets.get("github") ?: "").isNotBlank() && intentKeys()) { val sv = sendVoice; sendVoice = null; runIntent(r.clean.ifBlank { text }, text, sv); return }
+            "work" -> if (r.sure && !hasOpen && (secrets.get("github") ?: "").isNotBlank() && intentKeys()) { val sv = sendVoice; sendVoice = null; runIntent(r.clean.ifBlank { text }, text, sv, direct = true); return }
         }
     }
     val talkOnly = r != null && r.sure && r.kind == "answer"   // a question is never taken as a change because of a word like "बदल"
@@ -950,7 +955,7 @@ internal fun AppCore.autoAiOn(): Boolean = prefs.getBoolean("auto_ai", true) && 
 internal fun AppCore.intentKeys(): Boolean = listOf("gemini", "nvidia", "groq", "openrouter").any { !(secrets.get(it) ?: "").isBlank() }
 
 /** 2.73.0: read the job from plain words (code search + one AI call), then show what was understood. Nothing is changed here. */
-internal fun AppCore.runIntent(text: String, original: String, voice: List<String>? = null) {
+internal fun AppCore.runIntent(text: String, original: String, voice: List<String>? = null, direct: Boolean = false) {
     if (busy) return
     busy = true
     val myGen = ++gen
@@ -982,6 +987,10 @@ internal fun AppCore.runIntent(text: String, original: String, voice: List<Strin
                         add(Msg("model", Plain.ask(Plain.more("🛠 यह काम लगता है (" + Samjho.appName(wa.first) + "):\n" + wa.second.take(300) + "\n\nअभी समझने वाला AI जवाब नहीं दे पाया, इसलिए आपके शब्द वैसे ही जाएँगे। शुरू करूँ?", (r.error ?: "").take(200)), "✅ हाँ, शुरू करो" to "हाँ", "✋ नहीं" to "नहीं"), "info"))
                     } else askRest(original)
                 }
+                g.kind == "change" && direct && r.oldNote.isEmpty() && GhJob.on(prefs) && (secrets.get("github") ?: "").isNotBlank() -> {   // 2.80.0: clear words, GitHub on: sent at once, no second yes (the change still waits for 'लगाओ')
+                    add(Msg("model", "🛠 मैंने यह समझा (" + Samjho.appName(g.app) + "): " + g.want.ifBlank { g.request }.lines().first().take(200) + "\nयह अभी GitHub को भेज रहा हूँ। असली ऐप 'लगाओ' दबाने पर ही बदलेगा; ग़लत समझा हो तो 'रोक दो' कहें।", "info"))
+                    startIntentWork(g)
+                }
                 g.kind == "change" -> {
                     pendingIntent = Triple(g.heard.ifBlank { original }, g, "card")
                     val oldNote = r.oldNote
@@ -1004,18 +1013,18 @@ internal fun AppCore.startIntentWork(g: Samjho.Got) {
     SelfEdit.groqKey = secrets.get("groq") ?: ""
     SelfEdit.orKey = secrets.get("openrouter") ?: ""
     val tgt = when (g.app) { "BK" -> SelfEdit.BK; "TV" -> SelfEdit.TV; else -> SelfEdit.APP }
-    if (tgt === SelfEdit.BK && GhJob.on(prefs)) { ghJobStart(ghTok, g.request, g.file, g.seen, g.want); return }   // 2.74.0: the whole job on GitHub
+    if (GhJob.on(prefs)) { ghJobStart(ghTok, g.request, g.file, g.seen, g.want, if (tgt === SelfEdit.BK) "BK" else if (tgt === SelfEdit.TV) "TV" else "APP"); return }   // 2.74.0 BOT KING, 2.80.0 all three: the whole job on GitHub
     SelfEdit.hintFile = g.file
     runSelfJob(g.request) { say -> SelfEdit.auto(ghTok, secrets.get("nvidia") ?: "", g.request, tgt) { m -> say(m); if (m.startsWith("✅") || m.startsWith("↩") || m.contains("मर्ज")) journalNote(m.lines().first().take(160)) } }
 }
 
 
 /** 2.74.0: hand a BOT KING job to GitHub, then look every 30 s while the app is open (the job does not need the phone). */
-internal fun AppCore.ghJobStart(gh: String, request: String, file: String, seen: String = "", want: String = "") {
+internal fun AppCore.ghJobStart(gh: String, request: String, file: String, seen: String = "", want: String = "", t: String = "BK") {
     Thread {
-        val r = try { GhJob.handOver(gh, request, file, prefs, seen, want) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
+        val r = try { GhJob.handOver(gh, request, file, prefs, seen, want, t) } catch (e: Exception) { "⚠ " + e.javaClass.simpleName }
         runOnUiThread { add(Msg("model", r, "info")); ghStripRefresh() }
-        if (r.startsWith("☁")) ghJobWatch(gh)
+        if (r.startsWith("☁") || r.startsWith("⚠ अभी नेट")) ghJobWatch(gh)   // 2.80.0: a job kept for the net is watched too
     }.start()
 }
 
@@ -1032,8 +1041,8 @@ internal fun AppCore.ghJobWatch(gh: String) {
                 val k = try { GhJob.keyCheckLook(gh, prefs) } catch (e: Exception) { null }
                 if (k != null) runOnUiThread { add(Msg("model", k, "info")) }
                 if (GhJob.current(prefs) == null) continue
-                val m = try { GhJob.look(gh, prefs) } catch (e: Exception) { null }
-                if (m != null) runOnUiThread { add(Msg("model", m, "info")) }
+                val ms = try { GhJob.lookAll(gh, prefs) } catch (e: Exception) { emptyList() }
+                ms.forEach { m -> runOnUiThread { add(Msg("model", m, "info")) } }
                 runOnUiThread { ghStripRefresh() }
             }
         } finally { ghWatching = false }

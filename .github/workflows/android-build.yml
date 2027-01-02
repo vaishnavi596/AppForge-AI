@@ -2,7 +2,7 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "self/**"]   # 2.80.0: a change that 4G AI makes for itself (on GitHub or the phone) gets its check too
   pull_request:
   workflow_dispatch:
 

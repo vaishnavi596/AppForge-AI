@@ -19,15 +19,34 @@ object GhJob {
     const val KEY = "ghjob_current"
     const val ON = "ghjob_on"
 
-    data class Job(val id: String, val req: String, val file: String, val stage: String, val at: Long, val seen: String = "", val want: String = "")
+    /** t = BK | APP | TV (2.80.0: all three apps' changes run on GitHub); retry = how many times GitHub stopped it and it went again by itself. */
+    data class Job(val id: String, val req: String, val file: String, val stage: String, val at: Long, val seen: String = "", val want: String = "", val t: String = "BK", val retry: Int = 0)
 
-    fun on(p: android.content.SharedPreferences?) = p?.getBoolean(ON, false) == true
+    fun on(p: android.content.SharedPreferences?) = p?.getBoolean(ON, true) == true   // 2.80.0: GitHub first (the owner's wish); "GitHub पर काम बंद" = on the phone
     fun setOn(p: android.content.SharedPreferences, v: Boolean) { p.edit().putBoolean(ON, v).apply() }
 
-    fun toJson(j: Job) = JSONObject().put("id", j.id).put("req", j.req).put("file", j.file).put("stage", j.stage).put("at", j.at).put("seen", j.seen).put("want", j.want).toString()
-    fun fromJson(s: String?): Job? = try { if (s.isNullOrBlank()) null else JSONObject(s).let { Job(it.getString("id"), it.optString("req"), it.optString("file"), it.optString("stage"), it.optLong("at"), it.optString("seen"), it.optString("want")) } } catch (e: Exception) { null }
-    fun current(p: android.content.SharedPreferences?): Job? = fromJson(p?.getString(KEY, null))
-    private fun save(p: android.content.SharedPreferences?, j: Job?) { p?.edit()?.apply { if (j == null) remove(KEY) else putString(KEY, toJson(j)) }?.commit() }
+    fun toJson(j: Job) = JSONObject().put("id", j.id).put("req", j.req).put("file", j.file).put("stage", j.stage).put("at", j.at).put("seen", j.seen).put("want", j.want).put("t", j.t).put("retry", j.retry).toString()
+    fun fromJson(s: String?): Job? = try { if (s.isNullOrBlank()) null else JSONObject(s).let { Job(it.getString("id"), it.optString("req"), it.optString("file"), it.optString("stage"), it.optLong("at"), it.optString("seen"), it.optString("want"), it.optString("t", "BK").ifBlank { "BK" }, it.optInt("retry", 0)) } } catch (e: Exception) { null }
+
+    // 2.80.0: several jobs at once (oldest first); the one job of 2.74-2.79 (KEY) is read into the list once
+    const val LIST = "ghjob_list"
+    const val MAX = 3
+    fun jobs(p: android.content.SharedPreferences?): List<Job> {
+        if (p == null) return emptyList()
+        val raw = p.getString(LIST, null)
+        val out = ArrayList<Job>()
+        if (raw != null) try { val a = JSONArray(raw); for (i in 0 until a.length()) fromJson(a.getJSONObject(i).toString())?.let { out.add(it) } } catch (e: Exception) { }
+        fromJson(p.getString(KEY, null))?.let { old -> if (out.none { it.id == old.id }) out.add(0, old) }
+        return out
+    }
+    private fun saveAll(p: android.content.SharedPreferences?, l: List<Job>) {
+        p?.edit()?.apply { remove(KEY); putString(LIST, JSONArray().apply { l.forEach { put(JSONObject(toJson(it))) } }.toString()) }?.commit()
+    }
+    /** the newest job (the strip, "रोक दो" and the key check go by it). */
+    fun current(p: android.content.SharedPreferences?): Job? = jobs(p).lastOrNull()
+    private fun save(p: android.content.SharedPreferences?, j: Job) { val l = jobs(p).toMutableList(); val i = l.indexOfFirst { it.id == j.id }; if (i >= 0) l[i] = j else l.add(j); saveAll(p, l) }
+    private fun drop(p: android.content.SharedPreferences?, id: String) = saveAll(p, jobs(p).filter { it.id != id })
+    fun appName(t: String) = when (t) { "APP" -> "4G AI"; "TV" -> "TV ऐप"; else -> "BOT KING" }
 
     fun newId(now: Long = System.currentTimeMillis()): String = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date(now))
     fun jobPath(id: String) = "jobs/$id.json"
@@ -35,7 +54,7 @@ object GhJob {
     fun statusPath(id: String) = "jobs/$id.status.json"   // 2.75.0: the runner's stage, written at each step
 
     /** what goes into the private repo: the job, never a key. */
-    fun jobBody(j: Job): JSONObject = JSONObject().put("id", j.id).put("target", "BK").put("file", j.file).put("request", j.req).put("at", j.at)
+    fun jobBody(j: Job): JSONObject = JSONObject().put("id", j.id).put("target", j.t).put("file", j.file).put("request", j.req).put("at", j.at)
 
     /** The run of this job among the workflow's runs: GitHub shows the run name "BOT KING काम <id>". */
     fun runOf(runsJson: String, id: String): JSONObject? = try {
@@ -52,8 +71,9 @@ object GhJob {
         return when (o.optString("state")) {
             "ready" -> {
                 val files = o.optJSONArray("files")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-                val p = SelfEdit.Pending(o.optString("branch"), o.optString("summary"), files, SelfEdit.BK)
-                (head + Plain.noAsk(say).ifBlank { "✅ BOT KING का बदलाव जाँच में पास: " + p.summary } + beforeAfter(job)).let {
+                val tg = when (o.optString("target", job?.t ?: "BK")) { "APP" -> SelfEdit.APP; "TV" -> SelfEdit.TV; else -> SelfEdit.BK }
+                val p = SelfEdit.Pending(o.optString("branch"), o.optString("summary"), files, tg)
+                (head + Plain.noAsk(say).ifBlank { "✅ " + Plain.name(tg) + " का बदलाव जाँच में पास: " + p.summary } + (if (tg === SelfEdit.BK) beforeAfter(job) else "\n'लगाओ' दबाएँ तभी यह " + Plain.name(tg) + " में लगेगा।")).let {
                     Plain.ask(if (it.contains(Plain.MORE)) it else Plain.more(it, "शाखा " + p.branch + " • लिखा: " + o.optString("writer")), "✅ लगाओ" to "लगाओ", "🗑 हटाओ" to "रद्द")
                 } to p
             }
@@ -76,10 +96,12 @@ object GhJob {
     private fun call(m: String, url: String, gh: String, body: String? = null) = SelfEdit.call(m, url, gh, body)
 
     /** 'हाँ' on the card: note locally first, then the private job file, then the workflow. */
-    fun handOver(gh: String, req: String, file: String, p: android.content.SharedPreferences?, seen: String = "", want: String = ""): String {
+    fun handOver(gh: String, req: String, file: String, p: android.content.SharedPreferences?, seen: String = "", want: String = "", t: String = "BK"): String {
         if (gh.isBlank()) return "यह काम करने के लिए GitHub चाबी चाहिए: सेटिंग → चाबियाँ → GitHub।"
-        current(p)?.let { if (it.stage == "sent" || it.stage == "handing") return Plain.ask("⏳ GitHub पर पहले का एक काम (नंबर " + it.id.takeLast(6) + ") चल रहा है। उसके पूरा होने के बाद नया काम दें।", "⏹ उसे रोक दो" to "रोक दो") }
-        val j = Job(newId(), req, file, "handing", System.currentTimeMillis(), seen, want)
+        val open = jobs(p)
+        if (open.size >= MAX) return Plain.ask("⏳ GitHub पर अभी $MAX काम चल रहे हैं। उनमें से एक पूरा होने पर नया काम दें।", "📋 काम-सूची" to "काम-सूची")
+        var id = newId(); while (open.any { it.id == id }) id = newId(System.currentTimeMillis() + 1000)
+        val j = Job(id, req, file, "handing", System.currentTimeMillis(), seen, want, t)
         save(p, j)   // a lost connection after this is sent again when the app opens
         return send(gh, j, p)
     }
@@ -90,41 +112,66 @@ object GhJob {
         val put = JSONObject().put("message", "job " + j.id).put("content", b64(jobBody(j).toString()))
         if (g == 200) put.put("sha", JSONObject(gt).optString("sha"))
         val (c, _) = call("PUT", url, gh, put.toString())
-        if (c !in 200..201) return Plain.more("⚠ काम GitHub को नहीं सौंप पाया (निजी जगह में लिखा नहीं गया)। ऐप खोलने पर फिर कोशिश करूँगा।", "HTTP $c ($MEM)")
+        if (c !in 200..201) return Plain.more("⚠ अभी नेट या GitHub नहीं मिला: काम (नंबर " + j.id.takeLast(6) + ") ऐप में सुरक्षित है, नेट मिलते ही अपने आप भेज दूँगा।", "HTTP $c ($MEM)")
         val body = JSONObject().put("ref", "main").put("inputs", JSONObject().put("job", j.id)).toString()
         val (dc, dt) = call("POST", "https://api.github.com/repos/$REPO/actions/workflows/$WF/dispatches", gh, body)
         if (dc != 204) return Plain.more(if (dc == 404) "⚠ GitHub पर BOT KING वाला काम-रास्ता (bk-job) नहीं मिला। कुछ नहीं बदला।" else "⚠ GitHub पर काम शुरू नहीं हो पाया। ऐप खोलने पर फिर कोशिश करूँगा।", "HTTP $dc ${dt.take(100)}")
         save(p, j.copy(stage = "sent"))
-        return Plain.ask(Plain.more("☁ काम GitHub को सौंप दिया (नंबर " + j.id.takeLast(6) + ")।\nअब आप फ़ोन बंद कर सकते हैं; काम वहीं चलता रहेगा। आम तौर पर 8-15 मिनट। ऐप खोलेंगे तो नतीजा यहीं होगा।", "AI: NVIDIA बड़ा (न चले तो Gemini) • BOT KING की अपनी जाँच • 3 कोशिश तक • नंबर " + j.id), "⏹ रोक दो" to "रोक दो")
+        return Plain.ask(Plain.more("☁ " + appName(j.t) + " का काम GitHub को सौंप दिया (नंबर " + j.id.takeLast(6) + ")।\nअब आप फ़ोन बंद कर सकते हैं; काम वहीं चलता रहेगा। आम तौर पर 8-15 मिनट। ऐप खोलेंगे तो नतीजा यहीं होगा।", "AI: NVIDIA बड़ा (न चले तो Gemini) • उस ऐप की अपनी जाँच • 3 कोशिश तक • नंबर " + j.id), "⏹ रोक दो" to "रोक दो", "📋 काम-सूची" to "काम-सूची")
     }
 
+    /** 2.80.0: every job in the list, oldest first; one line for each job that has news. */
+    fun lookAll(gh: String, p: android.content.SharedPreferences?): List<String> = jobs(p).mapNotNull { j -> try { lookOne(gh, j, p) } catch (e: Exception) { null } }
+
+    /** the first news only (the older callers show one message). */
+    fun look(gh: String, p: android.content.SharedPreferences?): String? = lookAll(gh, p).firstOrNull()
+
     /** On opening the app or every 30 s: the result, or where the run stands. null = still running, nothing new to say. */
-    fun look(gh: String, p: android.content.SharedPreferences?): String? {
-        val j = current(p) ?: return null
-        if (j.stage == "handing") return send(gh, j, p)
+    fun lookOne(gh: String, j: Job, p: android.content.SharedPreferences?): String? {
+        if (j.stage == "handing") { val r = send(gh, j, p); return if (r.startsWith("☁")) r else null }   // no net yet: it stays, quietly, until the net is back
         val (c, t) = call("GET", "https://api.github.com/repos/$MEM/contents/" + resultPath(j.id), gh)
         if (c == 200) {
             val raw = String(Base64.decode(JSONObject(t).getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)
             val (msg, pend) = outcome(raw, j)
-            save(p, null); keepLast(p, j, JSONObject(raw).optString("state"), "")
+            drop(p, j.id); keepLast(p, j, JSONObject(raw).optString("state"), "")
             if (pend != null) { SelfEdit.restore(p ?: return msg); SelfEdit.pending = pend }
             return msg
         }
-        val (rc, rt) = call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=15", gh)
-        val run = if (rc == 200) runOf(rt, j.id) else null
+        val (rc, rt) = call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=30", gh)
+        if (rc != 200) return null
+        val run = runOf(rt, j.id)
         if (run != null && run.optString("status") == "completed") {
-            save(p, null)
-            if (run.optString("conclusion") == "cancelled") { keepLast(p, j, "cancelled", ""); return "⏹ GitHub पर काम (नंबर " + j.id.takeLast(6) + ") रोक दिया गया। असली BOT KING वैसा ही है।" }
+            if (run.optString("conclusion") == "cancelled") { drop(p, j.id); keepLast(p, j, "cancelled", ""); return "⏹ GitHub पर " + appName(j.t) + " का काम (नंबर " + j.id.takeLast(6) + ") रोक दिया गया। असली ऐप वैसा ही है।" }
             val (jc, jt) = call("GET", "https://api.github.com/repos/$REPO/actions/runs/" + run.optLong("id") + "/jobs", gh)
             val why = (if (jc == 200) stopReason(jt) else null) ?: "वजह GitHub से नहीं मिल पाई"
-            keepLast(p, j, "stopped", why)
-            return Plain.ask("✕ GitHub पर काम (नंबर " + j.id.takeLast(6) + ") रुक गया: " + why + "। असली BOT KING वैसा ही है, कुछ नहीं बदला।", "🔑 चाबी जाँचो" to "GitHub चाबी जाँचो", "↻ फिर करो" to "GitHub काम फिर करो")
+            if (j.retry < 1) {   // 2.80.0: stuck once: the same words go again by themselves, under a new number
+                drop(p, j.id)
+                val n = j.copy(id = newId(), stage = "handing", at = System.currentTimeMillis(), retry = j.retry + 1)
+                save(p, n)
+                val r = send(gh, n, p)
+                return "↻ GitHub पर " + appName(j.t) + " का काम (नंबर " + j.id.takeLast(6) + ") रुक गया (" + why + "), इसलिए एक बार अपने आप दोबारा भेजा" + (if (r.startsWith("☁")) " (नया नंबर " + n.id.takeLast(6) + ")।" else "; नेट मिलते ही जाएगा।")
+            }
+            drop(p, j.id); keepLast(p, j, "stopped", why)
+            return Plain.ask("✕ GitHub पर " + appName(j.t) + " का काम (नंबर " + j.id.takeLast(6) + ") दोबारा चलाने पर भी रुका: " + why + "। असली ऐप वैसा ही है, कुछ नहीं बदला।", "🔑 चाबी जाँचो" to "GitHub चाबी जाँचो", "↻ फिर करो" to "GitHub काम फिर करो")
         }
         if (run == null && System.currentTimeMillis() - j.at > 10 * 60_000L) {   // GitHub never started it: send once more
-            save(p, j.copy(stage = "handing", at = System.currentTimeMillis()))
-            return send(gh, j.copy(stage = "handing"), p)
+            val n = j.copy(stage = "handing", at = System.currentTimeMillis())
+            save(p, n)
+            send(gh, n, p); return null
         }
         return null
+    }
+
+    /** 2.80.0: "काम-सूची": the jobs on their way, then the last 10 finished ones. */
+    fun listText(gh: String, p: android.content.SharedPreferences?): String {
+        val now = System.currentTimeMillis()
+        val open = jobs(p)
+        val sb = StringBuilder(if (open.isEmpty()) "📋 अभी GitHub पर कोई काम नहीं चल रहा।\n" else "📋 GitHub पर चल रहे काम (" + open.size + "):\n")
+        open.forEach { j -> sb.append(if (j.stage == "handing") "⏸ " else "↻ ").append(appName(j.t)).append(" • ").append(shortName(j)).append(" • ").append(((now - j.at) / 60000L).coerceAtLeast(0)).append(" मिनट")
+            .append(if (j.stage == "handing") " • नेट मिलते ही जाएगा" else "").append(if (j.retry > 0) " • दूसरी बार" else "").append("\n") }
+        sb.append("\n").append(if (gh.isBlank()) "" else history(gh))
+        val mode = if (on(p)) "अभी बदलाव GitHub पर चलते हैं (फ़ोन बंद हो तब भी)।" else "अभी बदलाव फ़ोन पर चलते हैं।"
+        return Plain.ask(sb.toString().trim() + "\n\n" + mode, *(if (on(p)) arrayOf("📱 फ़ोन पर चलाओ" to "GitHub पर काम बंद") else arrayOf("☁ GitHub पर चलाओ" to "GitHub पर काम चालू")))
     }
 
     /** "रोक दो": the run is cancelled; the runner's last step removes the branch it made and writes "cancelled". */
@@ -137,9 +184,9 @@ object GhJob {
             val url = "https://api.github.com/repos/$MEM/contents/" + resultPath(j.id)
             val (pc, _) = call("PUT", url, gh, JSONObject().put("message", "job cancelled " + j.id).put("content", b64(JSONObject().put("id", j.id).put("state", "cancelled").toString())).toString())
             if (pc !in 200..201 && pc != 422) return Plain.more("⚠ GitHub पर काम रोक नहीं पाया। थोड़ी देर बाद फिर 'रोक दो' कहें।", "HTTP $pc")
-            save(p, null); return "⏹ काम (नंबर " + j.id.takeLast(6) + ") GitHub पर शुरू होने से पहले ही रोक दिया। कुछ नहीं बदला।"
+            drop(p, j.id); return "⏹ काम (नंबर " + j.id.takeLast(6) + ") GitHub पर शुरू होने से पहले ही रोक दिया। कुछ नहीं बदला।"
         }
-        if (run.optString("status") == "completed") return look(gh, p) ?: "काम पहले ही पूरा हो चुका है।"
+        if (run.optString("status") == "completed") return lookOne(gh, j, p) ?: "काम पहले ही पूरा हो चुका है।"
         val (cc, _) = call("POST", "https://api.github.com/repos/$REPO/actions/runs/" + run.optLong("id") + "/cancel", gh)
         if (cc !in 200..202) return Plain.more("⚠ GitHub पर काम रोक नहीं पाया। थोड़ी देर बाद फिर 'रोक दो' कहें।", "HTTP $cc")
         save(p, j.copy(stage = "cancelling"))
@@ -213,7 +260,9 @@ object GhJob {
         status?.optString("expiry")?.takeIf { it.length >= 10 }?.let { p?.edit()?.putString(KEY_EXP, it.take(10))?.apply() }
         val (rc, rt) = call("GET", "https://api.github.com/repos/$REPO/actions/workflows/$WF/runs?event=workflow_dispatch&per_page=15", gh)
         val run = if (rc == 200) runOf(rt, j.id) else null
-        return strip(j, status, run, System.currentTimeMillis(), rc == 200 || sc == 200)
+        val s0 = strip(j, status, run, System.currentTimeMillis(), rc == 200 || sc == 200)
+        val more = jobs(p).size - 1   // 2.80.0: the others are in "काम-सूची"
+        return if (more > 0) s0.copy(head = s0.head + " • +$more और (काम-सूची)") else s0
     }
 
     /** The strip after the job ended (kept for 2 hours): ✔ / ✕ with the reason. */
@@ -235,7 +284,7 @@ object GhJob {
     fun again(gh: String, p: android.content.SharedPreferences?): String {
         val l = last(p) ?: return "दोबारा करने के लिए पिछला काम नहीं मिला; बात फिर से लिखें।"
         val j = fromJson(l.toString()) ?: return "दोबारा करने के लिए पिछला काम नहीं मिला; बात फिर से लिखें।"
-        return handOver(gh, j.req, j.file, p, j.seen, j.want)
+        return handOver(gh, j.req, j.file, p, j.seen, j.want, j.t)
     }
 
     /** The key check: a short run of the same workflow in "check" mode, started only by the owner's press. It tests what the key
