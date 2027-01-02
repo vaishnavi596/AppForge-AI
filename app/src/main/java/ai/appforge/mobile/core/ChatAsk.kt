@@ -186,7 +186,7 @@ internal fun AppCore.readFirst(text: String) {
 }
 
 internal fun samajhRead(key: String, prompt: String): Samajh.Read? {
-    for (m in listOf("gemini-flash-lite-latest", AiClient.DEFAULT_MODEL)) {
+    for (m in listOf("gemini-flash-lite-latest", "gemini-flash-lite-latest", AiClient.DEFAULT_MODEL)) {   // 2.79.1: a lost answer is asked once more
         val a = AiClient.geminiSys(key, prompt, Samajh.SYS, m, 0, 15000)
         val r = if (a.error == null) Samajh.parse(a.text) else null
         if (r != null) return r
@@ -204,10 +204,12 @@ internal fun AppCore.samajhParakh() {
         for (c in Samajh.TEST20) {
             val r = try { samajhRead(key, Samajh.prompt(c.said, if (c.before.isBlank()) emptyList() else listOf(c.before), if (c.open) c.before else "", emptyList(), emptyList(), emptyList())) } catch (e: Exception) { null }
             rows.add(Triple(c, Samajh.oldKind(c.said, c.open), r?.kind ?: "—"))
+            val n = rows.size
+            runOnUiThread { chatInput?.hint = "🧠 समझ की परख: 20 में से $n हुए…"; if (n % 5 == 0 && n < 20) toast("🧠 समझ की परख: 20 में से $n हुए") }   // 2.79.1: progress
             Thread.sleep(5000)
         }
         val t = Samajh.table(rows)
-        runOnUiThread { add(Msg("model", t, "info")); journalNote(t.lines().last().take(200)) }
+        runOnUiThread { chatInput?.hint = "यहाँ लिखें या 🎤 दबाकर बोलें…"; add(Msg("model", t, "info")); journalNote(t.lines().last().take(200)) }
     }.start()
 }
 
@@ -226,6 +228,11 @@ internal fun AppCore.sendOn(text0: String, r: Samajh.Read?) {
             }
             "yes_with" -> {
                 val cond = r.extra.ifBlank { r.clean }
+                if (!r.sure && (hasOpen || prop != null)) {   // 2.79.1: not sure of the condition: one short question before any work
+                    pendingClarify = text to ""
+                    add(Msg("model", Plain.ask("क्या मैं ऐसे समझूँ: हाँ, पर " + cond.take(150) + "?", "✅ हाँ, ऐसे ही" to "हाँ, ऐसे ही", "✋ नहीं" to "नहीं"), "info"))
+                    return
+                }
                 val pi0 = pendingIntent
                 if (pi0 != null) { pendingIntent = null; runIntent(pi0.first + "\n(मालिक ने हाँ कहा, इस शर्त के साथ: " + cond + ")", pi0.first); return }
                 val w0 = pendingWork

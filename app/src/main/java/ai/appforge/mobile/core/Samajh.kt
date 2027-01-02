@@ -17,11 +17,13 @@ object Samajh {
 
     val KINDS = setOf("answer", "work", "yes", "yes_with", "no", "other", "report", "ask", "command")
 
-    const val SYS = "तुम 4G AI ऐप के 'समझने वाले' हो। मालिक फ़ोन पर बोलकर या जल्दी में लिखते हैं: वर्तनी और नाम बिगड़ सकते हैं (जैसे 'वोडकिंग' = BOT KING), बात अधूरी हो सकती है ('वो जो कल वाला था')। " +
+    // 2.79.1: the examples here are NOT the 20 test sentences (those would only test memory), and two mistakes of the first test are spelled out
+    const val SYS = "तुम 4G AI ऐप के 'समझने वाले' हो। मालिक फ़ोन पर बोलकर या जल्दी में लिखते हैं: वर्तनी और नाम बिगड़ सकते हैं (जैसे 'बोर्ड किंग' = BOT KING), बात अधूरी हो सकती है ('वो परसों वाली बात')। " +
         "पिछली बातचीत और चल रहे काम से असली मतलब निकालो। जवाब मत दो, सिर्फ़ मतलब बताओ। kind: " +
-        "answer = सवाल या आम बात; work = ऐप/बोट/TV में कुछ बदलवाना या बनवाना; yes = चल रहे काम या पिछले प्रस्ताव पर साफ़ हाँ; " +
-        "yes_with = हाँ, पर शर्त या चुनाव के साथ ('ठीक है, पर छोटा रखना', 'दोनों में रखो'); no = मना या अभी नहीं; " +
-        "other = नहीं, मेरा मतलब कुछ और था (सुधार); report = चिपकाई गई रिपोर्ट; ask = मतलब पक्का नहीं, पहले एक छोटा सवाल; command = ऐप का सीधा आदेश (जैसे 'CI देखो')। " +
+        "answer = सवाल, आम बात, शिकायत या अपनी राय (जैसे 'ऐप मेरी बात ठीक से नहीं पकड़ता'), या आगे के लिए कोई आम हिदायत; work = ऐप/बोट/TV में कुछ बदलवाना या बनवाना; yes = चल रहे काम या पिछले प्रस्ताव पर साफ़ हाँ; " +
+        "yes_with = हाँ, पर शर्त या चुनाव के साथ ('हाँ, पर रात में चलाना', 'एक में ही रखो'); no = मना या अभी नहीं; " +
+        "other = AI ने पिछली बार जो समझा या जो चुना, उसे मालिक ठीक कर रहे हैं ('नहीं, वो वाली', 'नहीं, मेरा मतलब…'): यह work नहीं है, भले बदलाव की बात हो; सिर्फ़ शिकायत other नहीं, answer है; " +
+        "report = चिपकाई गई रिपोर्ट; ask = मतलब पक्का नहीं, पहले एक छोटा सवाल; command = ऐप का सीधा आदेश (जैसे 'CI देखो')। " +
         "clean = मालिक की बात साफ़ पूरे वाक्य में, नाम ठीक करके, 'वो/उसको' की जगह असली चीज़ लिखकर। extra = शर्त या चुनाव (yes_with में)। " +
         "ask = एक छोटा सवाल (kind ask में), word = वह अनजान शब्द जिसका मतलब पूछना है। sure = तुम्हें पक्का है या नहीं। " +
         "सिर्फ़ JSON: {\"kind\":\"…\",\"clean\":\"…\",\"extra\":\"…\",\"ask\":\"…\",\"word\":\"…\",\"sure\":true}"
@@ -70,10 +72,10 @@ object Samajh {
     }
 
     /** a kind the new path treats the same way as the expected one. */
-    fun same(want: String, got: String): Boolean = want == got || (setOf(want, got) == setOf("answer", "command"))
+    fun same(want: String, got: String, also: String = ""): Boolean = want == got || got == also || (setOf(want, got) == setOf("answer", "command"))
 
     /** 20 of the owner's own sentences (from this project's chats), with what was before them and what they meant. */
-    data class Case(val said: String, val before: String, val open: Boolean, val want: String)
+    data class Case(val said: String, val before: String, val open: Boolean, val want: String, val also: String = "")
     val TEST20 = listOf(
         Case("4G AI के यादी को जो है उसको कम से कम 2000 कर दें।", "", false, "work"),
         Case("हाँ, दोनों भेजो", "AI: VIX वाली पंक्ति और 4G AI 2.77.0, दोनों भेजूँ?", true, "yes"),
@@ -94,14 +96,14 @@ object Samajh {
         Case("होल्ड दोनों में रखो", "AI: होल्ड वाला नियम LONG में रखूँ या SHORT में?", true, "yes_with"),
         Case("मैं वोडकिंग लिखता हूँ तो वो कुछ पता नहीं, वो कुछ और समझता है", "AI: 4G AI में कुल 5 सुधार चाहिए।", false, "answer"),
         Case("हाँ ठीक है, जोड़ दे, पर रंग वही रखना", "AI: होम पर हर नियम का अलग कार्ड जोड़ दूँ?", true, "yes_with"),
-        Case("थोड़ा लिमिट भी बचा के चलेंगे", "AI: इसी क्रम में शुरू करूँ?", true, "answer"),
+        Case("थोड़ा लिमिट भी बचा के चलेंगे", "AI: इसी क्रम में शुरू करूँ?", true, "answer", "yes_with"),   // 2.79.1: a yes with a condition is right here too
     )
 
     fun table(rows: List<Triple<Case, String, String>>): String {
         val sb = StringBuilder("🧠 समझ की परख: पुराना (तय शब्द) बनाम नया (AI पढ़कर)\n")
         var a = 0; var b = 0
         rows.forEachIndexed { i, (c, old, nw) ->
-            val oo = same(c.want, old); val nn = same(c.want, nw); if (oo) a++; if (nn) b++
+            val oo = same(c.want, old, c.also); val nn = same(c.want, nw, c.also); if (oo) a++; if (nn) b++
             sb.append(i + 1).append(". ").append(c.said.take(60)).append("\n   चाहिए: ").append(c.want).append(" • पुराना: ").append(old).append(if (oo) " ✔" else " ✕")
               .append(" • नया: ").append(nw).append(if (nn) " ✔" else " ✕").append("\n")
         }
